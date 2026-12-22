@@ -1,0 +1,383 @@
+import asyncio
+import hashlib
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import time
+from datetime import datetime, timedelta, timezone
+
+from clipboard_sync import Clipboard
+from controls import POWER
+from tasks import Tasks
+import radios
+from desktop import Desktop
+from keyboard import Keyboard
+from monitor import Monitor
+from media import Media
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+
+def identity(folder):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    pem = folder / "identity.pem"
+    if not pem.exists():
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Orbix")])
+        now = datetime.now(timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=3650)).sign(key, hashes.SHA256()))
+        with pem.open("xb") as out:
+            out.write(cert.public_bytes(serialization.Encoding.PEM))
+            out.write(key.private_bytes(serialization.Encoding.PEM,
+                                        serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption()))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(pem)
+    cert = x509.load_pem_x509_certificate(pem.read_bytes())
+    return ctx, cert.fingerprint(hashes.SHA256()).hex()
+
+
+async def read(reader):
+    line = await reader.readline()
+    if not line:
+        raise EOFError
+    msg = json.loads(line)
+    if not isinstance(msg, dict):
+        raise ValueError
+    return msg
+
+
+async def send(writer, msg):
+    writer.write(json.dumps(msg).encode() + b"\n")
+    await writer.drain()
+
+
+class Host:
+    def __init__(self, folder, controls, approve, approve_refresh=None):
+        self.context, self.pin = identity(folder)
+        self.file = folder / "devices.json"
+        self.devices = json.loads(self.file.read_text()) if self.file.exists() else {}
+        self.controls = controls
+        self.approve = approve
+        self.approve_refresh = approve_refresh or approve
+        self.refreshing = set()
+        self.sessions = {}
+        self.clients = set()
+        self.clipboard = Clipboard()
+        self.media = Media()
+        self.keyboard = Keyboard()
+        self.focus_lock = asyncio.Lock()
+        self.apps = set()
+        self.network = set()
+        self.agents = set()
+        self.tasks = Tasks(self, folder)
+        self.sharing = set()
+        self.clip_channels = {}
+        self.previews = {}
+        self.syncing = set()
+        self.permissions = folder / "power.json"
+        self.power = set(json.loads(self.permissions.read_text())) if self.permissions.exists() else set()
+        self.power.intersection_update(self.devices)
+        self.ticket = None
+        self.lock = asyncio.Lock()
+
+    def invite(self, ip, port):
+        self.ticket = secrets.token_urlsafe(32)
+        self.expires = time.monotonic() + 120
+        return f"deskpilot1|{ip}|{port}|{self.pin}|{self.ticket}"
+
+    def save(self, devices):
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(devices))
+        os.replace(tmp, self.file)
+        self.devices = devices
+
+    def set_power(self, digest, enabled):
+        updated = self.power.copy()
+        if enabled and digest in self.devices:
+            updated.add(digest)
+        else:
+            updated.discard(digest)
+        tmp = self.permissions.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sorted(updated)))
+        os.replace(tmp, self.permissions)
+        self.power = updated
+
+    def set_sharing(self, digest, enabled):
+        if enabled and digest in self.devices:
+            self.sharing.add(digest)
+        else:
+            self.sharing.discard(digest)
+            self.previews.pop(digest, None)
+            self.syncing.discard(digest)
+            for stream, device in list(self.clip_channels.items()):
+                if device == digest:
+                    stream.close()
+            if not self.sharing:
+                self.clipboard.cached = None
+
+    def set_sync(self, digest, enabled):
+        if enabled and digest in self.sharing:
+            self.syncing.add(digest)
+        else:
+            self.syncing.discard(digest)
+
+    def clip_status(self, digest):
+        preview = self.previews.get(digest)
+        return {"sharing": digest in self.sharing, "sync": digest in self.syncing,
+                "preview": preview.ticket if preview else ""}
+
+    def set_apps(self, digest, enabled):
+        if enabled and digest in self.devices:
+            self.apps.add(digest)
+        else:
+            self.apps.discard(digest)
+
+    def set_network(self, digest, enabled):
+        if enabled and digest in self.devices:
+            self.network.add(digest)
+        else:
+            self.network.discard(digest)
+
+    def set_agent(self, digest, enabled):
+        if enabled and digest in self.devices:
+            self.agents.add(digest)
+        else:
+            self.agents.discard(digest)
+
+    def revoke(self, digest):
+        self.network.discard(digest)
+        self.agents.discard(digest)
+        self.tasks.revoke(digest)
+        self.apps.discard(digest)
+        self.set_sharing(digest, False)
+        if digest in self.power:
+            self.set_power(digest, False)
+        self.save({k: v for k, v in self.devices.items() if k != digest})
+        for writer, device in list(self.sessions.items()):
+            if device == digest:
+                writer.close()
+
+    def close(self):
+        self.tasks.close()
+        self.previews.clear()
+        self.syncing.clear()
+        self.keyboard.close()
+        self.media.close()
+        self.ticket = None
+        for client in list(self.clients):
+            client.close()
+
+    async def refresh(self, digest, reader, writer):
+        if digest not in self.devices or self.approve_refresh is None:
+            await send(writer, {"type": "unpaired"})
+            return False
+        if digest in self.refreshing:
+            await send(writer, {"type": "busy"})
+            return False
+        self.refreshing.add(digest)
+        try:
+            await send(writer, {"type": "pending"})
+            approval = asyncio.create_task(self.approve_refresh(
+                self.devices[digest], writer.get_extra_info("peername")[0]))
+            closed = asyncio.create_task(reader.read(1))
+            try:
+                done, _ = await asyncio.wait((approval, closed), timeout=46, return_when=asyncio.FIRST_COMPLETED)
+                if closed in done or writer.is_closing():
+                    return False
+                if approval not in done or not approval.result() or digest not in self.devices:
+                    await send(writer, {"type": "denied"})
+                    return False
+                for previous, device in list(self.sessions.items()):
+                    if device == digest:
+                        previous.close()
+                return True
+            finally:
+                for task in (approval, closed):
+                    task.cancel()
+                await asyncio.gather(approval, closed, return_exceptions=True)
+        finally:
+            self.refreshing.discard(digest)
+
+    async def handle(self, reader, writer):
+        self.clients.add(writer)
+        try:
+            hello = await asyncio.wait_for(read(reader), 8)
+            token = hello.get("token")
+            if not isinstance(token, str) or len(token) != 43 or not token.isascii():
+                return
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            if hello.get("channel") == "clipboard":
+                if digest not in self.devices or digest not in self.sharing:
+                    await send(writer, {"type": "error", "reason": "Enable clipboard for this phone on Linux"})
+                    return
+                self.clip_channels[writer] = digest
+                await send(writer, {"type": "ready"})
+
+                def allowed():
+                    return digest in self.sharing and digest in self.devices and not writer.is_closing()
+
+                try:
+                    await self.clipboard.serve(reader, writer, allowed, read, send,
+                                               lambda: self.previews.get(digest), lambda: digest in self.syncing)
+                except (OSError, ValueError) as exc:
+                    if allowed():
+                        await send(writer, {"type": "error", "reason": str(exc)[:100]})
+                return
+            ready = {"type": "ready"}
+            if hello.get("refresh") is True:
+                if not await self.refresh(digest, reader, writer) or digest not in self.devices:
+                    return
+            elif digest not in self.devices:
+                if not self.ticket or not secrets.compare_digest(token, self.ticket):
+                    return
+                self.ticket = None
+                if time.monotonic() >= self.expires:
+                    return
+                name = str(hello.get("name", "Phone"))[:40]
+                name = "".join(c for c in name if c.isprintable())
+                if not await self.approve(name, writer.get_extra_info("peername")[0]):
+                    return
+                ready["token"] = secrets.token_urlsafe(32)
+                digest = hashlib.sha256(ready["token"].encode()).hexdigest()
+                self.save({**self.devices, digest: name})
+            self.sessions[writer] = digest
+            await send(writer, ready)
+            await self.serve(reader, writer, digest)
+        except (EOFError, ValueError, OSError, TimeoutError, RecursionError):
+            pass
+        finally:
+            self.clip_channels.pop(writer, None)
+            self.clients.discard(writer)
+            self.sessions.pop(writer, None)
+            writer.close()
+
+    async def automation(self, digest, msg, writer):
+        op = msg.get("op")
+        serial = msg.get("serial")
+        reply = {"type": "automation", "op": op, "serial": serial if type(serial) is int else 0}
+        try:
+            if digest not in self.devices or writer.is_closing():
+                return
+            if op == "capabilities":
+                reply["catalog"] = await self.tasks.capabilities(digest)
+            elif op in ("wifi", "bluetooth"):
+                if digest not in self.network:
+                    raise ValueError("Enable Connections for this phone on Linux")
+                enabled, rows = await asyncio.to_thread(radios.wifi if op == "wifi" else radios.bluetooth)
+                if digest not in self.network:
+                    raise ValueError("Connections access disabled")
+                reply.update(enabled=enabled, rows=[[key, name[:100], active] for key, name, active in rows[:100]])
+            elif op == "result":
+                item = next((j for j in self.tasks.history(digest) if j["id"] == msg.get("id")), None)
+                if not item:
+                    raise ValueError("Task unavailable")
+                reply.update(id=item["id"], state=item["state"], reason=item["reason"])
+            elif op == "history":
+                reply["rows"] = self.tasks.history(digest)
+            elif op == "delete":
+                self.tasks.delete(digest, msg)
+                reply.update(note="Task deleted", id=msg["id"])
+            elif op in ("add", "edit", "radio"):
+                reply["note"] = self.tasks.submit(digest, msg)
+                reply["id"] = self.tasks.jobs[0]["id"]
+            else:
+                raise ValueError("Invalid request")
+            rows = reply.pop("rows", None)
+            if rows is not None:
+                size = 1 if op == "history" else 3
+                for index in range(0, max(1, len(rows)), size):
+                    if digest not in self.devices or writer.is_closing():
+                        return
+                    await send(writer, {**reply, "rows": rows[index:index+size], "more": index+size < len(rows)})
+            else:
+                await send(writer, reply)
+        except (ValueError, OSError) as exc:
+            await send(writer, {**reply, "error": str(exc)[:180]})
+
+    async def serve(self, reader, writer, digest):
+        queue = asyncio.Queue(maxsize=24)
+        monitor = Monitor()
+        desktop = Desktop(self.keyboard, self.focus_lock)
+
+        def can_use_apps():
+            return digest in self.devices and digest in self.apps and not writer.is_closing()
+
+        async def commands():
+            while True:
+                msg = await queue.get()
+                action = msg.get("type")
+                if action == "automation":
+                    await self.automation(digest, msg, writer)
+                    continue
+                if action == "desktop":
+                    await desktop.respond(msg, can_use_apps, lambda reply: send(writer, reply))
+                    continue
+                async with self.lock:
+                    if digest not in self.devices or writer.is_closing():
+                        return
+                    try:
+                        if action == "key":
+                            if not can_use_apps():
+                                result = {"type": "error", "action": action, "reason": "Enable Apps for this phone on Linux"}
+                            else:
+                                async with self.focus_lock:
+                                    await asyncio.to_thread(self.keyboard.press, msg.get("key"), msg.get("mods", 0), can_use_apps)
+                                result = None
+                        elif action == "media":
+                            result = await self.media.handle(msg)
+                            if type(msg.get("serial")) is int:
+                                result["serial"] = msg["serial"]
+                        elif action == "sync":
+                            if type(msg.get("enabled")) is not bool or digest not in self.sharing:
+                                raise ValueError("Clipboard access required")
+                            self.set_sync(digest, msg["enabled"])
+                            result = {"type": "clipStatus", **self.clip_status(digest)}
+                        elif action == "stats":
+                            result = await asyncio.to_thread(monitor.sample)
+                            result["apps"] = can_use_apps()
+                            result["power"] = digest in self.power
+                            result.update(self.clip_status(digest))
+                        elif action in POWER and digest not in self.power:
+                            result = {"type": "error", "action": action,
+                                      "reason": "Enable power controls for this phone on Linux"}
+                        else:
+                            result = await asyncio.to_thread(self.controls.apply, msg)
+                    except (ValueError, OSError, ImportError, subprocess.SubprocessError):
+                        result = {"type": "error", "action": action}
+                        if action == "key":
+                            result["reason"] = "Keyboard unavailable. Check /dev/uinput access on Linux."
+                        if action == "brightness":
+                            result["reason"] = "Check backlight selection and write permissions on Linux"
+                if result:
+                    await send(writer, result)
+
+        worker = asyncio.create_task(commands())
+        try:
+            while digest in self.devices and not writer.is_closing():
+                msg = await asyncio.wait_for(read(reader), 65)
+                if digest not in self.devices or writer.is_closing():
+                    break
+                action = msg.get("type")
+                if not isinstance(action, str):
+                    raise ValueError
+                if action in ("move", "scroll", "left", "right"):
+                    try:
+                        self.controls.apply(msg)
+                    except (ValueError, OSError, ImportError, subprocess.SubprocessError):
+                        await send(writer, {"type": "error", "action": action})
+                elif queue.full() or worker.done():
+                    break
+                else:
+                    queue.put_nowait(msg)
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)

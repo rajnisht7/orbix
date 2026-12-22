@@ -1,0 +1,29 @@
+package dev.deskpilot.remote;
+
+import java.util.Locale;
+
+final class Timeline {
+    static final int STEPS = 1000000;
+    long duration, position, updated;
+    double rate;
+    String track = "";
+
+    long current(long now) {
+        return Math.max(0, Math.min(duration, position + Math.round((now - updated) * rate)));
+    }
+
+    int progress(long now) {
+        return duration <= 0 ? 0 : (int) Math.round((double) current(now) / duration * STEPS);
+    }
+
+    long timeAt(int step) {
+        return Math.round((double) duration * step / STEPS);
+    }
+
+    static String label(long millis) {
+        long seconds = Math.max(0, millis / 1000);
+        if (seconds >= 3600)
+            return String.format(Locale.US, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        return String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+    }
+}

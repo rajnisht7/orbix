@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Orbix
+Comment=Control this computer from a paired Android phone
+Exec=orbix
+Icon=orbix
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=Phone;Android;Remote;Touchpad;

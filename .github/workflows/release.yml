@@ -1,0 +1,102 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          test "$GITHUB_REF_TYPE" = tag || { echo "Select a vX.Y.Z tag"; exit 1; }
+          version=$(python3 scripts/version.py "$GITHUB_REF_NAME")
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  sign:
+    needs: [version, build]
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: candidates
+          path: candidates
+      - name: Prepare signing tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+          mkdir publish
+      - name: Sign and verify Android APK
+        env:
+          ORBIX_KEYSTORE_BASE64: ${{ secrets.ORBIX_KEYSTORE_BASE64 }}
+          ORBIX_ALIAS: ${{ secrets.ORBIX_ALIAS }}
+          ORBIX_STORE_PASSWORD: ${{ secrets.ORBIX_STORE_PASSWORD }}
+          ORBIX_KEY_PASSWORD: ${{ secrets.ORBIX_KEY_PASSWORD }}
+          ORBIX_CERT_SHA256: ${{ vars.ORBIX_CERT_SHA256 }}
+          VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          umask 077
+          ORBIX_KEYSTORE=$(mktemp)
+          export ORBIX_KEYSTORE
+          trap 'rm -f "$ORBIX_KEYSTORE"' EXIT
+          printf '%s' "${ORBIX_KEYSTORE_BASE64:?Configure release secrets}" | base64 --decode > "$ORBIX_KEYSTORE"
+          unset ORBIX_KEYSTORE_BASE64
+          bash android/sign.sh candidates/Orbix-unsigned.apk "publish/Orbix-$VERSION.apk"
+      - name: Collect versioned assets
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          cp "candidates/orbix_${VERSION}-1_all.deb" "candidates/orbix-$VERSION-1-any.pkg.tar.zst" "candidates/orbix-$VERSION-linux.tar.gz" publish/
+          cp candidates/Orbix-source.zip "publish/Orbix-$VERSION-source.zip"
+          cd publish
+          sha256sum ./*.apk ./*.deb ./*.zst ./*.gz ./*.zip > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-assets
+          path: publish/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-assets
+          path: publish
+      - name: Publish verified assets on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd publish
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Orbix $GITHUB_REF_NAME" --generate-notes ./*

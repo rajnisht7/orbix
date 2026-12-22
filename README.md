@@ -1,0 +1,76 @@
+<p align="center"><img src="packaging/orbix.svg" width="84" alt=""></p>
+<h1 align="center">Orbix</h1>
+<p align="center"><strong>Control your Linux desktop from an Android phone.</strong></p>
+<p align="center">Android 8+ · Linux · Local network · Optional voice commands</p>
+
+Use your phone as a touchpad, switch windows, share a screenshot or ask Orbix to press Down when a video ends. Pair once by scanning a QR code. The Linux app stays in charge of which controls each phone can use.
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="26%" alt="Android remote with brightness, volume and touchpad controls">
+  <img src="docs/screenshots/linux.png" width="69%" alt="Linux dashboard with access switches for a paired phone">
+</p>
+
+*Linux dashboard with a sample device. Android previews are from a pre-release build.*
+
+[Install](#install) · [Pair](#pair-your-phone) · [User guide](docs/GUIDE.md) · [Build and test](CONTRIBUTING.md) · [Publish a release](docs/RELEASING.md)
+
+## Install
+
+Open **Releases** in this repository. Download the signed APK and one matching Linux package. The examples below use version 0.1.0. Run installation commands from your downloads directory.
+
+| System | Install |
+| --- | --- |
+| Android 8 or newer | Open `Orbix-0.1.0.apk` and follow Android's installation prompt. |
+| CachyOS / Arch | `sudo pacman -U ./orbix-0.1.0-1-any.pkg.tar.zst` |
+| Ubuntu 24.04 / Debian 13 | `sudo apt install ./orbix_0.1.0-1_all.deb` |
+| Other Linux desktops | Extract `orbix-0.1.0-linux.tar.gz`, enter the extracted folder and run `bash start.sh`. |
+
+The Linux archive downloads Python dependencies at first launch. It needs Python 3.11+, Tk, venv, pip, a C compiler and development headers. Native packages use the distribution's Python dependencies. Use `sha256sum --ignore-missing -c SHA256SUMS` to check downloaded files against the release checksums.
+
+**Moving from a debug APK?** Android requires the same signing certificate for in-place updates. Uninstall the debug app, remove its old phone entry on Linux and pair again. Future releases signed with the same release key can update in place.
+
+## Pair your phone
+
+1. Connect both devices to the same trusted network. Launch **Orbix** from the Linux app menu or run `orbix` as your normal user.
+2. Select **Pair a phone**. On Android, tap **Scan QR** and scan the code within two minutes.
+3. Verify the name and address on Linux before approving. Select the paired phone to enable the controls you need.
+4. Keep Orbix running on Linux. Minimize the window while using the remote. Tap **↻** on Android to request fresh approval if reconnecting fails.
+
+If the pointer or keyboard does nothing, check [virtual input permissions](docs/GUIDE.md#touchpad-keyboard-and-system-media-key-permissions). Packages do not grant input access automatically. On a restricted LAN, allow TCP 47832 from your phone only. Keep the port off the public internet.
+
+## Controls
+
+| Area | What you can do |
+| --- | --- |
+| Input | Point, click, scroll with two fingers, go full screen or use a keyboard with arrow keys. |
+| Desktop | Search installed apps, launch one, switch windows and select browser tabs on supported desktops. |
+| Media | View the current title, adjust volume, mute, pause and seek on players that report a timeline. |
+| Clipboard | Preview text and images from the other device or enable two-way sync while both apps are active. |
+| System | Adjust panel brightness, check battery and resource usage, lock, suspend, restart or shut down. |
+| Network | Switch saved Wi-Fi networks, toggle radios and connect paired Bluetooth devices. |
+
+Some features depend on Linux desktop services. See [browser support](docs/GUIDE.md#browser-support), [media](docs/GUIDE.md#media), [clipboard limitations](docs/GUIDE.md#clipboard) and [connections](docs/GUIDE.md#connections).
+
+## Agent
+
+<img align="right" src="docs/screenshots/agent.png" width="285" alt="Agent command field with microphone, history and review controls">
+
+Enable **Agent** on Linux. Type or dictate a task, review the proposed action and confirm. Use **History** to edit or cancel pending tasks and see results.
+
+- “Lock screen after 15 minutes.”
+- “When the song ends press Down.”
+- “Check if YouTube is open. If missing, open it.”
+
+The offline planner handles common requests. For natural language and combinations of up to five actions, choose OpenAI, Claude, Groq or Gemini. Cloud planning sends the request and capability summary to your provider. The Linux host enforces your permissions and waits for scheduled events even if the phone disconnects.
+
+<br clear="right">
+
+For track completion, play one track with a reported duration and position. Keep the intended window focused. See [event behavior](docs/GUIDE.md#wait-for-an-event) and [provider privacy](docs/GUIDE.md#conditional-plans).
+
+## Build from source
+
+On CachyOS or Arch, follow the [dependency instructions](docs/GUIDE.md#cachyos--arch), then run `bash start.sh`. To build a local Android APK with JDK 17 and Android SDK 35, set `ANDROID_HOME` and run `bash android/build.sh`.
+
+Pull requests and branch pushes run the [CI workflow](.github/workflows/ci.yml). A matching version tag runs the [release workflow](.github/workflows/release.yml), signs Android and publishes the packages, source and checksums. **Configure signing before the first tag** using the [release guide](docs/RELEASING.md).
+
+See [security and privacy](SECURITY.md) and [third-party notices](NOTICE.md).

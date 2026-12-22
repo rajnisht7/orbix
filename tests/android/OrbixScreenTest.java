@@ -1,0 +1,277 @@
+package dev.deskpilot.remote;
+
+import android.app.Dialog;
+import android.app.AlertDialog;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import org.json.JSONArray;
+import android.content.ClipboardManager;
+import android.content.ClipData;
+import android.os.Looper;
+import android.view.View;
+import android.widget.Button;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.lang.reflect.Field;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+
+import static org.junit.Assert.*;
+import static org.junit.Assume.assumeNotNull;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, qualifiers = "w390dp-h840dp-mdpi")
+public class OrbixScreenTest {
+    private static Object field(Object source, String name) {
+        try {
+            Field field = source.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(source);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static void until(String description, BooleanSupplier ready) throws InterruptedException {
+        for (int i = 0; i < 150; i++) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS);
+            if (ready.getAsBoolean()) return;
+            Thread.sleep(35);
+        }
+        fail(description);
+    }
+
+    @Test public void providerPlans() throws Exception {
+        JSONObject lock = Planner.local("lock screen after 15 minutes");
+        assertEquals("lock", lock.getString("action"));
+        assertEquals(900, lock.getInt("delay"));
+        assertEquals("wifi_off", Planner.local("turn off Wi-Fi after 20 minutes").getString("action"));
+        assertEquals("Firefox", Planner.local("launch Firefox").getString("value"));
+        JSONObject content = new JSONObject().put("text", lock.toString());
+        JSONArray parts = new JSONArray().put(content);
+        JSONObject message = new JSONObject().put("type", "message").put("content", parts);
+        JSONObject response = new JSONObject().put("output", new JSONArray().put(message)).put("content", parts)
+                .put("choices", new JSONArray().put(new JSONObject().put("message", new JSONObject().put("content", lock.toString()))));
+        for (int i = 1; i <= 4; i++) {
+            assertEquals(900, Planner.parse(i, response).getInt("delay"));
+            assertTrue(Planner.body(i, "test", "my request").toString().contains("my request"));
+        }
+        for (String bad : new String[]{"shell", "key", "execute", "lock and reboot"}) {
+            try {
+                Planner.validate(lock.put("action", bad));
+                fail("Accepted " + bad);
+            } catch (IllegalArgumentException expected) {}
+        }
+    }
+
+    private static Button find(View parent, String title) {
+        if (parent instanceof Button && title.contentEquals(((Button) parent).getText())) return (Button) parent;
+        if (parent instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) parent;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button found = find(group.getChildAt(i), title);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void confirm(Object panel) {
+        ((AlertDialog) field(panel, "child")).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    }
+
+    private static void automation(Remote activity) throws Exception {
+        ((Button) field(activity, "agent")).performClick();
+        Automation panel = (Automation) field(activity, "automation");
+        Button history = (Button) field(panel, "historyButton");
+        assertEquals(View.GONE, ((View) field(panel, "list")).getVisibility());
+        EditText input = (EditText) field(panel, "input");
+        input.setText("lock screen after 15 minutes");
+        ((Button) field(panel, "submit")).performClick();
+        until("Review", () -> field(panel, "child") != null);
+        confirm(panel);
+        until("Task accepted", () -> input.length() == 0);
+        history.performClick();
+        View list = (View) field(panel, "list");
+        until("Pending task", () -> find(list, "Edit") != null);
+        find(list, "Edit").performClick();
+        input.setText("turn off wifi after 20 minutes");
+        Object prior = field(panel, "child");
+        ((Button) field(panel, "submit")).performClick();
+        until("Review change", () -> field(panel, "child") != prior);
+        confirm(panel);
+        until("Task accepted", () -> input.length() == 0);
+        history.performClick();
+        until("Edited task", () -> {
+            java.util.List<?> jobs = (java.util.List<?>) field(panel, "jobs");
+            return jobs.size() == 1 && "wifi_off".equals(((JSONObject) jobs.get(0)).optString("action"));
+        });
+        find(list, "Delete").performClick();
+        confirm(panel);
+        until("Deleted", () -> find(list, "Delete") == null);
+        history.performClick();
+        input.setText("check if any browser have youtube tab open if not then open it");
+        Object deleted = field(panel, "child");
+        ((Button) field(panel, "submit")).performClick();
+        until("Review site condition", () -> field(panel, "child") != deleted);
+        confirm(panel);
+        until("Task accepted", () -> input.length() == 0);
+        history.performClick();
+        until("YouTube task completed", () -> {
+            java.util.List<?> rows = (java.util.List<?>) field(panel, "jobs");
+            return rows.size() == 1 && "completed".equals(((JSONObject) rows.get(0)).optString("state"));
+        });
+        history.performClick();
+        Object previous = field(panel, "child");
+        input.setText("media is playing press down arrow button as soon as media ends");
+        ((Button) field(panel, "submit")).performClick();
+        until("Review key", () -> field(panel, "child") != previous);
+        confirm(panel);
+        until("Event accepted", () -> input.length() == 0);
+        history.performClick();
+        until("Key completed", () -> {
+            java.util.List<?> rows = (java.util.List<?>) field(panel, "jobs");
+            return rows.size() == 2 && "completed".equals(((JSONObject) rows.get(0)).optString("state"));
+        });
+        panel.close();
+        ((Button) field(activity, "connections")).performClick();
+        View devices = (View) field(panel, "list");
+        until("Wi-Fi profiles", () -> find(devices, "Office  ·  12345") != null);
+        find(devices, "Office  ·  12345").performClick();
+        confirm(panel);
+        until("Radio result", () -> ((TextView) field(panel, "status")).getText().toString().contains("completed"));
+        Dialog dialog = (Dialog) field(panel, "dialog");
+        find(dialog.getWindow().getDecorView(), "Bluetooth").performClick();
+        until("Paired devices", () -> find(devices, "Headset  ·  44:55") != null);
+        panel.close();
+    }
+
+    @Test public void voiceInputRequiresReview() throws Exception {
+        ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).setup();
+        Remote activity = controller.get();
+        Automation panel = (Automation) field(activity, "automation");
+        panel.show(true);
+        Dictation voice = (Dictation) field(panel, "voice");
+        EditText input = (EditText) field(panel, "input");
+        Button mic = (Button) field(panel, "mic");
+        assertEquals("Dictate command", mic.getContentDescription());
+        mic.performClick();
+        activity.onRequestPermissionsResult(Dictation.REQUEST, new String[]{android.Manifest.permission.RECORD_AUDIO},
+                new int[]{android.content.pm.PackageManager.PERMISSION_DENIED});
+        assertTrue(((TextView) field(panel, "status")).getText().toString().contains("microphone"));
+        assertFalse((Boolean) field(activity, "scanning"));
+        android.os.Bundle transcript = new android.os.Bundle();
+        transcript.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION,
+                new java.util.ArrayList<>(java.util.Arrays.asList("open funny episode in Brave incognito")));
+        Dictation.Listener listener = voice.new Listener((Integer) field(voice, "session"));
+        listener.onResults(transcript);
+        assertEquals("open funny episode in Brave incognito", input.getText().toString());
+        assertNull(field(panel, "child"));
+        input.setText("edited");
+        listener.onResults(transcript);
+        assertEquals("edited", input.getText().toString());
+        Dictation.Listener cancelled = voice.new Listener((Integer) field(voice, "session"));
+        panel.close();
+        cancelled.onResults(transcript);
+        assertEquals("edited", input.getText().toString());
+        controller.pause().stop().destroy();
+    }
+
+    @Test public void touchpadAndPlayer() throws Exception {
+        ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).setup();
+        Remote activity = controller.get();
+        String pin = new String(new char[64]).replace((char) 0, 'a');
+        Link link = new Link("deskpilot1|127.0.0.1|4560|" + pin + "|" + pin.substring(0, 43), "test", activity);
+        Field connection = Remote.class.getDeclaredField("link");
+        connection.setAccessible(true);
+        connection.set(activity, link);
+        activity.receive(link, new JSONObject().put("type", "ready"));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        View controls = (View) field(activity, "controls");
+        ((Button) field(activity, "expandButton")).performClick();
+        assertEquals(View.GONE, controls.getVisibility());
+        activity.onBackPressed();
+        assertEquals(View.VISIBLE, controls.getVisibility());
+        ((Button) field(activity, "media")).performClick();
+        JSONObject track = new JSONObject().put("type", "media").put("title", "Morning light")
+                .put("player", "VLC").put("artist", "Amal").put("status", "Playing");
+        activity.receive(link, track);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Morning light", ((TextView) field(activity, "track")).getText().toString());
+        assertTrue(((TextView) field(activity, "byline")).getText().toString().contains("Amal"));
+        ((Dialog) field(activity, "player")).dismiss();
+        controller.pause().stop().destroy();
+    }
+
+    @Test public void previewThenSync() throws Exception {
+        String address = System.getenv("TEST_ADDRESS");
+        assumeNotNull(address);
+        ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).create();
+        Remote activity = controller.get();
+        activity.getSharedPreferences("devices", 0).edit().putString("host", address).apply();
+        ClipboardManager manager = activity.getSystemService(ClipboardManager.class);
+        manager.setPrimaryClip(ClipData.newPlainText("test", "Phone 1"));
+        controller.start().resume().visible();
+        try {
+            Object clips = field(activity, "clips");
+            until("Sharing ready", () -> (Boolean) field(clips, "allowed"));
+            ((Button) field(activity, "clipButton")).performClick();
+            TextView preview = (TextView) field(clips, "remoteText");
+            until("Remote preview", () -> preview.getText().toString().contains("Laptop 1"));
+            assertEquals("Phone 1", manager.getPrimaryClip().getItemAt(0).getText().toString());
+            Switch toggle = (Switch) field(clips, "toggle");
+            assertEquals("Sync clipboard", toggle.getText().toString());
+            toggle.performClick();
+            until("Conflict", () -> field(clips, "status").toString().startsWith("Both"));
+            ((Button) field(clips, "receive")).performClick();
+            until("Laptop to phone", () -> manager.getPrimaryClip().getItemAt(0).getText().toString().equals("Laptop 1")
+                    && !(Boolean) field(clips, "busy"));
+            manager.setPrimaryClip(ClipData.newPlainText("test", "Phone 2"));
+            until("Phone to laptop", () -> preview.getText().toString().contains("Phone 2"));
+            until("Laptop update", () -> manager.getPrimaryClip().getItemAt(0).getText().toString().equals("Laptop 2"));
+            until("Settled before leaving", () -> !(Boolean) field(clips, "busy"));
+            controller.pause().stop();
+            manager.setPrimaryClip(ClipData.newPlainText("test", "Copied elsewhere"));
+            controller.restart().start().resume().visible();
+            until("Sync resumed", () -> (Boolean) field(clips, "automatic"));
+            until("Round trip after returning", () -> manager.getPrimaryClip().getItemAt(0)
+                    .getText().toString().equals("Laptop 3"));
+            ((Button) field(activity, "clipButton")).performClick();
+            toggle = (Switch) field(clips, "toggle");
+            toggle.performClick();
+            until("Sync off", () -> !(Boolean) field(clips, "automatic"));
+            final Switch activeToggle = toggle;
+            for (int i = 0; i < 6; i++) {
+                boolean target = !toggle.isChecked();
+                toggle.performClick();
+                assertFalse(toggle.isEnabled());
+                until("Toggle confirmed", () -> activeToggle.isEnabled() && activeToggle.isChecked() == target
+                        && (Boolean) field(clips, "automatic") == target);
+            }
+            Object previous = field(activity, "link");
+            Button refresh = (Button) field(activity, "refresh");
+            refresh.performClick();
+            assertFalse(refresh.isEnabled());
+            until("Approved refresh", () -> field(activity, "link") != previous
+                    && refresh.isEnabled() && (Boolean) field(clips, "allowed"));
+            assertEquals(address, activity.getSharedPreferences("devices", 0).getString("host", ""));
+            controller.pause().stop();
+            assertNull(field(activity, "link"));
+            controller.restart().start().resume().visible();
+            until("Reopened", () -> (Boolean) field(clips, "allowed"));
+            automation(activity);
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
+}

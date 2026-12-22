@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PYTHONPATH="$PWD/linux${PYTHONPATH:+:$PYTHONPATH}"
+python3 -m unittest discover -s tests
+python3 tests/latency.py
+bash android/build.sh debug
+out=android/build/check
+rm -rf "$out"
+mkdir -p "$out"
+jar=android/build/json.jar
+if [[ ! -f $jar ]]; then
+    curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$jar"
+fi
+echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jar" | sha256sum -c -
+export PROBE_CP="$out:android/build/core.jar:$jar:$ANDROID_HOME/platforms/android-35/android.jar"
+javac --release 17 -encoding UTF-8 -cp "$PROBE_CP" -d "$out" android/*.java tests/*.java
+for test in ProviderCheck Gestures QueueCheck Search TimelineCheck; do
+    java -ea -cp "$PROBE_CP" "dev.deskpilot.remote.$test"
+done
+python3 tests/interop.py
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+HOME="$home" xvfb-run -a python3 tests/gui.py
+xvfb-run -a python3 tests/clip_transport.py

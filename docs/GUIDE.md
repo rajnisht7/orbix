@@ -1,0 +1,199 @@
+# Orbix user guide
+
+Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi network. The desktop window hosts the service. Closing it disconnects phones. Minimize it to keep using the remote.
+
+## Updating
+
+Close the previous Linux host before launching the new one. Existing Orbix and legacy DeskPilot identities are reused. Android updates require the same package ID and signing certificate. If switching from a debug build, uninstall it and pair again. Remove the old phone entry on Linux.
+
+For the standalone Linux archive, extract it, open a terminal in the extracted directory and run `bash start.sh`. The first launch needs Python 3.11+, Tk, venv, pip, a C compiler and Python and Linux development headers. For an installed Linux package, use the desktop menu or run `orbix` instead of `bash start.sh` throughout this guide.
+
+## Connections
+
+Select your phone on Linux, enable **Connections**, then open **Network** on Android. The two pages show saved NetworkManager Wi-Fi profiles and previously paired devices on the default BlueZ adapter. A dot marks an active connection. Tap a different entry or the radio power button, review the change, then tap **Apply**. Save new Wi-Fi credentials and pair new Bluetooth devices on Linux first. For two similar names, compare the suffix against the profile UUID or Bluetooth address.
+
+On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils. Check that NetworkManager manages Wi-Fi, your Bluetooth service is running and the desktop account can change radio settings. Orbix uses nmcli and bluetoothctl. It uses gdbus to activate a saved network when available, with nmcli as the fallback. It never asks for your Wi-Fi password or runs as root.
+
+**Before turning off Wi-Fi**, make sure the laptop has another route to your phone, or schedule a later Wi-Fi on command first. Turning off the only link prevents the phone from contacting the laptop until the link returns. You can always use the laptop controls. While switching networks, join the new network on your phone too. Orbix follows the laptop's default IPv4 address unless started with an explicit --ip. If the address changes, use **Device → Update laptop IP** and approve the new connection. Check the task history after reconnecting.
+
+## Agent
+
+1. Enable **Agent** for your phone on Linux. Enable **Power controls** for lock, suspend, shutdown or restart, **Connections** for radios, and **Apps & keyboard** for apps, windows, browser tabs and searches.
+2. On Android open **Agent**. The default Offline planner understands the examples below. For natural language, tap **On device**, choose OpenAI, Claude, Groq or Gemini and enter an API key for that provider. You can change the model ID. OpenAI uses the Responses API, Claude uses Messages and Groq and Gemini use Chat Completions. For Gemini, enter a Google AI Studio API key. The default model is gemini-3.1-flash-lite. Choose a text model compatible with that endpoint. Groq defaults to openai/gpt-oss-120b.
+3. Enter one request, tap **Review task**, check the exact action, target and time, then confirm. The delay starts when Linux accepts the task. Cancel the preview to discard it. Only a laptop acknowledgement produces **Task added**.
+4. Open **Agent** to review creation, due and finish times, results and failure reasons. **Edit** replaces a pending request and restarts its delay after confirmation. **Delete** removes a pending task. Running actions cannot be recalled.
+
+| Offline example | Effect |
+| --- | --- |
+| lock screen after 15 minutes | Ask Linux to lock the session |
+| wifi on after 21 minutes | Schedule this first if the laptop will disconnect |
+| turn off wifi after 20 minutes | Disable laptop Wi-Fi |
+| wifi switch Home | Activate the saved profile named Home |
+| bluetooth connect Headset | Connect a previously paired device |
+| launch Firefox | Launch a unique installed app |
+| focus Terminal | Focus a matching window |
+| tab Inbox | Select a matching browser tab |
+| youtube check | Look for YouTube in readable browser tab titles |
+| youtube if open abc | Search YouTube for abc only if a YouTube title was found |
+| youtube abc | Open a YouTube search |
+| search lunar eclipse | Open a Google search |
+| volume 35 | Set output volume to 35 percent |
+| brightness 60 | Set panel brightness to 60 percent |
+| status | Read CPU, RAM, disk and available battery data |
+| now playing | Read the current media title when available |
+
+### Wait for an event
+
+Update Linux and Android together. Enable **Agent** and **Apps & keyboard** for the paired phone. Start one video or song and leave the intended window focused. Try **Media is playing press down arrow button as soon as media ends**. The offline planner also understands **When the song ends press Down**. Check that the preview says **When the current track ends** and confirm.
+
+At review, Linux reports which operations this phone can use. A provider can combine actions with one event, such as “When the movie ends set volume to 30 and lock the screen” or “When the battery drops below 20 percent set brightness to 35”. Supported events include current track completion, playback active or paused, plugged in or unplugged, and battery above or below a percentage. State conditions already satisfied run immediately. Navigation keys include arrows, Page Up and Down, Home, End, Tab, Space, Esc and Enter. The API key only authorizes planning. Check the preview, especially the condition and target, before confirming.
+
+Linux waits up to 24 hours after accepting an event. The phone can disconnect. Keep the Linux process running. Use History to edit or delete a pending task. Delayed key presses require Plasma window detection or X11 with wmctrl and xprop. Orbix checks that the window active when the wait started is still active before sending a key. This does not identify a particular tab within the window.
+
+End detection needs one active MPRIS player with duration and position. Orbix compares playback progress and track changes near the end. Pausing mid-track keeps the task pending. Early skips and player loss can fail the task. Skipping or stopping in the final fraction of a second can look like completion. A live stream or a player that stops reporting progress may never provide a reliable end signal.
+
+### Voice commands and history
+
+Tap the microphone in **Agent** and grant microphone access when asked. Speak in the phone speech service's configured language. Tap the listening button again to cancel. Orbix appends the transcript to your draft. Edit the text, tap **Review task** and check the destination before confirming. Dictation never starts a task by itself. If recognition is unavailable, type instead.
+
+Voice recognition uses the device speech service, with on-device recognition preferred on Android 12 and later when available. The system recognizer may use network processing. Orbix does not save microphone audio. The selected planner receives text only when cloud planning is needed.
+
+**History** opens the task list. Tap a row for the action, timestamps and outcome. Choose **Command** to return to the draft. Pending private searches can be deleted. To change one, delete it and submit a fresh command.
+
+### Browser-specific commands
+
+Enable **Agent** and **Apps & keyboard** on Linux. Orbix supports Brave, Firefox, Chrome, Chromium and Edge installed on the executable path or via their supported Flatpak IDs. It passes the selected browser its private mode flag. If the requested browser cannot be found, the task fails without switching browsers. A launch acknowledgement cannot verify the page loaded or whether device policy permitted private mode.
+
+| Request | Destination |
+| --- | --- |
+| open funny episode in Brave incognito | Google results in a Brave private window |
+| search funny episode on YouTube in Brave incognito | YouTube results in a Brave private window |
+| open a new incognito window in Brave | Blank private window |
+| open Gmail in Firefox private mode | Gmail in Firefox private browsing |
+| open GitHub in Edge | GitHub in a regular Edge window |
+
+A phrase opens search results. Orbix does not choose or play a video automatically. The direct commands above work locally even with a cloud planner selected. Complex requests can still go to your provider. Private searches are hidden from Orbix history, including the full task when one step uses private browsing. The laptop holds the target in memory until execution. The browser receives the URL as a process argument and the destination receives the search query. Do not include secrets in commands.
+
+### Conditional plans
+
+Try **Check if any browser have YouTube tab open if not then open it**. Orbix recognizes this pattern locally, even with a provider selected. It checks non-private browser windows at execution time and leaves an existing match alone. If no matching tab is found it opens the YouTube homepage in the default browser. Incomplete scans stop the step to avoid opening a duplicate. Enable Apps & keyboard on Linux. The same pattern supports GitHub, Gmail, Google, Reddit, Wikipedia, Spotify, WhatsApp, Netflix and LinkedIn.
+
+With a provider selected you can combine up to five supported actions under one delay or one event. For example, ask “If Firefox is missing launch Firefox, then set volume to 30” or “If a YouTube tab is open switch to that tab, then set brightness to 50”. Check the full preview. Each step can test whether a tab or application window is present or absent. Conditions are evaluated in order. Adjacent opposite checks on the same target share one observation, so an if/else pair runs only one branch. Window matching uses titles and app names. Tabs are identified by title, so a misleading title can give a false match. A false condition skips its step. Errors stop later steps. Earlier changes are kept. Lock, restart, shutdown and suspend must be last.
+
+Browser shortcuts include new tab, next tab, previous tab, reopen tab, reload, back and forward. A regular browser window must be active. Orbix checks focus again before sending the shortcut. Opening an app or website hands it to Linux and does not wait for a page to load. Split timing-sensitive actions into separate tasks.
+
+Other offline commands include **mute**, **play pause**, **next**, **previous**, **stop**, **forward**, **back**, **bluetooth on**, **bluetooth off**, **suspend**, **restart** and **shutdown**. Add a delay such as "after 30 seconds" or "in 2 hours". Timers support up to seven days. The planner only proposes listed controls. Arbitrary scripts, typing, clipboard access, recurring schedules and nested plans are outside its scope.
+
+Browser checks use the same tab discovery as the Apps panel. Orbix may cycle windows and tabs. Titles can be missing or misleading. A search opens a results URL in the default browser and leaves the original tab intact. Completed indicates a successful command or handoff. Orbix cannot verify page loads, whether an app stayed open or whether the laptop completed shutdown.
+
+**Keep Linux Orbix running.** A confirmed task runs even after the phone disconnects. Permissions are checked again at execution. Closing the host marks unfinished jobs failed. If Linux sleeps past a deadline by more than a minute, Orbix skips that action. Verify the laptop state before retrying an interrupted command. History is available while connected. For non-private tasks Orbix stores task text, targets, timestamps and results in tasks.json in the private Linux configuration directory. Each phone has its own history, with up to 24 pending jobs and approximately 100 recent results. Unpairing removes that phone's history and pending tasks.
+
+**Provider privacy.** Offline planning stays local. When a provider is needed, Orbix sends your request and supported actions, enabled controls, event types, playing player count, timeline availability and battery sensor availability directly from the phone to that service when you review a task. Provider billing and data policies apply even if you cancel the preview. Orbix keeps the key in Android activity memory. Choose Offline to clear the selection or re-enter it after restarting the app. Keys are never part of the Linux protocol. Do not include secrets in task descriptions. The planner receives no automatic clipboard, app list, task history or browsing data.
+
+## Apps
+
+Select your paired phone on Linux and enable **Apps & keyboard**. This lets the phone see app names and window titles, launch visible desktop applications, control windows and browser tabs, and send keyboard input to the focused application. Only grant access to a trusted phone. Closing the Linux service resets this permission.
+
+Open **Apps** on Android. Each section has search and a refresh button.
+
+- **Launch** lists graphical apps from the desktop menu, including exported Flatpak and Snap entries. Tap a result to start it. The Linux host needs `gio` from glib2.
+- **Windows** lists open windows, including separate windows from the same app. Tap one to focus it. On Wayland this requires KDE Plasma 6. Other X11 desktops need `wmctrl` and `xprop`. On CachyOS install both with `sudo pacman -S --needed wmctrl xorg-xprop`.
+- **Tabs** starts with a list of browser windows. Two windows from the same browser get separate rows even when their titles match. Tap a window to bring it forward and load its tab titles. Search, then tap the tab you want. Orbix restores the window again if it was minimized. Use **‹ Windows** to pick a different browser window.
+
+### Browser support
+
+No browser extension or native messaging helper is required. Remove the old DeskPilot Tabs extension from your browser if you installed it with 0.5. Orbix no longer connects to it.
+
+Open **Apps → Tabs**, pick a window and tap a title to switch. Orbix tries the Linux AT-SPI tab strip first. If unavailable, the fallback uses the virtual keyboard to briefly cycle tabs and read the changing window caption. Keep the browser focused while the list loads. This can wake sleeping tabs, trigger page activity and change which tabs count as recently used. The scan tries to return to the starting title.
+
+The keyboard method needs /dev/uinput access and standard browser shortcuts. It uses Alt with digits for Firefox and LibreWolf, Ctrl with digits for Brave, Chrome, Chromium and Edge, and Ctrl+Page Down for advancing. Switching stops if focus is lost. The scan is limited to 48 entries and a time budget. Repeated or changing titles, pinned groups and custom shortcuts can produce an incomplete list or an incorrect match. Refresh after closing or moving tabs. With X11 fallback install xprop. Wayland switching requires Plasma 6.
+
+Window and tab titles may include private information. The Tabs picker skips common English private-window labels. The desktop does not reliably identify all private windows, especially in other languages. Disable Apps access before handling sensitive material.
+
+### Keyboard
+
+With **Apps & keyboard** enabled, tap **Keyboard** on the phone. Select the target field on your laptop first. Tap one or more modifiers, then a key. For example, tap Ctrl and C to copy or Alt and Tab to switch windows. Modifiers reset after each key. The separate Super key beside Space sends Super by itself. Hold an arrow, Delete or Backspace to repeat. Scroll down for F1–F12, navigation keys and the number pad.
+
+The keyboard sends physical key positions using /dev/uinput. The laptop keyboard layout, Caps Lock and Num Lock determine the output. Key labels follow US QWERTY. The keyboard does not change the clipboard.
+
+## Clipboard
+
+Select your phone on Linux and turn on **Clipboard**. This grants that phone permission to read and replace the laptop clipboard until you turn it off, unpair, or exit Orbix. The separate **Sync clipboard** switch starts off.
+
+- **On Linux**, choose **Open clipboard** to view the phone's current text or image. Select an item and click **Copy to laptop** to use it locally.
+- **On Android**, tap **Clipboard** to see the laptop clipboard. Tap **Copy to phone** to paste it in another app.
+- **Sync clipboard** can be turned on or off in either viewer. With sync on, copy on one device to update the other. When both sides have new content, choose the copy to keep on Android. Clearing one clipboard will not clear the other. Closing a preview leaves sync running until disabled or the host exits.
+- Keep Orbix in the foreground on Android. After copying in another app, return to Orbix to send that copy or receive laptop updates. You can also use **Share → Orbix** and confirm **Send shared item**.
+- Each viewer remembers up to eight items observed while open, within a 12 MiB history budget. It cannot retrieve your keyboard's old history. Copies made between polls may be missed. Close the viewer to discard recent previews.
+
+Paste normally in the destination app. Image paste requires an app that accepts images. UTF-8 text is limited to 256 KiB. Still images transfer as PNG up to 8 MiB and 16 megapixels. Linux accepts PNG, JPEG and WebP.
+
+Clipboard sync uses a separate TLS connection with the same paired credentials. The Android app checks for laptop changes about every 850 ms when active. The desktop uses wl-clipboard on Wayland or xclip on X11. Only enable sharing with trusted phones. Copied text may include secrets. Sensitive flags are honored where recognized, but apps may omit them. Android retains up to three recent received PNGs in private cache for pasting. System clipboard managers can retain copies independently. Disable sharing before copying passwords or codes.
+
+## Media
+
+Start playback on the laptop and tap **Media** on Android. The current title also appears on the home screen when space permits. Orbix uses metadata supplied by the player, with a filename fallback for recognized media. A player that supplies neither may show **Title unavailable**. The selector above the track title has three choices.
+
+- **Auto** prefers a playing MPRIS session and remembers the last active player when paused. If there is no controllable session or the action is unavailable, it tries the desktop media key.
+- **A named player** sends actions only to that application. Choose Haruna, VLC or the browser here when multiple players are open. A closed player stays unavailable until it returns or you select another source.
+- **System keys** sends the equivalent of a keyboard media button. It uses the same /dev/uinput permission as the touchpad. The desktop chooses which application receives it. Orbix still shows a title if it detects an active media session.
+
+With **Auto** or a named player, a red timeline shows elapsed, total and remaining time when the player supplies duration and position. Drag to preview the time and release to seek. Orbix checks the player and track again before seeking. If the track changes, try again on the new track. A read-only timeline means the player does not advertise seeking. System keys, live streams and sites without timing metadata may have no timeline.
+
+The Linux host uses D-Bus directly. No playerctl installation is needed. Start Orbix from your graphical desktop as your normal user. The launcher installs dbus-next in its local virtual environment on the first run. Avoid running the app with sudo.
+
+Play/pause, previous, next, stop and ten-second seek depend on player support. Hardware seek buttons may skip a different interval. For YouTube and other browser playback, start audio or video in the tab first. Choose the browser session or try System keys. If the desktop media keys and MPRIS are both unsupported, Orbix cannot control that page. Media controls never send generic shortcuts to the focused window.
+
+
+## Brightness
+
+In KDE Plasma, leave DESKPILOT_BACKLIGHT unset. Orbix now requests the internal panel through PowerDevil and checks the brightness that Plasma reports. On older systems it tries the legacy PowerDevil interface. A manual device override bypasses Plasma. If previously set in fish, run `env -u DESKPILOT_BACKLIGHT bash start.sh`. Test by setting 10% locally and 50% from Android, then pressing the brightness-up key. The key should step from 50%. The step size depends on your desktop.
+
+
+## Power and monitoring
+
+Select the paired phone on Linux and enable **Power controls**. This grants that phone all four actions until access is toggled off or revoked. Each action in the Android **System** dialog asks for confirmation. Save work before shutting down or restarting. Authorization and inhibitors are handled by Linux. A refused action is reported on the phone. No forced shutdown or privilege escalation is attempted.
+
+The phone displays battery level, CPU and memory. Open **System** for power connection, root filesystem usage and aggregate network transfer rates. Samples refresh every two seconds while the app is open. CPU and network rates require two samples. A dash indicates unavailable data. Resume from suspend requires a local wake source.
+
+## CachyOS / Arch
+
+Install the desktop dependencies and launch from this directory as your normal user. The first run downloads Python dependencies into a local virtual environment. Use Python 3.11 or newer.
+
+```sh
+sudo pacman -S --needed python python-pip tk gcc make linux-api-headers brightnessctl wireplumber acl wl-clipboard xclip glib2 at-spi2-core
+bash start.sh
+```
+
+The audio session needs PipeWire with WirePlumber. Check it with `wpctl get-volume @DEFAULT_AUDIO_SINK@`. Outside Plasma the desktop reads the panel from /sys/class/backlight and tries brightnessctl, logind, a permitted direct write and KDE PowerDevil where available. It reads back the level after writing. The brightnessctl package is optional but recommended. On CachyOS use `sudo pacman -S --needed brightnessctl` if the other methods fail. Check the panel with `brightnessctl -c backlight -l`. When several backlights exist, choose the correct panel explicitly, for example `env DESKPILOT_BACKLIGHT=intel_backlight bash start.sh`. Use the actual device name from your laptop. Missing or unreadable controls are disabled. External monitors and PulseAudio-only systems are outside this version.
+
+### Touchpad, keyboard and system media key permissions
+
+Check `test -w /dev/uinput && echo ready`. If unavailable, the following grants your desktop user temporary access to create virtual input devices. This affects all programs running as that user. Use only on your own trusted machine. Never run the app as root.
+
+```sh
+sudo modprobe uinput
+sudo setfacl -m "u:$(id -un):rw" /dev/uinput
+```
+
+Close Orbix and remove the temporary grant with `sudo setfacl -x "u:$(id -un)" /dev/uinput`. The grant also goes away when the device node is recreated.
+
+## Pair and use
+
+1. Install the signed Orbix APK from the same release on the phone.
+2. Select **Pair a phone** in the Linux window. Open **Scan QR** on Android and grant camera permission. Scan within two minutes. Keep the code private.
+3. Check the requesting device name and address on the laptop. Approve only your own phone within 45 seconds.
+4. Drag a slider and release it, or use the five-point buttons. Brightness has a 1% floor. Tap Mute to toggle sound.
+5. Move one finger to point. Tap once or twice for left clicks. Tap with two fingers for right click. Slide two fingers vertically to scroll. The virtual mouse is initialized when the service starts.
+6. Choose **Full screen** above the touchpad for more room. Use **Exit full screen** or Back to return.
+7. Use **Unpair** on Linux to revoke access. **Device → Forget laptop** only clears the phone's local copy.
+
+Android saves one laptop. Install the APK over your existing copy to keep the pairing. Closing either app ends the live connection. Reopen both apps to reconnect automatically. For a fresh approval, tap **↻** next to **Device** and choose **Allow** on Linux within 45 seconds. If the laptop address changes, use **Device → Update laptop IP** and approve on Linux. Orbix checks the original certificate before sending your saved token. A revoked pairing or a new laptop identity requires a fresh QR.
+
+After restarting the Linux app, enable **Clipboard** for the phone again and turn on **Sync clipboard** if desired. On Android the switch waits for confirmation from Linux. When both clipboards already contain different items, choose which one to copy first.
+
+On VPNs or multiple interfaces, choose the laptop's Wi-Fi IPv4 address explicitly with `bash start.sh --ip 192.168.1.25`, substituting the actual address. Allow TCP 47832 from the phone on the trusted LAN if required. Guest networks may isolate clients. Do not forward the port to the internet.
+
+## Implementation
+
+Python/Tk runs the Linux UI and an asyncio TLS server. The native Java Android app uses ZXing Core for scanning. Each message is a newline-terminated JSON object. The QR carries the IPv4 endpoint, the certificate fingerprint and a one-use random invitation. After approval the app receives a separate reconnect token. Linux stores its digest and a private TLS identity under ~/.config/orbix for new installs or ~/.config/deskpilot when an existing identity is present. Android stores the credential in app-private preferences. Keep the configuration private.

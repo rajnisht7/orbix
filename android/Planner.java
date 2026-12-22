@@ -1,0 +1,443 @@
+package dev.deskpilot.remote;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.*;
+import javax.net.ssl.HttpsURLConnection;
+
+final class Planner {
+    static final String[] PROVIDERS = {"Offline", "OpenAI", "Claude", "Groq", "Gemini"};
+    static final String[] MODELS = {"", "gpt-5-mini", "claude-haiku-4-5", "openai/gpt-oss-120b", "gemini-3.1-flash-lite"};
+    private static final String[] ENDPOINTS = {"", "https://api.openai.com/v1/responses",
+            "https://api.anthropic.com/v1/messages", "https://api.groq.com/openai/v1/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"};
+    private static final String ACTIONS = "lock suspend shutdown restart wifi_on wifi_off wifi_switch "
+            + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
+            + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing site shortcut browse key";
+    private static final String SITES = "youtube github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
+    private static final String SHORTCUTS = "new_tab next_tab previous_tab reload reopen_tab back forward";
+    private static final String NAVIGATION = "DOWN UP LEFT RIGHT PAGEUP PAGEDOWN HOME END TAB SPACE ESC ENTER";
+    private static final Pattern END = Pattern.compile("(?i)\\b(?:when|once|as soon as|after) (?:the |this |current )*(?:media|video|song|track|movie|playback) (?:ends?|finishes|is over|has ended)\\b");
+    private static final Pattern KEY = Pattern.compile("(?i)^(?:press|hit|tap) (?:the )?(?:arrow )?([a-z]+(?: (?:up|down))?)(?: arrow)?(?: key| button)?$");
+
+    static String eventName(String event) {
+        switch (event) {
+            case "media_end": return "When the current track ends";
+            case "media_playing": return "When media is playing";
+            case "media_paused": return "When media is paused";
+            case "charging": return "When plugged in";
+            case "unplugged": return "When unplugged";
+            default: return "When " + event.replace('_', ' ').replace(':', ' ') + "%";
+        }
+    }
+
+    private static JSONObject timed(JSONObject plan, String event) throws Exception {
+        if (!event.matches("media_(end|playing|paused)|charging|unplugged|battery_(below|above):(100|[1-9]?[0-9])")
+                || plan.getInt("delay") != 0)
+            throw new IllegalArgumentException("Use one supported event or a timer.");
+        return plan.put("trigger", event);
+    }
+
+    private static JSONObject localEvent(String input) throws Exception {
+        String text = input.trim().replaceAll("\\s+", " ").replaceFirst("[.!]$", "");
+        Matcher end = END.matcher(text);
+        if (!end.find()) return null;
+        String command = (text.substring(0, end.start()) + " " + text.substring(end.end())).trim()
+                .replaceFirst("(?i)^(?:media|video|music) is playing[, ]+", "")
+                .replaceAll("^, *| *,$", "").trim();
+        if (END.matcher(command).find()) throw new IllegalArgumentException("Use one event.");
+        return timed(local(command), "media_end");
+    }
+
+    static void checkCatalog(JSONObject plan, JSONObject catalog) throws Exception {
+        JSONArray allowed = catalog.getJSONArray("actions");
+        Set<String> actions = new HashSet<>();
+        for (int i = 0; i < allowed.length(); ++i) actions.add(allowed.getString(i));
+        JSONArray steps = plan.getString("action").equals("workflow") ?
+                new JSONArray(plan.getString("value")) : new JSONArray().put(plan);
+        for (int i = 0; i < steps.length(); ++i) {
+            JSONObject step = steps.getJSONObject(i);
+            String name = step.getString("action");
+            if (!actions.contains(name) || (!step.optString("when", "always").equals("always") && !actions.contains("tab"))) {
+                String group = contains("lock shutdown restart suspend", name) ? "Power controls" :
+                        name.startsWith("wifi") || name.startsWith("bluetooth") ? "Connections" : "Apps & keyboard";
+                throw new IllegalArgumentException("Enable " + group + " for this phone on Linux.");
+            }
+        }
+        String event = plan.optString("trigger");
+        if (event.equals("media_end")) {
+            if (catalog.optInt("playing") != 1)
+                throw new IllegalArgumentException("Play exactly one track on the laptop, then review again.");
+            if (!catalog.optBoolean("timeline"))
+                throw new IllegalArgumentException("The player does not report duration and position.");
+        }
+        if (!event.isEmpty() && !event.startsWith("media_") && !catalog.optBoolean("battery"))
+            throw new IllegalArgumentException("No battery sensor available.");
+    }
+
+    private static final String RULES = "Plan an English or Hinglish Linux laptop request. Return ONLY JSON. "
+            + "For a simple request use {\"action\":\"lock\",\"value\":\"\",\"delay\":900}. "
+            + "Compose available actions. Optional top-level trigger applies to the whole plan once, with delay 0. "
+            + "Allowed triggers: media_end (current track finishes), media_playing, media_paused, charging, unplugged, "
+            + "battery_below:N, battery_above:N (replace N by an integer percentage). Never replace an event with immediate execution. "
+            + "Action key presses one navigation key. Its value must be one of " + NAVIGATION + ". "
+            + "Example: when the song ends hit right arrow = {\"action\":\"key\",\"value\":\"RIGHT\",\"delay\":0,\"trigger\":\"media_end\"}. "
+            + "For browser-specific searches or opening a website in a named browser use browse. "
+            + "Value format browser|mode|kind|target. Browser is brave, firefox, chrome, chromium or edge. "
+            + "Mode private for incognito/InPrivate, otherwise normal. Kind web for generic terms, youtube for YouTube searches, "
+            + "site for supported site names, home with target - for a blank window. No arbitrary URLs. "
+            + "Example open funny episode in Brave incognito means {\"action\":\"browse\",\"value\":\"brave|private|web|funny episode\",\"delay\":0}. "
+            + "Never use regular search for private requests. Do not inspect existing private tabs. "
+            + "For conditions or sequences use {\"delay\":0,\"steps\":[{\"when\":\"tab_missing\",\"match\":\"YouTube\",\"action\":\"site\",\"value\":\"youtube\"}]}. "
+            + "This exact example means check every browser and open YouTube ONLY if absent. Never use launch for websites. "
+            + "Use 1-5 ordered steps. Each when is always (match empty), tab_open, tab_missing, app_open or app_missing "
+            + "(match the requested title or app name). Conditions use current laptop state. No nested steps. "
+            + "Example: if Firefox isn't running open it, then set volume to 30: "
+            + "{\"delay\":0,\"steps\":[{\"when\":\"app_missing\",\"match\":\"Firefox\",\"action\":\"launch\",\"value\":\"Firefox\"},"
+            + "{\"when\":\"always\",\"match\":\"\",\"action\":\"volume\",\"value\":\"30\"}]}. "
+            + "Delay is seconds before the entire task, default 0, maximum 604800. Power commands must be last. "
+            + "Available action names: " + ACTIONS + ". Use string value for key, browse as above, brightness (1-100), volume (0-100), "
+            + "launch (app name), focus (window), tab (switch to tab title), wifi_switch (saved profile), bluetooth_connect (paired device), "
+            + "web_search, youtube_search and youtube_if_open (query), site (one of " + SITES + "), "
+            + "shortcut (in the active browser only, one of " + SHORTCUTS + "). Otherwise value is empty. "
+            + "youtube_check only checks titles. youtube_if_open searches only if YouTube found. system_status reads battery, CPU, disk and RAM. "
+            + "now_playing reads media title. playPause and mute are toggles. Do not guess current state. "
+            + "Return {} for unsupported, ambiguous or absolute-time requests. No markdown, code or extra fields.";
+
+    private static final String BROWSERS = "brave firefox chrome chromium edge";
+    private static final Pattern PRIVATE = Pattern.compile("(?i)\\b(?:incognito|private|inprivate|in cognito)\\b");
+    private static final Pattern BROWSER = Pattern.compile("(?i)\\b(" + BROWSERS.replace(" ", "|") + ")\\b");
+
+    private static String[] browserParts(String value) {
+        String[] parts = value.split("\\|", 4);
+        if (parts.length != 4 || !contains(BROWSERS, parts[0]) || !contains("private normal", parts[1])
+                || !contains("web youtube site home", parts[2]) || parts[3].trim().isEmpty()
+                || (parts[2].equals("site") && !contains(SITES, parts[3]))
+                || (parts[2].equals("home") && !parts[3].equals("-")))
+            throw new IllegalArgumentException("Check browser, mode and search terms.");
+        return parts;
+    }
+
+    private static String browserLabel(String value) {
+        String[] parts = browserParts(value);
+        String browser = Character.toUpperCase(parts[0].charAt(0)) + parts[0].substring(1);
+        String prefix = browser + (parts[1].equals("private") ? " · Private window" : " · Regular window");
+        if (parts[2].equals("home")) return prefix;
+        String destination = parts[2].equals("site") ? "Open " : parts[2].equals("youtube") ? "YouTube search · " : "Web search · ";
+        return prefix + "\n" + destination + parts[3];
+    }
+
+    private static JSONObject browserRequest(String input) throws Exception {
+        String text = input.trim().replaceAll("\\s+", " ").replaceFirst("[.!]$", "");
+        if (text.matches("(?i).*\\b(then|after|if|and|phir|agar)\\b.*")) return null;
+        String names = "(" + BROWSERS.replace(" ", "|") + ")";
+        String mode = "(?: (incognito|in cognito|private|inprivate)(?: mode| window)?)?";
+        Matcher blank = Pattern.compile("(?i)^open (?:a )?(?:new )?(?:incognito|private|inprivate) (?:window|tab) (?:in|on) " + names + "$").matcher(text);
+        if (blank.matches()) return validate(new JSONObject().put("action", "browse")
+                .put("value", blank.group(1).toLowerCase(Locale.ROOT) + "|private|home|-").put("delay", 0));
+        Matcher end = Pattern.compile("(?i)^(?:open|search(?: for)?|find) (.+?) (?:in|using|on) " + names + mode + "$").matcher(text);
+        Matcher start = Pattern.compile("(?i)^(?:open )?" + names + mode + "(?: (?:mein|me|for|and search) (.+?)(?: search karo| kholo| open karo)?)?$").matcher(text);
+        String browser, query;
+        if (end.matches()) {
+            browser = end.group(2);
+            query = end.group(1);
+        } else if (start.matches()) {
+            browser = start.group(1);
+            query = start.group(3);
+        } else return null;
+        String kind = "web";
+        if (query == null) {
+            kind = "home";
+            query = "-";
+        } else {
+            if (PRIVATE.matcher(query).find()) return null;
+            String lower = query.toLowerCase(Locale.ROOT);
+            if (contains(SITES, lower)) {
+                kind = "site";
+                query = lower;
+            } else if (lower.endsWith(" on youtube") || lower.startsWith("youtube ")) {
+                kind = "youtube";
+                query = query.replaceFirst("(?i)^youtube (?:search )?", "").replaceFirst("(?i) on youtube$", "");
+            }
+        }
+        String value = browser.toLowerCase(Locale.ROOT) + (PRIVATE.matcher(text).find() ? "|private|" : "|normal|") + kind + "|" + query;
+        return validate(new JSONObject().put("action", "browse").put("value", value).put("delay", 0));
+    }
+
+    static JSONObject checkPrivacy(String input, JSONObject plan) throws Exception {
+        if (!PRIVATE.matcher(input).find()) return plan;
+        Matcher requested = BROWSER.matcher(input);
+        String browser = requested.find() ? requested.group(1).toLowerCase(Locale.ROOT) : "";
+        JSONArray items = "workflow".equals(plan.optString("action")) ? new JSONArray(plan.getString("value")) : new JSONArray().put(plan);
+        boolean found = false;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject step = items.getJSONObject(i);
+            String action = step.getString("action");
+            if ("browse".equals(action)) {
+                String[] parts = browserParts(step.getString("value"));
+                if (!parts[1].equals("private") || (!browser.isEmpty() && !browser.equals(parts[0]))) break;
+                found = true;
+            } else if (contains("site launch focus tab web_search youtube_search youtube_if_open shortcut", action)) {
+                throw new IllegalArgumentException("Private window required. Name one browser and your search.");
+            }
+            if (i == items.length() - 1 && found) return plan;
+        }
+        throw new IllegalArgumentException("Could not confirm a private window. Try “Open cats in Brave incognito”.");
+    }
+
+    private static boolean contains(String options, String value) {
+        return Arrays.asList(options.split(" ")).contains(value);
+    }
+
+    private static JSONObject workflow(JSONObject plan) throws Exception {
+        JSONArray steps = plan.getJSONArray("steps");
+        Object delay = plan.opt("delay");
+        if (plan.length() != 2 || !(delay instanceof Integer) || (int) delay < 0 || (int) delay > 604800
+                || steps.length() < 1 || steps.length() > 5)
+            throw new IllegalArgumentException("Choose up to five steps with a single delay.");
+        for (int i = 0; i < steps.length(); ++i) {
+            JSONObject step = steps.getJSONObject(i);
+            String when = step.optString("when"), match = step.optString("match").trim();
+            if (step.length() != 4 || !(step.opt("when") instanceof String) || !(step.opt("match") instanceof String)
+                    || !contains("always tab_open tab_missing app_open app_missing", when)
+                    || when.equals("always") != match.isEmpty() || match.length() > 80
+                    || match.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
+                throw new IllegalArgumentException("Check the condition for step " + (i + 1));
+            Object target = step.get("value");
+            String action = step.getString("action");
+            // The window name may appear only in the condition.
+            if ("".equals(target) && ((when.equals("app_open") && action.equals("focus"))
+                    || (when.equals("app_missing") && action.equals("launch"))
+                    || (when.equals("tab_open") && action.equals("tab")))) {
+                target = match;
+            }
+            JSONObject simple = validate(new JSONObject().put("action", step.get("action"))
+                    .put("value", target).put("delay", 0));
+            if (i < steps.length() - 1 && contains("lock restart suspend shutdown", simple.getString("action")))
+                throw new IllegalArgumentException("Power commands must be last.");
+            step.put("value", simple.getString("value")).put("match", match);
+        }
+        String data = steps.toString();
+        if (data.getBytes(StandardCharsets.UTF_8).length > 1600) throw new IllegalArgumentException("Shorten this plan.");
+        return new JSONObject().put("action", "workflow").put("value", data).put("delay", delay);
+    }
+
+    static String describe(String action, String value) {
+        if (action.equals("browse")) return browserLabel(value);
+        if (!action.equals("workflow")) return (action.replace('_', ' ') + " " + value).trim();
+        try {
+            JSONArray steps = new JSONArray(value);
+            StringBuilder result = new StringBuilder();
+            for (int i = 0; i < steps.length(); i++) {
+                JSONObject step = steps.getJSONObject(i);
+                String when = step.getString("when");
+                if (i > 0) result.append("\n");
+                result.append(i + 1).append(". ");
+                if (!when.equals("always")) {
+                    result.append("If ").append(when.startsWith("tab") ? "tab " : "app ")
+                            .append("“").append(step.getString("match")).append("” is ")
+                            .append(when.endsWith("missing") ? "missing, " : "open, ");
+                }
+                String name = step.getString("action");
+                if (name.equals("browse")) {
+                    result.append(browserLabel(step.getString("value")));
+                    continue;
+                }
+                result.append(name.equals("site") ? "open" : name.replace('_', ' ')).append(" ").append(step.getString("value"));
+            }
+            return result.toString().trim();
+        } catch (Exception e) {
+            return "Invalid plan";
+        }
+    }
+
+    private static JSONObject siteRequest(String input) throws Exception {
+        String text = input.toLowerCase(Locale.ROOT).replaceAll("[,?.!]+", " ").trim().replaceAll("\\s+", " ");
+        Matcher m = Pattern.compile("(?:(?:check (?:if|whether) )?(?:any browser (?:has|have) (?:a )?)?)("
+                + SITES.replace(" ", "|") + ")(?: tab)?(?: is)? open(?: in any browser)? (?:and )?if not (?:then )?open (?:it|\\1)").matcher(text);
+        if (!m.matches()) return null;
+        JSONObject step = new JSONObject().put("action", "site").put("value", m.group(1))
+                .put("when", "tab_missing").put("match", m.group(1));
+        return workflow(new JSONObject().put("steps", new JSONArray().put(step)).put("delay", 0));
+    }
+
+    private static final Pattern TIMER = Pattern.compile("(?i)\\s+(?:after|in) (\\d+) (second|minute|hour)s?$");
+
+    static JSONObject validate(JSONObject plan) throws Exception {
+        if (plan.has("trigger")) {
+            JSONObject base = new JSONObject(plan.toString());
+            Object event = base.remove("trigger");
+            if (!(event instanceof String)) throw new IllegalArgumentException("Invalid event");
+            if (!base.has("delay")) base.put("delay", 0);
+            return timed(validate(base), (String) event);
+        }
+        if (plan.has("steps")) return workflow(plan);
+        Object action = plan.opt("action"), value = plan.opt("value"), delay = plan.opt("delay");
+        if (plan.length() != 3 || !(action instanceof String) || !Arrays.asList(ACTIONS.split(" ")).contains(action)
+                || !(value instanceof String) || !(delay instanceof Integer) || (int) delay < 0 || (int) delay > 604800)
+            throw new IllegalArgumentException("Unsupported request. Try a supported action or a shorter sequence.");
+        String v = ((String) value).trim();
+        if ((action.equals("site") && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
+            throw new IllegalArgumentException("Unsupported site or browser shortcut.");
+        if (action.equals("browse")) browserParts(v);
+        if (action.equals("key")) {
+            v = v.toUpperCase(Locale.ROOT).replace("ARROW", "").replace(" ", "");
+            if (!contains(NAVIGATION, v)) throw new IllegalArgumentException("Unknown navigation key");
+        }
+        boolean target = Arrays.asList("key", "browse", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
+                "youtube_if_open", "web_search", "volume", "brightness").contains(action);
+        if (target == v.isEmpty() || v.length() > 160 || v.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
+            throw new IllegalArgumentException("Check the task target.");
+        if (action.equals("volume") || action.equals("brightness")) {
+            if (!v.matches("[0-9]{1,3}") || Integer.parseInt(v) > 100 || (action.equals("brightness") && Integer.parseInt(v) == 0))
+                throw new IllegalArgumentException("Invalid percentage.");
+        }
+        return plan.put("value", v);
+    }
+
+    static JSONObject local(String input) throws Exception {
+        JSONObject event = localEvent(input);
+        if (event != null) return event;
+        Matcher timer = TIMER.matcher(input);
+        long seconds = 0;
+        if (timer.find()) {
+            String unit = timer.group(2).toLowerCase(Locale.ROOT);
+            if (timer.group(1).length() > 6) throw new IllegalArgumentException("Delay too long.");
+            seconds = Long.parseLong(timer.group(1)) * (unit.equals("hour") ? 3600 : unit.equals("minute") ? 60 : 1);
+            input = input.substring(0, timer.start());
+        }
+        if (seconds < 0 || seconds > 604800) throw new IllegalArgumentException("Choose a delay up to seven days.");
+        Matcher button = KEY.matcher(input);
+        if (button.matches()) return validate(new JSONObject().put("action", "key")
+                .put("value", button.group(1)).put("delay", (int) seconds));
+        JSONObject direct = browserRequest(input);
+        if (direct != null) return direct.put("delay", (int) seconds);
+        JSONObject conditional = siteRequest(input);
+        if (conditional != null) return conditional.put("delay", (int) seconds);
+        String lower = input.toLowerCase(Locale.ROOT);
+        String action = lower.replace("wi-fi", "wifi").replace("lock screen", "lock")
+                .replaceFirst("^turn (on|off) (wifi|bluetooth)$", "$2 $1").replace(' ', '_');
+        if (action.equals("battery") || action.equals("status")) action = "system_status";
+        String value = "";
+        String[][] prefixes = {{"launch ", "launch"}, {"open ", "launch"}, {"focus ", "focus"}, {"tab ", "tab"},
+                {"search ", "web_search"}, {"youtube if open ", "youtube_if_open"}, {"youtube ", "youtube_search"}, {"wifi switch ", "wifi_switch"},
+                {"bluetooth connect ", "bluetooth_connect"}, {"brightness ", "brightness"}, {"volume ", "volume"}};
+        for (String[] prefix : prefixes) {
+            if (lower.startsWith(prefix[0]) && !lower.equals("youtube check")) {
+                action = prefix[1];
+                value = input.substring(prefix[0].length());
+                break;
+            }
+        }
+        if (action.equals("launch") && contains(SITES, value.toLowerCase(Locale.ROOT))) {
+            action = "site";
+            value = value.toLowerCase(Locale.ROOT);
+        }
+        if (!action.equals("back") && !action.equals("forward") && contains(SHORTCUTS, action)) {
+            value = action;
+            action = "shortcut";
+        }
+        if (action.equals("play_pause")) action = "playPause";
+        return validate(new JSONObject().put("action", action).put("value", value).put("delay", (int) seconds));
+    }
+
+    static JSONObject body(int provider, String model, String input) throws Exception {
+        return body(provider, model, input, null);
+    }
+
+    static JSONObject body(int provider, String model, String input, JSONObject catalog) throws Exception {
+        String rules = RULES;
+        if (catalog != null) rules += " Current laptop capabilities and state: " + catalog
+                + ". Only listed actions are enabled. If unavailable never substitute another action.";
+        JSONObject body = new JSONObject().put("model", model);
+        if (provider == 1) return body.put("instructions", rules).put("input", input).put("store", false);
+        JSONArray messages = new JSONArray();
+        if (provider == 2) body.put("system", rules).put("max_tokens", 1000);
+        else messages.put(new JSONObject().put("role", "system").put("content", rules));
+        messages.put(new JSONObject().put("role", "user").put("content", input));
+        if (provider == 3 || provider == 4) body.put("response_format", new JSONObject().put("type", "json_object"));
+        return body.put("messages", messages);
+    }
+
+    static JSONObject parse(int provider, JSONObject response) throws Exception {
+        String text = "";
+        if (provider == 1) {
+            JSONArray items = response.getJSONArray("output");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                if ("message".equals(item.optString("type")))
+                    text = item.getJSONArray("content").getJSONObject(0).getString("text");
+            }
+        } else if (provider == 2) text = response.getJSONArray("content").getJSONObject(0).getString("text");
+        else text = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+        text = text.trim();
+        if (text.startsWith("```") && text.endsWith("```"))
+            text = text.substring(3, text.length() - 3).replaceFirst("(?i)^json", "").trim();
+        return validate(new JSONObject(text));
+    }
+
+    static JSONObject request(int provider, String model, String key, String input) throws Exception {
+        return request(provider, model, key, input, null);
+    }
+
+    static JSONObject request(int provider, String model, String key, String input, JSONObject catalog) throws Exception {
+        JSONObject plan = generate(provider, model, key, input, catalog);
+        if ((END.matcher(input).find() || input.matches("(?i).*\\b(?:gaana|gana|media|video|movie|song) (?:khatam|khatm) ho.*")) && !"media_end".equals(plan.optString("trigger")))
+            throw new IllegalArgumentException("The planner missed the end-of-media condition. Try again.");
+        if (catalog != null) checkCatalog(plan, catalog);
+        return plan;
+    }
+
+    private static JSONObject generate(int provider, String model, String key, String input, JSONObject catalog) throws Exception {
+        if (provider == 0) return checkPrivacy(input, local(input));
+        if (END.matcher(input).find()) {
+            try {
+                JSONObject event = localEvent(input);
+                if (event != null && event.optString("action").equals("key")) return event;
+            } catch (IllegalArgumentException ignored) {
+                // Let the provider try this wording.
+            }
+        }
+        JSONObject direct = END.matcher(input).find() ? null : browserRequest(input);
+        if (direct != null) return direct;
+        Matcher delayed = TIMER.matcher(input);
+        if (delayed.find() && browserRequest(input.substring(0, delayed.start())) != null)
+            return checkPrivacy(input, local(input));
+        JSONObject known = siteRequest(input);
+        if (known != null) return known;
+        if (!key.matches("[!-~]{8,512}") || model.isEmpty()) throw new IllegalArgumentException("Set an API key and model first.");
+        HttpsURLConnection c = (HttpsURLConnection) URI.create(ENDPOINTS[provider]).toURL().openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(35000);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json");
+        if (provider == 2) {
+            c.setRequestProperty("x-api-key", key);
+            c.setRequestProperty("anthropic-version", "2023-06-01");
+        } else c.setRequestProperty("Authorization", "Bearer " + key);
+        try {
+            byte[] data = body(provider, model, input, catalog).toString().getBytes(StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(data.length);
+            try (OutputStream out = c.getOutputStream()) { out.write(data); }
+            int code = c.getResponseCode();
+            if (code == 429) throw new IllegalArgumentException("Provider rate limit reached (HTTP 429). Wait before retrying. No task was created.");
+            if (code != 200) throw new IllegalArgumentException("Provider returned HTTP " + code + ". Check key, model and quota.");
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (bytes.size() + n > 262144) throw new IOException();
+                    bytes.write(buf, 0, n);
+                }
+                return checkPrivacy(input, parse(provider, new JSONObject(bytes.toString("UTF-8"))));
+            }
+        } finally { c.disconnect(); }
+    }
+}

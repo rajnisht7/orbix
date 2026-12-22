@@ -1,0 +1,513 @@
+package dev.deskpilot.remote;
+
+import android.app.*;
+import android.os.*;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.util.*;
+import java.text.DateFormat;
+import java.util.function.Consumer;
+
+final class Automation {
+    private final Activity app;
+    private final Consumer<String> send;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final List<JSONObject> jobs = new ArrayList<>();
+    private final List<JSONArray> devices = new ArrayList<>();
+    private AlertDialog dialog, child;
+    private LinearLayout list;
+    private TextView status, heading;
+    private EditText input;
+    private Button submit, providerButton, mic, historyButton, cancelEdit;
+    private LinearLayout composer;
+    private boolean showHistory;
+    private Dictation voice;
+    private String page, editing = "", model = "", key = "";
+    private int provider, generation, requestNumber;
+    private boolean waiting;
+    private int catalogRequest;
+    private String draft;
+    private final Runnable catalogTimeout = this::catalogExpired;
+
+    private void catalogExpired() {
+        draft = null;
+        planning(false);
+        status.setText("Laptop did not respond. Check that both apps are updated.");
+    }
+
+    private void planning(boolean busy) {
+        submit.setEnabled(!busy);
+        mic.setEnabled(!busy);
+        providerButton.setEnabled(!busy);
+        historyButton.setEnabled(!busy);
+        cancelEdit.setEnabled(!busy);
+    }
+    private final Runnable refresh = () -> load();
+
+    Automation(Activity app, Consumer<String> send) {
+        this.app = app;
+        this.send = send;
+    }
+
+    private LinearLayout column() {
+        LinearLayout box = new LinearLayout(app);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(app, 16);
+        box.setPadding(pad, pad / 2, pad, pad / 2);
+        return box;
+    }
+
+    private TextView label(LinearLayout box, String text, int color) {
+        TextView v = new TextView(app);
+        v.setTextColor(color);
+        v.setTextSize(14);
+        v.setText(text);
+        v.setPadding(0, 10, 0, 10);
+        box.addView(v);
+        return v;
+    }
+
+    private Button button(LinearLayout box, String text, Runnable action) {
+        Button b = Ui.button(app, text, action);
+        box.addView(b, -1, Ui.dp(app, 48));
+        return b;
+    }
+
+    private void pair(LinearLayout box, Button a, Button b) {
+        LinearLayout row = new LinearLayout(app);
+        for (Button item : new Button[]{a, b})
+            row.addView(item, new LinearLayout.LayoutParams(0, Ui.dp(app, 48), 1));
+        box.addView(row);
+    }
+
+    private int dp(int value) { return Ui.dp(app, value); }
+
+    private void microphone(boolean listening) {
+        String name = listening ? "cancel" : "mic";
+        int icon = app.getResources().getIdentifier("ic_" + name, "drawable", app.getPackageName());
+        mic.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        mic.setPadding(0, dp(14), 0, dp(14));
+        mic.setContentDescription(listening ? "Cancel voice input" : "Dictate command");
+        mic.setTooltipText(mic.getContentDescription());
+        input.setEnabled(!listening);
+        providerButton.setEnabled(!listening);
+        Ui.tint(mic, listening ? 0xff523243 : 0xff143c39, Ui.MINT);
+        submit.setEnabled(!listening);
+    }
+
+    void permission(boolean granted) {
+        if (voice != null) voice.permission(granted);
+    }
+
+    void pauseVoice() {
+        if (voice != null && voice.listening()) {
+            voice.cancel();
+            status.setText("Voice input paused");
+        }
+    }
+
+    private String plannerName() {
+        return (provider == 0 ? "On device" : Planner.PROVIDERS[provider]) + "  ▾";
+    }
+
+    private void compose(LinearLayout body) {
+        providerButton = Ui.button(app, plannerName(), this::providers);
+        providerButton.setContentDescription("Choose planner");
+        Ui.tint(providerButton, Ui.PANEL, Ui.MINT);
+        historyButton = Ui.button(app, "History", () -> historyMode(!showHistory));
+        pair(body, providerButton, historyButton);
+        composer = new LinearLayout(app);
+        composer.setOrientation(LinearLayout.VERTICAL);
+        composer.setPadding(0, dp(12), 0, 0);
+        body.addView(composer);
+        LinearLayout field = new LinearLayout(app);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setBackground(Ui.tile(app, Ui.BG, 18));
+        field.setPadding(dp(12), dp(8), dp(6), dp(8));
+        input = new EditText(app);
+        input.setBackground(null);
+        input.setTextColor(Ui.TEXT);
+        input.setHintTextColor(Ui.MUTED);
+        input.setTextSize(16);
+        input.setHint("What should I do?");
+        input.setMinLines(2);
+        input.setMaxLines(4);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+        mic = Ui.button(app, "", () -> voice.toggle());
+        field.addView(mic, dp(48), dp(48));
+        composer.addView(field);
+        cancelEdit = button(composer, "Cancel edit", () -> edit(null));
+        cancelEdit.setVisibility(View.GONE);
+        submit = button(composer, "Review task", this::review);
+        ((LinearLayout.LayoutParams) submit.getLayoutParams()).topMargin = dp(10);
+        Ui.tint(submit, Ui.MINT, Ui.BG);
+        voice = new Dictation(app, text -> status.setText(text), spoken -> {
+            String prior = input.getText().toString().trim();
+            input.setText(prior.isEmpty() ? spoken : prior + " " + spoken);
+            input.setSelection(input.length());
+        }, this::microphone);
+        microphone(false);
+    }
+
+    private void historyMode(boolean show) {
+        voice.cancel();
+        status.setText("");
+        showHistory = show;
+        composer.setVisibility(show ? View.GONE : View.VISIBLE);
+        list.setVisibility(show ? View.VISIBLE : View.GONE);
+        heading.setVisibility(show ? View.VISIBLE : View.GONE);
+        historyButton.setText(show ? "Command" : "History");
+        if (show) {
+            android.view.inputmethod.InputMethodManager keyboard =
+                    app.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
+            load();
+        } else main.removeCallbacks(refresh);
+    }
+
+    void show(boolean agent) {
+        close();
+        LinearLayout body = column();
+        if (agent) {
+            compose(body);
+        } else {
+            pair(body, Ui.button(app, "Wi-Fi", () -> select("wifi")),
+                    Ui.button(app, "Bluetooth", () -> select("bluetooth")));
+        }
+        status = new TextView(app) {
+            protected void onTextChanged(CharSequence text, int start, int before, int count) {
+                setVisibility(text.length() == 0 ? GONE : VISIBLE);
+            }
+        };
+        status.setVisibility(View.GONE);
+        status.setTextColor(Ui.MINT);
+        status.setTextSize(13);
+        status.setPadding(dp(4), dp(8), dp(4), dp(4));
+        body.addView(status);
+        heading = label(body, "", Ui.TEXT);
+        list = new LinearLayout(app);
+        list.setOrientation(LinearLayout.VERTICAL);
+        body.addView(list);
+        ScrollView scroll = new ScrollView(app);
+        scroll.addView(body);
+        dialog = new AlertDialog.Builder(app).setTitle(agent ? "Agent" : "Connections")
+                .setView(scroll).setNegativeButton("Close", null).show();
+        dialog.setOnDismissListener(d -> { if (dialog == d) close(); });
+        if (agent) {
+            page = "history";
+            historyMode(false);
+        } else select("wifi");
+    }
+
+    void close() {
+        generation++;
+        main.removeCallbacks(catalogTimeout);
+        draft = null;
+        if (voice != null) voice.cancel();
+        voice = null;
+        showHistory = false;
+        main.removeCallbacks(refresh);
+        AlertDialog old = dialog;
+        dialog = null;
+        if (child != null) child.dismiss();
+        if (old != null) old.dismiss();
+        jobs.clear();
+        devices.clear();
+        editing = "";
+        waiting = false;
+        child = null;
+        input = null;
+    }
+
+    private void select(String name) {
+        page = name;
+        heading.setText("");
+        list.removeAllViews();
+        status.setText("Loading…");
+        load();
+    }
+
+    private void load() {
+        main.removeCallbacks(refresh);
+        if (dialog == null) return;
+        if (waiting) {
+            main.postDelayed(refresh, 500);
+            return;
+        }
+        jobs.clear();
+        devices.clear();
+        waiting = true;
+        send.accept(",\"op\":" + JSONObject.quote(page) + ",\"serial\":" + (++requestNumber));
+    }
+
+    private void providers() {
+        child = new AlertDialog.Builder(app).setTitle("Choose a planner")
+                .setItems(Planner.PROVIDERS, (d, index) -> {
+                    if (index == 0) setProvider(0, "", "");
+                    else settings(index);
+                }).show();
+    }
+
+    private void settings(int index) {
+        LinearLayout box = column();
+        label(box, "Your task text goes directly to " + Planner.PROVIDERS[index]
+                + ". API usage may cost money. The key stays in memory for this session. Choose Offline to clear it.", Ui.MUTED);
+        EditText name = new EditText(app), secret = new EditText(app);
+        name.setSingleLine();
+        name.setText(index == provider ? model : Planner.MODELS[index]);
+        name.setHint("Model ID");
+        secret.setSingleLine();
+        secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        secret.setSaveEnabled(false);
+        secret.setHint(index == provider ? "Leave blank to keep current key" : "API key");
+        box.addView(name);
+        box.addView(secret);
+        child = new AlertDialog.Builder(app).setTitle(Planner.PROVIDERS[index]).setView(box)
+                .setNegativeButton("Cancel", null).setPositiveButton("Use", (d, w) -> {
+                    String k = secret.getText().toString().trim();
+                    if (index == provider && k.isEmpty()) k = key;
+                    secret.setText("");
+                    if (k.isEmpty()) status.setText("Enter an API key.");
+                    else setProvider(index, name.getText().toString().trim(), k);
+                }).create();
+        child.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        child.show();
+    }
+
+    private void setProvider(int index, String name, String secret) {
+        provider = index;
+        model = name;
+        key = secret;
+        providerButton.setText(plannerName());
+    }
+
+    private void checkRadio(String id) {
+        int session = generation;
+        main.postDelayed(() -> {
+            if (session == generation) send.accept(",\"op\":\"result\",\"id\":" + JSONObject.quote(id));
+        }, 800);
+    }
+
+    private void edit(JSONObject job) {
+        historyMode(false);
+        editing = job == null ? "" : job.optString("id");
+        cancelEdit.setVisibility(job == null ? View.GONE : View.VISIBLE);
+        input.setText(job == null ? "" : job.optString("text"));
+        submit.setText(job == null ? "Review task" : "Review changes");
+        input.requestFocus();
+        if (job != null) status.setText("Edit the request. Delay starts again when confirmed.");
+    }
+
+    private void review() {
+        String text = input.getText().toString().trim();
+        if (text.isEmpty() || text.length() > 240) {
+            status.setText("Enter a task up to 240 characters.");
+            return;
+        }
+        planning(true);
+        draft = text;
+        catalogRequest = ++requestNumber;
+        status.setText("Checking laptop…");
+        main.postDelayed(catalogTimeout, 10000);
+        send.accept(",\"op\":\"capabilities\",\"serial\":" + catalogRequest);
+    }
+
+    private void prepare(JSONObject msg) {
+        if (draft == null || msg.optInt("serial") != catalogRequest) return;
+        main.removeCallbacks(catalogTimeout);
+        String text = draft;
+        draft = null;
+        JSONObject catalog = msg.optJSONObject("catalog");
+        if (catalog == null || !text.equals(input.getText().toString().trim())) {
+            planning(false);
+            status.setText(msg.optString("error", "Request changed. Review again."));
+            return;
+        }
+        int session = generation, selected = provider;
+        String target = editing, name = model, secret = key;
+        String trackId = catalog.optString("trackId");
+        catalog.remove("trackId");
+        status.setText("Planning…");
+        new Thread(() -> {
+            try {
+                JSONObject plan = Planner.request(selected, name, secret, text, catalog);
+                main.post(() -> {
+                    if (session != generation) return;
+                    planning(false);
+                    if (!target.equals(editing) || !text.equals(input.getText().toString().trim())) {
+                        status.setText("Request changed. Review again.");
+                        return;
+                    }
+                    status.setText("Check the action before confirming.");
+                    confirm(target.isEmpty() ? "add" : "edit", target, text, plan.optString("action"),
+                            plan.optString("value"), plan.optInt("delay"), plan.optString("trigger"), trackId);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (session != generation) return;
+                    planning(false);
+                    status.setText(e.getClass() == IllegalArgumentException.class ? e.getMessage()
+                            : "Could not plan this request. Check the provider or try a simpler command.");
+                });
+            }
+        }, "Orbix planner").start();
+    }
+
+    private void confirm(String op, String id, String text, String action, String value, int delay) {
+        confirm(op, id, text, action, value, delay, "", "");
+    }
+
+    private void confirm(String op, String id, String text, String action, String value, int delay,
+                         String trigger, String trackId) {
+        boolean radio = op.equals("radio");
+        String summary = (radio ? text : Planner.describe(action, value))
+                + (!trigger.isEmpty() ? "\n" + Planner.eventName(trigger) + " · once" : delay == 0 ? "\nRun now" : "\nAfter " + delay + " seconds · " + date(System.currentTimeMillis()/1000 + delay));
+        if (action.equals("key") || value.contains("\"key\""))
+            summary += "\n\nKey presses go to the active window. For a timer or event, keep the same window in focus.";
+        if (!trigger.isEmpty()) summary += "\nKeep Orbix running on Linux. The wait expires in 24 hours.";
+        if (value.contains("|private|")) summary += "\n\nPrivate query hidden from Orbix history. The search service still receives it.";
+        if (action.equals("workflow")) {
+            summary += "\n\nConditions are checked on Linux at run time. Browser checks may switch tabs. Earlier actions stay applied if a later step fails.";
+            if (value.contains("wifi_off") || value.contains("wifi_switch")) summary += "\nThe phone may disconnect.";
+            if (value.contains("shutdown") || value.contains("restart")) summary += "\nSave your work first.";
+        }
+        if (action.equals("wifi_off") || action.equals("wifi_switch"))
+            summary += "\n\nThe phone may disconnect. To turn Wi-Fi back on remotely, schedule Wi-Fi on first or use Ethernet.";
+        if (action.equals("shutdown") || action.equals("restart"))
+            summary += "\n\nSave your work first. Unsaved changes may be lost.";
+        if (action.equals("tab") || action.equals("youtube_if_open") || action.equals("youtube_check"))
+            summary += "\n\nOrbix may cycle browser tabs. Searches open in the default browser.";
+        if (action.equals("youtube_if_open")) summary += "\nSearch only if a YouTube tab title is found.";
+        child = new AlertDialog.Builder(app).setTitle("Confirm laptop action").setMessage(summary)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(radio ? "Apply" : id.isEmpty() ? "Add task" : "Update task", (d, w) -> {
+                    status.setText("Sending…");
+                    send.accept(",\"op\":" + JSONObject.quote(op) + ",\"id\":" + JSONObject.quote(id)
+                            + ",\"action\":" + JSONObject.quote(action) + ",\"value\":" + JSONObject.quote(value)
+                            + ",\"trigger\":" + JSONObject.quote(trigger)
+                            + (trigger.equals("media_end") ? ",\"trackId\":" + JSONObject.quote(trackId) : "")
+                            + ",\"delay\":" + delay + ",\"confirmed\":true,\"text\":" + JSONObject.quote(text));
+                }).show();
+    }
+
+    private String date(long seconds) {
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(new Date(seconds * 1000));
+    }
+
+    private void history() {
+        heading.setText(jobs.isEmpty() ? "No tasks yet" : "Task history");
+        boolean active = false;
+        for (JSONObject job : jobs) {
+            String state = job.optString("state");
+            LinearLayout card = column();
+            list.addView(card);
+            card.setBackground(Ui.tile(app, Ui.BG, 16));
+            String title = job.optString("text");
+            label(card, title, Ui.TEXT).setMaxLines(2);
+            String event = job.optString("trigger");
+            String timing = event.isEmpty() ? "Due  " + date(job.optLong("due")) : Planner.eventName(event);
+            String timestamp = job.has("ended") ? date(job.optLong("ended")) : timing;
+            label(card, state + "  ·  " + timestamp + "  ›", state.equals("failed") ? 0xffffa096 : Ui.MINT).setTextSize(12);
+            card.setOnClickListener(v -> {
+                String info = Planner.describe(job.optString("action"), job.optString("value"))
+                        + "\n\nCreated  " + date(job.optLong("created")) + "\n" + timing
+                        + (job.has("ended") ? "\nFinished  " + date(job.optLong("ended")) + "\n\n" + job.optString("reason") : "");
+                child = new AlertDialog.Builder(app).setTitle(title).setMessage(info)
+                        .setPositiveButton("Close", null).show();
+            });
+            if (state.equals("running") || state.equals("pending")) active = true;
+            if (state.equals("pending")) {
+                Button editButton = Ui.button(app, "Edit", () -> edit(job));
+                editButton.setEnabled(!job.optBoolean("private"));
+                pair(card, editButton, Ui.button(app, "Delete", () -> {
+                    child = new AlertDialog.Builder(app).setTitle("Delete pending task?").setMessage(job.optString("text"))
+                            .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, w) ->
+                                    send.accept(",\"op\":\"delete\",\"id\":" + JSONObject.quote(job.optString("id")))).show();
+                }));
+            }
+            list.addView(new View(app), -1, Ui.dp(app, 8));
+        }
+        if (active && showHistory) main.postDelayed(refresh, 3000);
+    }
+
+    private void connections(boolean enabled) {
+        boolean wifi = page.equals("wifi");
+        String title = wifi ? "Wi-Fi" : "Bluetooth";
+        heading.setText(title + (enabled ? "  ·  On" : "  ·  Off"));
+        String mode = enabled ? "off" : "on";
+        String command = page + "_" + mode;
+        button(list, "Turn " + mode, () -> confirm("radio", "", "Turn " + title + " " + mode, command, "", 0));
+        label(list, wifi ? "Saved networks" : "Paired devices", Ui.MUTED);
+        if (devices.isEmpty()) label(list, wifi ? "Save a network on Linux first." : "Pair a device on Linux first.", Ui.TEXT);
+        for (JSONArray device : devices) {
+            boolean connected = device.optBoolean(2);
+            String name = device.optString(1), id = device.optString(0);
+            String target = name + "  ·  " + id.substring(Math.max(0, id.length() - 5));
+            Button b = button(list, (connected ? "●  " : "") + target, () -> confirm("radio", "",
+                    "Connect to " + target, wifi ? "wifi_switch" : "bluetooth_connect", id, 0));
+            b.setEnabled(enabled && !connected);
+        }
+        button(list, "Refresh", this::load);
+    }
+
+    void receive(JSONObject msg) {
+        if (dialog == null) return;
+        String op = msg.optString("op");
+        if (op.equals("capabilities")) {
+            prepare(msg);
+            return;
+        }
+        boolean read = op.equals("history") || op.equals("wifi") || op.equals("bluetooth");
+        if (read && msg.optInt("serial") != requestNumber) return;
+        if (read && !msg.optBoolean("more")) waiting = false;
+        if (read && !op.equals(page)) return;
+        if (msg.has("error")) {
+            status.setText(msg.optString("error"));
+            if (read) {
+                list.removeAllViews();
+                heading.setText("");
+                button(list, "Retry", this::load);
+            }
+            return;
+        }
+        if (op.equals("radio")) {
+            status.setText("Applying change…");
+            checkRadio(msg.optString("id"));
+            return;
+        }
+        if (op.equals("result")) {
+            String state = msg.optString("state");
+            if (state.equals("running") || state.equals("pending")) checkRadio(msg.optString("id"));
+            else {
+                status.setText(state + " · " + msg.optString("reason"));
+                load();
+            }
+            return;
+        }
+        if (!read) {
+            if (input != null && !op.equals("delete")) edit(null);
+            if (op.equals("delete") && editing.equals(msg.optString("id")) && input != null) edit(null);
+            main.removeCallbacks(refresh);
+            status.setText(msg.optString("note"));
+            if (showHistory || input == null) main.postDelayed(refresh, 500);
+            return;
+        }
+        JSONArray rows = msg.optJSONArray("rows");
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            if (op.equals("history")) jobs.add(rows.optJSONObject(i));
+            else devices.add(rows.optJSONArray(i));
+        }
+        if (msg.optBoolean("more")) return;
+        if (status.getText().toString().equals("Loading…") || status.getText().toString().startsWith("Enable Connections"))
+            status.setText("");
+        list.removeAllViews();
+        if (op.equals("history")) history();
+        else connections(msg.optBoolean("enabled"));
+    }
+}
