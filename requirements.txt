@@ -1,5 +1,5 @@
 cryptography>=43
 qrcode[pil]>=8
-evdev>=1.7
+evdev>=2.0.0
 psutil>=5.9
 dbus-next>=0.2.3,<0.3
