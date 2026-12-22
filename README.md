@@ -26,6 +26,7 @@ Open **Releases** in this repository. Download the signed APK and one matching L
 | Other Linux desktops | Extract `orbix-0.1.0-linux.tar.gz`, enter the extracted folder and run `bash start.sh`. |
 
 The Linux archive downloads Python dependencies at first launch. It needs Python 3.11+, Tk, venv, pip, a C compiler and development headers. Native packages use the distribution's Python dependencies. Use `sha256sum --ignore-missing -c SHA256SUMS` to check downloaded files against the release checksums.
+
 ## Pair your phone
 
 1. Connect both devices to the same trusted network. Launch **Orbix** from the Linux app menu or run `orbix` as your normal user.
