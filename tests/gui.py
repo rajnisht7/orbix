@@ -47,6 +47,15 @@ def check():
         next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == "Share").invoke()
         assert await mode is False
         active[0].mirror.dismiss()
+        streams = active[0].streams
+        for kind, choice in (("listen", "Allow"), ("camera", "Deny"), ("mic", "Allow")):
+            decision = asyncio.create_task(streams.approve(kind, "Phone", "127.0.0.1"))
+            await asyncio.sleep(.08)
+            next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
+            assert await decision == (choice == "Allow")
+            if choice == "Allow":
+                assert any(isinstance(w, ttk.Button) and w.cget("text") == "Stop" for w in children(root))
+            streams.dismiss(kind)
         return True
 
     checks.append(asyncio.create_task(reconnect()))

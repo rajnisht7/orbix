@@ -20,6 +20,7 @@ for test in ProviderCheck Gestures QueueCheck Search TimelineCheck; do
 done
 python3 tests/interop.py
 python3 tests/agent_transport.py
+python3 tests/stream_transport.py
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 HOME="$home" xvfb-run -a python3 tests/gui.py

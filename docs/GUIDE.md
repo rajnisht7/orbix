@@ -8,6 +8,34 @@ Close the Linux window and choose **Background** to hide it while keeping connec
 
 **Run on startup** has three settings. **Off** disables automatic launch, **Background** starts hidden and **Launch app** opens the dashboard at graphical login. Orbix writes a per-user XDG autostart entry. Source installations need the original folder and Python environment. Turn startup off before removing or moving Orbix. An entry marked **External** is managed outside Orbix.
 
+## Audio and video
+
+Tap **A/V** beside the connection status on Android. Start each stream separately and approve it on Linux within 45 seconds. **Done** hides the panel. The number beside A/V includes pending requests. Reopen it to stop a stream or choose **Stop all**. Each Linux stream window also has a **Stop** button. Keep Orbix in the foreground on the phone. Leaving the Android activity or disconnecting ends the streams.
+
+### Listen on your phone
+
+Choose your normal output on the laptop. Connect headphones to the phone and select them as the Android media output. Start **Laptop audio**. The laptop continues playing through its current output. Restart the stream if you switch laptop outputs. Use headphones to avoid feedback when using the microphone at the same time. Bluetooth and Wi-Fi buffering can add delay.
+
+### Phone microphone
+
+Start **Phone microphone**, allow Android microphone access and choose **Orbix_Microphone** in the laptop's sound settings or meeting app. The microphone is temporary. Keep the normal speakers selected as the output. Orbix_Input is an internal audio device.
+
+Both audio features use PulseAudio or PipeWire with pipewire-pulse. Check `pactl info` as your desktop user. On CachyOS or Arch install `libpulse`. On Debian or Ubuntu install `pulseaudio-utils`. The microphone needs support for module-null-sink and module-remap-source. Laptop audio uses 48 kHz stereo PCM (1.54 Mbit/s) and mic audio uses 48 kHz mono PCM (0.77 Mbit/s), before network overhead.
+
+### Phone webcam
+
+Install FFmpeg, the headers matching your running kernel and v4l2loopback. For example, on CachyOS or Arch with matching headers installed, run `sudo pacman -S --needed ffmpeg v4l2loopback-dkms`. On Debian or Ubuntu use `sudo apt install ffmpeg v4l2loopback-dkms`.
+
+If the module is not already loaded, create a virtual camera for this boot with the following command.
+
+```sh
+sudo modprobe v4l2loopback devices=1 card_label=Orbix exclusive_caps=1
+```
+
+If you already use a virtual camera, add a separate device named Orbix to your existing configuration. Check `grep -H . /sys/class/video4linux/video*/name` and make sure your desktop user can write to the corresponding device. Run Orbix as your normal user.
+
+Select front or rear camera before starting **Phone webcam**. Grant camera access on Android and approve on Linux. Wait for **Live** before choosing **Orbix** in your meeting app. Refresh the device list if needed. The output is 640 x 480 at up to 15 frames per second. Portrait images have side borders. Stop and restart to change lenses. Start the microphone separately for sound.
+
 ## Mirror
 
 1. On the connected phone, tap **Mirror** beside Touchpad. Approve the named phone on Linux within 45 seconds. On Wayland choose a display in the desktop picker.

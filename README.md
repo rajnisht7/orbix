@@ -41,6 +41,7 @@ If the pointer or keyboard does nothing, check [virtual input permissions](docs/
 | Area | What you can do |
 | --- | --- |
 | [Mirror](docs/GUIDE.md#mirror) | View the laptop on your phone. Approve control separately for each session on Linux. |
+| [Audio and video](docs/GUIDE.md#audio-and-video) | Listen to laptop audio on your phone or use the phone as a microphone and webcam. |
 | Input | Point, click, scroll with two fingers, go full screen or use a keyboard with arrow keys. |
 | Desktop | Search installed apps, launch one, switch windows and select browser tabs on supported desktops. |
 | Media | View the current title, adjust volume, mute, pause and seek on players that report a timeline. |

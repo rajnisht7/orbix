@@ -17,6 +17,7 @@ from keyboard import Keyboard
 from monitor import Monitor
 from media import Media
 from mirror import Mirror
+from streams import Streams
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -72,6 +73,7 @@ class Host:
         self.refreshing = set()
         self.sessions = {}
         self.mirror = Mirror()
+        self.streams = Streams()
         self.clients = set()
         self.clipboard = Clipboard()
         self.media = Media()
@@ -166,10 +168,12 @@ class Host:
         self.save({k: v for k, v in self.devices.items() if k != digest})
         for writer, device in list(self.sessions.items()):
             if device == digest:
+                self.streams.stop(writer)
                 self.mirror.stop(writer)
                 writer.close()
 
     def close(self):
+        self.streams.stop()
         self.mirror.stop()
         self.tasks.close()
         self.previews.clear()
@@ -219,6 +223,9 @@ class Host:
             if not isinstance(token, str) or len(token) != 43 or not token.isascii():
                 return
             digest = hashlib.sha256(token.encode()).hexdigest()
+            if hello.get("channel") == "stream":
+                await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send)
+                return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send)
                 return
@@ -264,6 +271,7 @@ class Host:
         finally:
             self.clip_channels.pop(writer, None)
             self.clients.discard(writer)
+            self.streams.stop(writer)
             self.mirror.stop(writer)
             self.sessions.pop(writer, None)
             writer.close()

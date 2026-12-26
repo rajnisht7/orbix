@@ -21,6 +21,7 @@ public final class Remote extends Activity implements Link.Listener {
     private LinearLayout page, controls;
     private Button expandButton, device, refresh, mirror;
     private MirrorView viewer;
+    private Streams streams;
     private TextView now, byline;
     private boolean expanded;
     private TextView status;
@@ -231,6 +232,7 @@ public final class Remote extends Activity implements Link.Listener {
         identity.addView(title);
         status = text("Scan the code on your laptop", 12, Ui.MINT);
         status.setIncludeFontPadding(false);
+        status.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         status.setMaxLines(2);
         identity.addView(status);
         fill(brand, identity);
@@ -243,6 +245,8 @@ public final class Remote extends Activity implements Link.Listener {
         refresh.setContentDescription("Refresh connection");
         refresh.setTooltipText("Refresh connection");
         refresh.setVisibility(prefs.contains("host") ? View.VISIBLE : View.GONE);
+        streams = new Streams(this);
+        brand.addView(streams.launcher, dp(60), dp(46));
         brand.addView(refresh, dp(48), dp(46));
         brand.addView(device, dp(76), dp(46));
         summary = text("Battery   -      CPU   -      RAM   -", 12, Ui.MUTED);
@@ -641,6 +645,10 @@ public final class Remote extends Activity implements Link.Listener {
 
     public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        if (code == Streams.REQUEST) {
+            streams.permission(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+            return;
+        }
         if (code == Dictation.REQUEST) {
             automation.permission(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
             return;
@@ -680,6 +688,7 @@ public final class Remote extends Activity implements Link.Listener {
     private void disconnect() {
         connectionEpoch++;
         rediscovered = false;
+        streams.disconnect();
         mirror.setEnabled(false);
         if (viewer != null) {
             viewer.close();
@@ -774,6 +783,7 @@ public final class Remote extends Activity implements Link.Listener {
                     apps.setEnabled(true);
                     keys.setEnabled(true);
                     system.setEnabled(true);
+                    streams.connected(prefs.getString("host", ""));
                     mirror.setEnabled(true);
                     media.setEnabled(true);
                     clipButton.setEnabled(true);

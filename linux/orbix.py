@@ -15,6 +15,7 @@ from clipboard_sync import Preview
 from controls import Controls
 from server import Host
 from discovery import Discovery
+from streams import TITLES
 import session
 
 BG, PANEL, TILE, LINE = "#0e121a", "#151b26", "#202a39", "#293342"
@@ -542,6 +543,43 @@ async def run_desktop(ip, port, background, folder, instance):
         box.geometry("+12+12")
         return answer_mode
 
+    streams = {}
+
+    def dismiss_stream(kind):
+        box = streams.pop(kind, None)
+        if box and running:
+            box.destroy()
+
+    async def ask_stream(kind, name, ip):
+        box = streams[kind] = tk.Toplevel(root, bg=PANEL, padx=16, pady=12)
+        box.title(TITLES[kind] + " · Orbix")
+        box.attributes("-topmost", True)
+        box.geometry(f"+20+{50 + list(TITLES).index(kind) * 175}")
+        title = label(box, TITLES[kind], 15, bold=True)
+        title.pack(fill="x")
+        label(box, f"{name}  ·  {ip}", 10, MINT).pack(fill="x", pady=6)
+        answer = asyncio.get_running_loop().create_future()
+
+        def decide(value):
+            if not answer.done():
+                answer.set_result(value)
+
+        def stop_stream():
+            host.streams.stop(kind=kind)
+
+        row = tk.Frame(box, bg=PANEL)
+        row.pack(fill="x")
+        button(row, "Deny", lambda: decide(False)).pack(side="left")
+        button(row, "Allow", lambda: decide(True), "Mint.TButton").pack(side="right")
+        box.protocol("WM_DELETE_WINDOW", stop_stream)
+        if not await answer:
+            return False
+        row.destroy()
+        button(box, "Stop", stop_stream, "Red.TButton").pack(fill="x")
+        return True
+
+    host.streams.approve = ask_stream
+    host.streams.dismiss = dismiss_stream
     host.mirror.approve = ask_share
     host.mirror.dismiss = dismiss_share
     check = restore = 0
@@ -578,10 +616,12 @@ async def run_desktop(ip, port, background, folder, instance):
     finally:
         discovery.close()
         server.close()
+        streams_running = [task for _, task in host.streams.active.values()]
         task = host.mirror.task
         host.close()
         if task:
             await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(*streams_running, return_exceptions=True)
         await server.wait_closed()
     root.destroy()
 
