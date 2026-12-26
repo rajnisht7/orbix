@@ -262,6 +262,8 @@ class Media:
             if key == "info" and players and players[0].status != "Stopped":
                 active = players[0]
                 result.update(title=active.title, artist=active.artist, status=active.status)
+            elif key == "info":
+                result["status"] = "Stopped"
             return result if key == "info" else await self.system_key(key, result)
 
         if key != "info":

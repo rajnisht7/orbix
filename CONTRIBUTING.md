@@ -8,7 +8,7 @@ On Ubuntu 24.04 with the standard repositories enabled, install the following.
 
 ```sh
 sudo apt update
-sudo apt install python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip desktop-file-utils libarchive-tools zstd
+sudo apt install python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt

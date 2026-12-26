@@ -14,6 +14,8 @@ from evdev.uinput import UInputError
 from clipboard_sync import Preview
 from controls import Controls
 from server import Host
+from discovery import Discovery
+import session
 
 BG, PANEL, TILE, LINE = "#0e121a", "#151b26", "#202a39", "#293342"
 INK, MUTED, MINT, DIM = "#f4f7fc", "#a1aec2", "#74ebcc", "#143c39"
@@ -65,6 +67,9 @@ def theme(root):
         style.configure(name, font=(FONT, 10, "bold"), padding=(14, 10), borderwidth=0,
                         background=bg, foreground=fg, focuscolor=bg, relief="flat")
         style.map(name, background=[("active", hover)], foreground=[("disabled", "#6f7c90")])
+    style.configure("TCombobox", padding=6, arrowcolor=MINT, background=TILE)
+    style.map("TCombobox", fieldbackground=[("readonly", TILE)], foreground=[("readonly", INK)],
+              selectbackground=[("readonly", TILE)], selectforeground=[("readonly", INK)])
     style.configure("TScrollbar", background=TILE, troughcolor=PANEL, borderwidth=0, arrowsize=12)
 
 
@@ -213,7 +218,9 @@ class Dashboard:
         self.root, self.host = root, host
         self.keys, self.rows = [], None
         self.displayed = None
-        self.viewer = self.pair = None
+        self.viewer = self.pair = self.close_box = None
+        self.bind_ip = None
+        self.port = 47832
         theme(root)
         sidebar = tk.Frame(root, bg=PANEL, width=268)
         sidebar.pack(side="left", fill="y")
@@ -225,6 +232,11 @@ class Dashboard:
         label(sidebar, "PAIRED PHONES", 9, MUTED, True).pack(fill="x", padx=24)
         foot = tk.Frame(sidebar, bg=PANEL)
         foot.pack(side="bottom", fill="x", padx=20, pady=22)
+        label(foot, "Run on startup", 10, MUTED).pack(fill="x", pady=(0, 6))
+        self.startup = ttk.Combobox(foot, values=("Off", "Background", "Launch app"), state="readonly")
+        self.startup.pack(fill="x", pady=(0, 16))
+        self.startup.set(session.startup_mode())
+        self.startup.bind("<<ComboboxSelected>>", self.configure_startup)
         button(foot, "+  Pair a phone", self.invite, "Mint.TButton").pack(fill="x", pady=(0, 18))
         label(foot, "●   Listening", 10, MINT, True).pack(fill="x")
         self.address = label(foot, address, 10, MUTED)
@@ -273,6 +285,55 @@ class Dashboard:
         self.open_clip.pack(side="left")
         button(actions, "Unpair", self.revoke, "Red.TButton").pack(side="right")
         self.update()
+
+    def configure_startup(self, event=None):
+        try:
+            session.set_startup(self.startup.get(), self.bind_ip, self.port)
+        except (OSError, ValueError) as error:
+            self.startup.set(session.startup_mode())
+            messagebox.showerror("Startup", str(error), parent=self.root)
+
+    def ask_close(self, quit_app):
+        if self.close_box:
+            self.close_box.lift()
+            return
+        dialog = self.close_box = tk.Toplevel(self.root, bg=PANEL, padx=24, pady=22)
+        dialog.title("Close Orbix")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        label(dialog, "Keep Orbix running?", 17, bold=True).pack(fill="x")
+        keep = tk.BooleanVar(dialog, True)
+        tk.Checkbutton(dialog, text="Keep running in the background", variable=keep, bg=PANEL,
+                       fg=INK, activebackground=PANEL, activeforeground=INK, selectcolor=BG,
+                       font=(FONT, 11)).pack(anchor="w", pady=(16, 6))
+        label(dialog, "Paired phones can stay connected. Open Orbix again\nto restore the window. Quit stops all tasks.", color=MUTED).pack()
+        row = tk.Frame(dialog, bg=PANEL)
+        row.pack(fill="x", pady=(20, 0))
+
+        def cancel():
+            dialog.destroy()
+            self.close_box = None
+
+        def finish():
+            hide = keep.get()
+            cancel()
+            if not hide:
+                quit_app()
+                return
+            self.dismiss()
+            if self.viewer:
+                self.viewer.close()
+                self.viewer = None
+            self.root.withdraw()
+
+        button(row, "Cancel", cancel).pack(side="left")
+        button(row, "Quit", lambda: (cancel(), quit_app()), "Red.TButton").pack(side="left", padx=8)
+        apply = button(row, "Background", finish, "Mint.TButton")
+        apply.pack(side="right")
+        keep.trace_add("write", lambda *_: apply.configure(state="normal" if keep.get() else "disabled"))
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        dialog.bind("<Escape>", lambda event: cancel())
+        dialog.grab_set()
 
     def selected(self):
         selection = self.devices.selection()
@@ -362,15 +423,30 @@ class Dashboard:
             self.viewer = None
 
 
-async def main(ip, port):
+async def main(ip, port, background=False):
+    config = Path.home() / ".config"
+    legacy = config / "deskpilot"
+    folder = legacy if (legacy / "identity.pem").exists() else config / "orbix"
+    instance = session.Session(folder)
+    if not instance.acquire(background):
+        return
+    try:
+        await run_desktop(ip, port, background, folder, instance)
+    finally:
+        instance.close()
+
+
+async def run_desktop(ip, port, background, folder, instance):
     root = tk.Tk()
+    if background:
+        root.withdraw()
     running = True
 
     def stop():
         nonlocal running
         running = False
 
-    root.protocol("WM_DELETE_WINDOW", stop)
+    root.protocol("WM_DELETE_WINDOW", lambda: ui.ask_close(stop))
 
     async def approve(name, address, refresh=False):
         dialog = tk.Toplevel(root, bg=PANEL, padx=24, pady=20)
@@ -398,9 +474,7 @@ async def main(ip, port):
             if running:
                 dialog.destroy()
 
-    config = Path.home() / ".config"
-    legacy = config / "deskpilot"
-    host = Host(legacy if (legacy / "identity.pem").exists() else config / "orbix", Controls(), approve,
+    host = Host(folder, Controls(), approve,
                 lambda name, address: approve(name, address, True))
     try:
         await asyncio.to_thread(host.controls.open_mouse)
@@ -416,11 +490,69 @@ async def main(ip, port):
 
     address = ip or local_ip()
     server = await listen(address)
+    port = server.sockets[0].getsockname()[1]
+    discovery = Discovery(lambda: host.devices)
+    discovery.endpoint = (address, port)
+    try:
+        await discovery.start_server()
+    except OSError as error:
+        print(f"Automatic discovery unavailable: {error}")
     ui = Dashboard(root, host, f"{address} · {port}")
     ui.ip, ui.port = address, port
-    check = 0
+    ui.bind_ip = ip
+    sharing = None
+
+    def dismiss_share():
+        nonlocal sharing
+        if sharing and running:
+            sharing.destroy()
+        sharing = None
+
+    async def ask_share(name, address):
+        nonlocal sharing
+        sharing = box = tk.Toplevel(root, bg=PANEL, padx=16, pady=12)
+        box.title("Mirror · Orbix")
+        box.attributes("-topmost", True)
+        box.resizable(False, False)
+        answer = asyncio.get_running_loop().create_future()
+        title = label(box, "Share your screen?", 15, bold=True)
+        title.pack(fill="x")
+        label(box, f"{name}  ·  {address}", 10, MINT).pack(fill="x", pady=6)
+        controls = tk.BooleanVar(box, False)
+        options = tk.Frame(box, bg=PANEL)
+        options.pack(fill="x")
+        tk.Checkbutton(options, text="Allow clicks, scrolling and window/tab shortcuts",
+                       variable=controls, bg=PANEL, fg=INK, activebackground=PANEL,
+                       activeforeground=INK, selectcolor=BG).pack(pady=8)
+
+        def decide(mode):
+            if not answer.done():
+                answer.set_result(mode)
+
+        button(options, "Deny", lambda: decide(None)).pack(side="left")
+        button(options, "Share", lambda: decide(controls.get()),
+               "Mint.TButton").pack(side="right")
+        box.protocol("WM_DELETE_WINDOW", host.mirror.stop)
+        answer_mode = await answer
+        if answer_mode is None:
+            return None
+        options.destroy()
+        title.configure(text="Sharing · Control enabled" if answer_mode else "Sharing · View only")
+        button(box, "Stop sharing", host.mirror.stop, "Red.TButton").pack(fill="x")
+        box.geometry("+12+12")
+        return answer_mode
+
+    host.mirror.approve = ask_share
+    host.mirror.dismiss = dismiss_share
+    check = restore = 0
     try:
         while running:
+            if time.monotonic() >= restore:
+                restore = time.monotonic() + .25
+                if instance.show_requested():
+                    root.deiconify()
+                    root.lift()
+                    root.focus_force()
             if not ip and time.monotonic() >= check:
                 check = time.monotonic() + 3
                 current = local_ip()
@@ -435,13 +567,22 @@ async def main(ip, port):
                         if ui.pair:
                             ui.dismiss()
                         ui.ip = current
+                        discovery.endpoint = (current, port)
+                        for client in list(host.clients):
+                            if (client.get_extra_info("sockname") or (None,))[0] != current:
+                                client.close()
                         ui.address.configure(text=f"{current} · {port}")
             ui.update()
             root.update()
             await asyncio.sleep(0.04)
     finally:
+        discovery.close()
         server.close()
+        task = host.mirror.task
         host.close()
+        if task:
+            await asyncio.gather(task, return_exceptions=True)
+        await server.wait_closed()
     root.destroy()
 
 
@@ -449,5 +590,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--ip")
     parser.add_argument("--port", type=int, default=47832)
+    parser.add_argument("--background", action="store_true")
     args = parser.parse_args()
-    asyncio.run(main(args.ip, args.port))
+    asyncio.run(main(args.ip, args.port, args.background))

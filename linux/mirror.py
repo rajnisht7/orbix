@@ -1,0 +1,164 @@
+"""Share one desktop with a connected phone."""
+import asyncio
+import ctypes as c
+import io
+import math
+import os
+import time
+
+from PIL import ImageGrab
+
+SHORTCUTS = {"window": (56, 15), "next": (29, 109), "prev": (29, 104)}
+BUTTONS = {"tap": 1, "right": 3, "up": 4, "down": 5}
+
+
+def action(message, control, size):
+    op = message.get("op")
+    if op == "frame":
+        return op, None
+    if not control or not isinstance(op, str) or op not in (*SHORTCUTS, *BUTTONS):
+        raise ValueError("Control unavailable")
+    if op in SHORTCUTS:
+        return op, None
+    point = []
+    for axis, length in zip(("x", "y"), size):
+        value = message.get(axis)
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError("Invalid position")
+        point.append(min(length - 1, math.floor(value * length)))
+    return op, point
+
+
+class XScreen:
+    def __init__(self, control):
+        self.control = control
+        self.size = None
+
+    async def start(self):
+        if self.control:
+            self.x = c.CDLL("libX11.so.6")
+            self.xt = c.CDLL("libXtst.so.6")
+            self.x.XOpenDisplay.restype = c.c_void_p
+        self.first = await asyncio.to_thread(self.capture)
+
+    def capture(self):
+        image = ImageGrab.grab(xdisplay="")
+        if self.size and image.size != self.size:
+            raise RuntimeError("Display changed. Reopen Mirror.")
+        self.size = image.size
+        image.thumbnail((1280, 800))
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=68)
+        return out.getvalue()
+
+    def inject(self, op, point):
+        display = c.c_void_p(self.x.XOpenDisplay(None))
+        if not display:
+            raise OSError("Display closed")
+        try:
+            if point:
+                self.xt.XTestFakeMotionEvent(display, -1, *point, 0)
+                event = self.xt.XTestFakeButtonEvent
+                keys = [BUTTONS[op]]
+            else:
+                event = self.xt.XTestFakeKeyEvent
+                symbols = {56: 0xffe9, 15: 0xff09, 29: 0xffe3, 104: 0xff55, 109: 0xff56}
+                keys = [self.x.XKeysymToKeycode(display, symbols[k]) for k in SHORTCUTS[op]]
+            if not all(keys):
+                raise OSError("Missing key")
+            for key in keys:
+                event(display, key, 1, 0)
+            for key in reversed(keys):
+                event(display, key, 0, 0)
+        finally:
+            self.x.XCloseDisplay(display)
+
+    async def frame(self, op, point):
+        if op != "frame":
+            self.inject(op, point)
+        elif self.first:
+            image, self.first = self.first, None
+            return image
+        self.first = None
+        return await asyncio.to_thread(self.capture)
+
+    async def close(self):
+        pass
+
+
+def screen(control):
+    if os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland":
+        from portal import Portal
+        return Portal(control)
+    return XScreen(control)
+
+
+class Mirror:
+    def __init__(self):
+        self.task = self.main = self.approve = self.dismiss = None
+        self.stopping = False
+
+    def stop(self, writer=None):
+        if self.task and not self.stopping and (writer is None or self.main is writer):
+            self.stopping = True
+            self.task.cancel()
+
+    async def serve(self, host, digest, reader, writer, read, send):
+        ip = writer.get_extra_info("peername")[0]
+        main = next((w for w, key in host.sessions.items() if key == digest
+                     and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
+        if main is None or digest not in host.devices or not self.approve or self.task:
+            await send(writer, {"error": "Mirror unavailable or already in use"})
+            return
+        self.main, self.task = main, asyncio.current_task()
+        source = None
+
+        async def prepare():
+            nonlocal source
+            mode = await asyncio.wait_for(self.approve(host.devices[digest], ip), 45)
+            if mode is None:
+                raise RuntimeError("Sharing declined")
+            source = screen(mode)
+            await asyncio.wait_for(source.start(), 65)
+
+        setup = asyncio.create_task(prepare())
+        closed = asyncio.create_task(reader.read(1))
+        try:
+            done, _ = await asyncio.wait((setup, closed), return_when=asyncio.FIRST_COMPLETED)
+            if closed in done or main.is_closing():
+                return
+            setup.result()
+            closed.cancel()
+            await asyncio.gather(closed, return_exceptions=True)
+            await send(writer, {"control": source.control})
+            while not main.is_closing() and digest in host.devices:
+                start = time.monotonic()
+                message = await asyncio.wait_for(read(reader), 12)
+                if main.is_closing() or digest not in host.devices:
+                    break
+                op, point = action(message, source.control, source.size)
+                data = await asyncio.wait_for(source.frame(op, point), 8)
+                if not 0 < len(data) <= 2**21:
+                    raise ValueError("Invalid frame")
+                await send(writer, {"size": len(data)})
+                writer.write(data)
+                await asyncio.wait_for(writer.drain(), 8)
+                await asyncio.sleep(max(0, start + .1 - time.monotonic()))
+        except (EOFError, ConnectionError):
+            pass
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, RuntimeError) else "Sharing failed. Check display permissions and dependencies."
+            await send(writer, {"error": reason[:120]})
+        finally:
+            self.stopping = True
+            if self.dismiss:
+                self.dismiss()
+            setup.cancel()
+            closed.cancel()
+            await asyncio.gather(setup, closed, return_exceptions=True)
+            try:
+                if source:
+                    await source.close()
+            finally:
+                self.task = self.main = None
+                self.stopping = False

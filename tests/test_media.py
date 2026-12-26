@@ -40,9 +40,17 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.media.mpris.discover.return_value = []
         result = await self.media.handle({"key": "info"})
         self.assertEqual(result["player"], "System keys")
+        self.assertEqual(result["status"], "Stopped")
         self.media.keys.press.assert_not_called()
         await self.media.handle({"key": "playPause"})
         self.media.keys.press.assert_called_once_with("playPause")
+
+    async def test_stopped_players(self):
+        self.haruna.status = self.browser.status = "Stopped"
+        for target in ("auto", "system", self.haruna.name):
+            result = await self.media.handle({"target": target, "key": "info"})
+            self.assertEqual(result["status"], "Stopped")
+            self.assertNotIn("durationMs", result)
 
     async def test_system_keys_show_playing_title(self):
         response = await self.media.handle({"target": "system", "key": "info"})

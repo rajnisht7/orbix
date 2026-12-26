@@ -16,6 +16,7 @@ from desktop import Desktop
 from keyboard import Keyboard
 from monitor import Monitor
 from media import Media
+from mirror import Mirror
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -70,6 +71,7 @@ class Host:
         self.approve_refresh = approve_refresh or approve
         self.refreshing = set()
         self.sessions = {}
+        self.mirror = Mirror()
         self.clients = set()
         self.clipboard = Clipboard()
         self.media = Media()
@@ -164,9 +166,11 @@ class Host:
         self.save({k: v for k, v in self.devices.items() if k != digest})
         for writer, device in list(self.sessions.items()):
             if device == digest:
+                self.mirror.stop(writer)
                 writer.close()
 
     def close(self):
+        self.mirror.stop()
         self.tasks.close()
         self.previews.clear()
         self.syncing.clear()
@@ -215,6 +219,9 @@ class Host:
             if not isinstance(token, str) or len(token) != 43 or not token.isascii():
                 return
             digest = hashlib.sha256(token.encode()).hexdigest()
+            if hello.get("channel") == "mirror":
+                await self.mirror.serve(self, digest, reader, writer, read, send)
+                return
             if hello.get("channel") == "clipboard":
                 if digest not in self.devices or digest not in self.sharing:
                     await send(writer, {"type": "error", "reason": "Enable clipboard for this phone on Linux"})
@@ -257,6 +264,7 @@ class Host:
         finally:
             self.clip_channels.pop(writer, None)
             self.clients.discard(writer)
+            self.mirror.stop(writer)
             self.sessions.pop(writer, None)
             writer.close()
 

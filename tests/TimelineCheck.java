@@ -2,6 +2,13 @@ package dev.deskpilot.remote;
 
 public class TimelineCheck {
     public static void main(String[] args) {
+        assert Timeline.idle("Stopped", "Old song", 1000);
+        assert Timeline.idle("Paused", "", 0);
+        assert Timeline.idle("Desktop controls playback", "", 0);
+        assert !Timeline.idle("Paused", "Song", 0);
+        assert !Timeline.idle("Paused", "", 90000);
+        assert !Timeline.idle("Playing", "", 0);
+        assert !Timeline.idle("Unavailable", "", 0);
         Timeline clock = new Timeline();
         clock.duration = 95000;
         clock.position = 12000;

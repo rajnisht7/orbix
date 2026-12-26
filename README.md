@@ -32,14 +32,15 @@ The Linux archive downloads Python dependencies at first launch. It needs Python
 1. Connect both devices to the same trusted network. Launch **Orbix** from the Linux app menu or run `orbix` as your normal user.
 2. Select **Pair a phone**. On Android, tap **Scan QR** and scan the code within two minutes.
 3. Verify the name and address on Linux before approving. Select the paired phone to enable the controls you need.
-4. Keep Orbix running on Linux. Minimize the window while using the remote. Tap **↻** on Android to request fresh approval if reconnecting fails.
+4. Choose **Background** when closing the Linux window to stay connected. Use **Run on startup** to start at login. Tap **↻** on Android to request fresh approval if reconnecting fails.
 
-If the pointer or keyboard does nothing, check [virtual input permissions](docs/GUIDE.md#touchpad-keyboard-and-system-media-key-permissions). Packages do not grant input access automatically. On a restricted LAN, allow TCP 47832 from your phone only. Keep the port off the public internet.
+If the pointer or keyboard does nothing, check [virtual input permissions](docs/GUIDE.md#touchpad-keyboard-and-system-media-key-permissions). Packages do not grant input access automatically. On a restricted LAN, allow TCP 47832 and optional UDP 47833 for automatic rediscovery from your phone only. Keep these ports off the public internet.
 
 ## Controls
 
 | Area | What you can do |
 | --- | --- |
+| [Mirror](docs/GUIDE.md#mirror) | View the laptop on your phone. Approve control separately for each session on Linux. |
 | Input | Point, click, scroll with two fingers, go full screen or use a keyboard with arrow keys. |
 | Desktop | Search installed apps, launch one, switch windows and select browser tabs on supported desktops. |
 | Media | View the current title, adjust volume, mute, pause and seek on players that report a timeline. |

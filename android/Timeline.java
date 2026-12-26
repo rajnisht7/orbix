@@ -20,6 +20,11 @@ final class Timeline {
         return Math.round((double) duration * step / STEPS);
     }
 
+    static boolean idle(String status, String title, long duration) {
+        return "Stopped".equals(status) || ("Paused".equals(status) && title.trim().isEmpty() && duration <= 0)
+                || ("Desktop controls playback".equals(status) && title.trim().isEmpty());
+    }
+
     static String label(long millis) {
         long seconds = Math.max(0, millis / 1000);
         if (seconds >= 3600)

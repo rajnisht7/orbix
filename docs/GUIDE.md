@@ -1,6 +1,22 @@
 # Orbix user guide
 
-Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi network. The desktop window hosts the service. Closing it disconnects phones. Minimize it to keep using the remote.
+Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi network. The Linux host runs in your desktop session.
+
+## Background and startup
+
+Close the Linux window and choose **Background** to hide it while keeping connections and scheduled tasks alive. Launch Orbix again to restore the dashboard. **Cancel** keeps the window open. **Quit** stops the host, including any screen share. Use **Quit** before updating.
+
+**Run on startup** has three settings. **Off** disables automatic launch, **Background** starts hidden and **Launch app** opens the dashboard at graphical login. Orbix writes a per-user XDG autostart entry. Source installations need the original folder and Python environment. Turn startup off before removing or moving Orbix. An entry marked **External** is managed outside Orbix.
+
+## Mirror
+
+1. On the connected phone, tap **Mirror** beside Touchpad. Approve the named phone on Linux within 45 seconds. On Wayland choose a display in the desktop picker.
+2. The default is **View only**. To change the laptop, tick **Allow clicks, scrolling and window/tab shortcuts** before sharing. Tap to click, hold to right-click and swipe vertically to scroll. **Window** sends Alt+Tab, and **Prev tab** and **Next tab** send Ctrl+Page Up/Down to the focused application. Select a browser first. **Apps** and **Keys** use the existing Apps permission when available.
+3. Tap **Close** or **Stop sharing** on Linux. Leaving the Android activity, losing the connection or unpairing also ends the share. Reopening Mirror needs fresh approval.
+
+Mirror sends live JPEG frames up to 1280 x 800, at most 10 per second, without audio. X11 shares the entire desktop and needs Pillow with XCB and libXtst for input. Wayland needs PipeWire, a working ScreenCast portal, display dimensions and GStreamer. Control also requires RemoteDesktop portal support. If your compositor only supports viewing, leave control unchecked.
+
+On CachyOS or Arch with KDE, check `sudo pacman -S --needed xdg-desktop-portal xdg-desktop-portal-kde pipewire gstreamer gst-plugin-pipewire gst-plugins-base gst-plugins-good`. On Debian or Ubuntu use the portal backend matching your desktop and install `gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good`.
 
 ## Updating
 
@@ -14,7 +30,7 @@ Select your phone on Linux, enable **Connections**, then open **Network** on And
 
 On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils. Check that NetworkManager manages Wi-Fi, your Bluetooth service is running and the desktop account can change radio settings. Orbix uses nmcli and bluetoothctl. It uses gdbus to activate a saved network when available, with nmcli as the fallback. It never asks for your Wi-Fi password or runs as root.
 
-**Before turning off Wi-Fi**, make sure the laptop has another route to your phone, or schedule a later Wi-Fi on command first. Turning off the only link prevents the phone from contacting the laptop until the link returns. You can always use the laptop controls. While switching networks, join the new network on your phone too. Orbix follows the laptop's default IPv4 address unless started with an explicit --ip. If the address changes, use **Device → Update laptop IP** and approve the new connection. Check the task history after reconnecting.
+**Before turning off Wi-Fi**, make sure the laptop has another route to your phone, or schedule a later Wi-Fi on command first. Turning off the only link prevents the phone from contacting the laptop until the link returns. You can always use the laptop controls. While switching networks, join the new network on your phone too. Orbix follows the laptop's default IPv4 address unless started with an explicit --ip. After a change, Android looks for the paired laptop automatically. Check the task history after reconnecting.
 
 ## Agent
 
@@ -154,6 +170,8 @@ Clipboard sync uses a separate TLS connection with the same paired credentials. 
 
 ## Media
 
+**No media playing** appears when there is no active session. Paused tracks with metadata remain available. A playing track without a name shows **Title unavailable**.
+
 Start playback on the laptop and tap **Media** on Android. The current title also appears on the home screen when space permits. Orbix uses metadata supplied by the player, with a filename fallback for recognized media. A player that supplies neither may show **Title unavailable**. The selector above the track title has three choices.
 
 - **Auto** prefers a playing MPRIS session and remembers the last active player when paused. If there is no controllable session or the action is unavailable, it tries the desktop media key.
@@ -210,7 +228,7 @@ Close Orbix and remove the temporary grant with `sudo setfacl -x "u:$(id -un)" /
 6. Choose **Full screen** above the touchpad for more room. Use **Exit full screen** or Back to return.
 7. Use **Unpair** on Linux to revoke access. **Device → Forget laptop** only clears the phone's local copy.
 
-Android saves one laptop. Install the APK over your existing copy to keep the pairing. Closing either app ends the live connection. Reopen both apps to reconnect automatically. For a fresh approval, tap **↻** next to **Device** and choose **Allow** on Linux within 45 seconds. If the laptop address changes, use **Device → Update laptop IP** and approve on Linux. Orbix checks the original certificate before sending your saved token. A revoked pairing or a new laptop identity requires a fresh QR.
+Android saves one laptop. Install the APK over your existing copy to keep the pairing. Leaving the Android app or quitting the Linux host ends the live connection. Reopen both apps to reconnect automatically. For a fresh approval, tap **↻** next to **Device** and choose **Allow** on Linux within 45 seconds. If connecting to the saved address fails, Android searches the local IPv4 network for the paired host. Allow UDP 47833 from the phone for discovery. If broadcasts are blocked, use **Device → Update laptop IP** and approve on Linux. Orbix checks the original certificate before sending your saved token. A revoked pairing or a new laptop identity requires a fresh QR.
 
 After restarting the Linux app, enable **Clipboard** for the phone again and turn on **Sync clipboard** if desired. On Android the switch waits for confirmation from Linux. When both clipboards already contain different items, choose which one to copy first.
 

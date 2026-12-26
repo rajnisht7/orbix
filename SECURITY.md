@@ -8,6 +8,12 @@ The Linux host stores its TLS identity, device records and task history under ~/
 
 Cloud planning sends requests and a capability summary to the selected provider. A planner can ask for a limited snapshot of audio, brightness, playback counts and battery state. Window and tab checks run on Linux. Check each step and its conditions before confirming. Android speech recognition can involve a network service. Use typed offline commands to avoid these services. Rotate any credential accidentally exposed in chat, logs or Git history.
 
+## Discovery and screen sharing
+
+When a saved connection fails, Android sends a random challenge authenticated with a key derived from the pairing token over UDP 47833. The signed reply includes the challenge, IPv4 address and port. The token stays off the broadcast network. Android still checks the pinned TLS certificate before sending credentials and saves the new address after authentication.
+
+Mirror uses a separate pinned TLS connection and requires a connected paired phone and fresh desktop approval. Mirror input is disabled by default. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Orbix does not save frames to disk or send them to the agent.
+
 ## Reporting a problem
 
 Use GitHub private vulnerability reporting under the repository's Security tab when enabled. Otherwise contact the repository owner privately. Include affected versions, platform, reproduction steps and impact. Never post real keys, QR codes, clipboard contents or pairing records.

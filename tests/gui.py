@@ -1,4 +1,5 @@
 import asyncio
+import socket
 from pathlib import Path
 import tempfile
 import tkinter as tk
@@ -25,10 +26,35 @@ def check():
         dialog = next(w for w in children(root) if isinstance(w, tk.Toplevel)
                       and w.title() == "Reconnect · Orbix")
         next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == "Allow").invoke()
-        return await approval
+        assert await approval
+
+        def close(choice):
+            root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+            next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
+
+        close("Cancel")
+        assert root.state() != "withdrawn"
+        close("Background")
+        assert root.state() == "withdrawn"
+        await main("127.0.0.1", 0, True)
+        await asyncio.sleep(.35)
+        assert root.state() == "withdrawn"
+        await main("127.0.0.1", 0)
+        await asyncio.sleep(.4)
+        assert len(active) == 1 and root.state() != "withdrawn"
+        mode = asyncio.create_task(active[0].mirror.approve("Phone", "127.0.0.1"))
+        await asyncio.sleep(.08)
+        next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == "Share").invoke()
+        assert await mode is False
+        active[0].mirror.dismiss()
+        return True
 
     checks.append(asyncio.create_task(reconnect()))
-    checks[-1].add_done_callback(lambda task: root.tk.call(root.protocol("WM_DELETE_WINDOW")))
+    def quit_app(task):
+        root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+        next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == "Quit").invoke()
+
+    checks[-1].add_done_callback(quit_app)
 
 
 async def dashboard(folder):
@@ -84,3 +110,54 @@ assert seen and seen[0] > 200
 with tempfile.TemporaryDirectory() as folder:
     asyncio.run(dashboard(Path(folder)))
 print("Dashboard, device controls, clipboard viewer, revocation and pairing QR passed")
+
+
+async def hidden_start():
+    window = tk.Tk()
+    dashboards = []
+    current = "127.0.0.1"
+
+    def dashboard_factory(*args):
+        dashboards.append(Dashboard(*args))
+        return dashboards[-1]
+
+    async def wait_for(predicate):
+        async with asyncio.timeout(6):
+            while not predicate():
+                await asyncio.sleep(.05)
+
+    with patch("orbix.tk.Tk", return_value=window), patch("orbix.Dashboard", side_effect=dashboard_factory), \
+            patch("orbix.local_ip", side_effect=lambda: current):
+        task = asyncio.create_task(main(None, 0, True))
+        try:
+            await wait_for(lambda: bool(dashboards))
+            ui = dashboards[0]
+            assert window.state() == "withdrawn"
+            assert ui.ip == "127.0.0.1"
+            current = "127.0.0.2"
+            await wait_for(lambda: ui.ip == current)
+            with socket.create_connection((current, ui.port), timeout=1):
+                pass
+            try:
+                socket.create_connection(("127.0.0.1", ui.port), timeout=1).close()
+                raise AssertionError("Old address still listening")
+            except ConnectionRefusedError:
+                pass
+            approval = asyncio.create_task(ui.host.mirror.approve("Phone", current))
+            await asyncio.sleep(.12)
+            next(w for w in children(window) if isinstance(w, ttk.Button) and w.cget("text") == "Deny").invoke()
+            assert await approval is None
+            ui.host.mirror.dismiss()
+            await main(None, 0)
+            await wait_for(lambda: window.state() != "withdrawn")
+            window.tk.call(window.protocol("WM_DELETE_WINDOW"))
+            next(w for w in children(window) if isinstance(w, ttk.Button) and w.cget("text") == "Quit").invoke()
+            await asyncio.wait_for(task, 5)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+asyncio.run(hidden_start())
+print("Background launch, live IPv4 rebind, denial and restore passed")

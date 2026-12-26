@@ -16,8 +16,11 @@ public final class Remote extends Activity implements Link.Listener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private Link link;
+    private int connectionEpoch;
+    private boolean rediscovered;
     private LinearLayout page, controls;
-    private Button expandButton, device, refresh;
+    private Button expandButton, device, refresh, mirror;
+    private MirrorView viewer;
     private TextView now, byline;
     private boolean expanded;
     private TextView status;
@@ -298,6 +301,13 @@ public final class Remote extends Activity implements Link.Listener {
         TextView padLabel = text("Touchpad", 16, Ui.TEXT);
         padLabel.setPadding(dp(6), 0, 0, 0);
         fill(head, padLabel);
+        mirror = button("Mirror", () -> {
+            viewer = new MirrorView(this, prefs.getString("host", ""),
+                    appsAllowed ? appPanel::show : null, () -> { if (appsAllowed) keyboard.show(); });
+            viewer.show();
+        });
+        mirror.setEnabled(false);
+        head.addView(mirror, dp(76), -1);
         expandButton = button("Full screen", () -> expand(!expanded));
         Ui.tint(expandButton, Ui.BG, Ui.MINT);
         head.addView(expandButton, dp(124), -1);
@@ -420,14 +430,15 @@ public final class Remote extends Activity implements Link.Listener {
     }
 
     private void updatePlayer(JSONObject msg) {
-        if (!msg.optString("target", "auto").equals(mediaTarget)) return;
+        if (!msg.optString("target", "auto").equals(mediaTarget)
+                || msg.optInt("serial", mediaSerial) < ignoreBefore) return;
         String content = msg.optString("title").trim();
         if (!content.isEmpty() && !"Stopped".equals(msg.optString("status"))) {
             now.setText(("Playing".equals(msg.optString("status")) ? "▶   " : "Ⅱ   ") + content);
             now.setVisibility(getResources().getConfiguration().screenHeightDp < 550 ? View.GONE : View.VISIBLE);
         } else now.setVisibility(View.GONE);
         if (player == null) return;
-        if (dragging || msg.optInt("serial", mediaSerial) < ignoreBefore) return;
+        if (dragging) return;
         updateTimeline(msg);
         org.json.JSONArray list = msg.optJSONArray("players");
         if (list != null) {
@@ -436,11 +447,19 @@ public final class Remote extends Activity implements Link.Listener {
             sources[1] = "system";
             for (int i = 0; i < list.length(); i++) sources[i + 2] = list.optString(i);
         }
-        String title = msg.optString("title");
+        String title = content;
         String state = msg.optString("status");
         String name = msg.optString("player");
         String author = msg.optString("artist");
-        if ("System keys".equals(name) && title.isEmpty()) {
+        if (Timeline.idle(state, title, msg.optLong("durationMs"))) {
+            track.setText("No media playing");
+            byline.setText("");
+            clearTimeline();
+        } else if ("Unavailable".equals(state)) {
+            track.setText("Player unavailable");
+            byline.setText("");
+            clearTimeline();
+        } else if ("System keys".equals(name) && title.isEmpty()) {
             track.setText("System media keys");
             byline.setText("Choose Auto or a player for track details.");
         } else {
@@ -659,6 +678,13 @@ public final class Remote extends Activity implements Link.Listener {
     }
 
     private void disconnect() {
+        connectionEpoch++;
+        rediscovered = false;
+        mirror.setEnabled(false);
+        if (viewer != null) {
+            viewer.close();
+            viewer = null;
+        }
         handler.removeCallbacksAndMessages(null);
         refresh.setEnabled(true);
         if (expanded) expand(false);
@@ -703,9 +729,10 @@ public final class Remote extends Activity implements Link.Listener {
 
     private void connect(String address, boolean manual) {
         try {
+            connectionEpoch++;
             link = new Link(address, Build.MODEL, this, manual);
             refresh.setEnabled(!manual);
-            status.setText(manual ? "Refreshing…" : address.equals(prefs.getString("host", ""))
+            status.setText(manual ? "Refreshing…" : rediscovered || address.equals(prefs.getString("host", ""))
                     ? "Reconnecting…" : "Approve pairing on laptop");
             link.start();
         } catch (IllegalArgumentException e) {
@@ -735,8 +762,9 @@ public final class Remote extends Activity implements Link.Listener {
                 case "ready":
                     refresh.setEnabled(true);
                     refresh.setVisibility(View.VISIBLE);
-                    if (source.refresh)
+                    if (source.refresh || rediscovered)
                         prefs.edit().putString("host", source.savedAddress(source.token())).apply();
+                    rediscovered = false;
                     if (msg.has("token"))
                         prefs.edit().remove("sync").remove("phoneKey").remove("laptopKey").putString("host", source.savedAddress(msg.optString("token"))).apply();
                     device.setText("Device");
@@ -746,6 +774,7 @@ public final class Remote extends Activity implements Link.Listener {
                     apps.setEnabled(true);
                     keys.setEnabled(true);
                     system.setEnabled(true);
+                    mirror.setEnabled(true);
                     media.setEnabled(true);
                     clipButton.setEnabled(true);
                     handler.post(monitor);
@@ -795,19 +824,44 @@ public final class Remote extends Activity implements Link.Listener {
         });
     }
 
+    private void discover(String saved, boolean manual) {
+        final int epoch = connectionEpoch;
+        status.setText("Finding paired laptop…");
+        new Thread(() -> {
+            String found = Discovery.search(saved);
+            handler.post(() -> {
+                if (epoch != connectionEpoch || link != null || scanning || !saved.equals(prefs.getString("host", null))) return;
+                if (found != null) {
+                    rediscovered = true;
+                    connect(found, manual);
+                } else {
+                    status.setText("Offline · Check Wi-Fi or laptop IP");
+                    handler.postDelayed(this::reconnect, 3000);
+                }
+            });
+        }, "Orbix discovery").start();
+    }
+
     public void disconnected(Link source) {
         handler.post(() -> {
             if (link != source) return;
+            boolean retry = rediscovered;
             disconnect();
             refresh.setEnabled(true);
-            if (source.failure != null || (source.refresh && !source.established)) {
-                status.setText(source.failure != null ? source.failure : "Offline · Check laptop IP");
-                return;
-            }
-            if (prefs.contains("host")) {
+            String saved = prefs.getString("host", null);
+            if (saved == null) {
+                status.setText("Pairing failed · Scan QR");
+            } else if (!saved.endsWith("|" + source.token())) {
+                status.setText("Pairing failed · Restoring saved laptop");
+                handler.postDelayed(this::reconnect, 1500);
+            } else if (source.failure != null && !source.failure.equals("Could not verify laptop")) {
+                status.setText(source.failure);
+            } else if (retry || source.established) {
                 status.setText("Offline · Retrying…");
-                handler.postDelayed(this::reconnect, 1800);
-            } else status.setText("Pairing failed · Scan QR");
+                handler.postDelayed(this::reconnect, 1200);
+            } else {
+                discover(saved, source.refresh);
+            }
         });
     }
 }

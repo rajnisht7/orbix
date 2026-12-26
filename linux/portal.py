@@ -1,0 +1,169 @@
+"""Wayland capture through the desktop sharing picker."""
+import asyncio
+import contextlib
+import os
+import secrets
+import shutil
+
+from dbus_next import Message, MessageType, Variant
+from dbus_next.aio import MessageBus
+
+from mirror import SHORTCUTS
+
+DEST = "org.freedesktop.portal.Desktop"
+ROOT = "/org/freedesktop/portal/desktop"
+CAST = "org.freedesktop.portal.ScreenCast"
+REMOTE = "org.freedesktop.portal.RemoteDesktop"
+REQUEST = "org.freedesktop.portal.Request"
+SESSION = "org.freedesktop.portal.Session"
+
+
+def token():
+    return "orbix" + secrets.token_hex(10)
+
+
+class Portal:
+    def __init__(self, control):
+        self.control = control
+        self.bus = self.session = self.process = self.pump = None
+        self.frame_ready = asyncio.Event()
+        self.latest = None
+        self.closed = False
+
+    async def call(self, interface, member, signature="", body=None, path=ROOT):
+        result = await asyncio.wait_for(self.bus.call(Message(
+            destination=DEST, path=path, interface=interface, member=member,
+            signature=signature, body=body or [])), 8)
+        if result.message_type == MessageType.ERROR:
+            raise RuntimeError("Desktop sharing unavailable. Check the Wayland portal.")
+        return result
+
+    async def request(self, interface, member, args, options):
+        handle = token()
+        options["handle_token"] = Variant("s", handle)
+        path = ROOT + "/request/" + self.bus.unique_name[1:].replace(".", "_") + "/" + handle
+        response = asyncio.get_running_loop().create_future()
+
+        def receive(msg):
+            if (msg.message_type == MessageType.SIGNAL and msg.interface == REQUEST
+                    and msg.member == "Response" and msg.path == path and not response.done()):
+                response.set_result(msg.body)
+
+        self.bus.add_message_handler(receive)
+        try:
+            signature = ("os" if len(args) == 2 else "o" if args else "") + "a{sv}"
+            result = await self.call(interface, member, signature, [*args, options])
+            path = result.body[0]
+            status, values = await response
+            if status:
+                raise RuntimeError("Desktop sharing cancelled or denied")
+            return values
+        finally:
+            self.bus.remove_message_handler(receive)
+            if not response.done() or response.cancelled():
+                with contextlib.suppress(Exception):
+                    await self.call(REQUEST, "Close", path=path)
+
+    def signal(self, msg):
+        if (msg.message_type == MessageType.SIGNAL and msg.interface == SESSION
+                and msg.path == self.session and msg.member == "Closed"):
+            self.closed = True
+            self.frame_ready.set()
+
+    async def start(self):
+        if not shutil.which("gst-launch-1.0"):
+            raise RuntimeError("Install GStreamer with PipeWire and JPEG support")
+        self.bus = await MessageBus(negotiate_unix_fd=True).connect()
+        self.bus.add_message_handler(self.signal)
+        match = f"type='signal',sender='{DEST}',path_namespace='{ROOT}'"
+        result = await self.bus.call(Message(destination="org.freedesktop.DBus",
+            path="/org/freedesktop/DBus", interface="org.freedesktop.DBus",
+            member="AddMatch", signature="s", body=[match]))
+        if result.message_type == MessageType.ERROR:
+            raise RuntimeError("Cannot listen to the desktop portal")
+        interface = REMOTE if self.control else CAST
+        values = await self.request(interface, "CreateSession", [], {"session_handle_token": Variant("s", token())})
+        self.session = values["session_handle"].value
+        if self.control:
+            await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", 3)})
+        await self.request(CAST, "SelectSources", [self.session], {"types": Variant("u", 1)})
+        values = await self.request(interface, "Start", [self.session, ""], {})
+        if self.control and values["devices"].value & 3 != 3:
+            raise RuntimeError("Keyboard and pointer access required. Try view only.")
+        self.node, info = values["streams"].value[0]
+        if "size" not in info:
+            raise RuntimeError("The portal did not provide display dimensions")
+        self.size = info["size"].value
+        width, height = self.size
+        scale = min(1280 / width, 800 / height, 1)
+        width, height = (max(2, int(n * scale / 2) * 2) for n in self.size)
+        result = await self.call(CAST, "OpenPipeWireRemote", "oa{sv}", [self.session, {}])
+        fd = result.unix_fds[result.body[0]]
+        try:
+            self.process = await asyncio.create_subprocess_exec(
+                "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", f"path={self.node}",
+                "!", "queue", "leaky=downstream", "max-size-buffers=1",
+                "!", "videorate", "drop-only=true", "max-rate=10",
+                "!", "videoconvert", "!", "videoscale", "!",
+                f"video/x-raw,format=I420,width={width},height={height}",
+                "!", "jpegenc", "quality=68", "!", "fdsink", "fd=1", "sync=false",
+                pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, limit=2**21)
+        finally:
+            os.close(fd)
+        self.pump = asyncio.create_task(self.frames())
+        await self.frame_ready.wait()
+        self.check()
+
+    async def frames(self):
+        try:
+            while True:
+                self.latest = await self.process.stdout.readuntil(b"\xff\xd9")
+                self.frame_ready.set()
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            self.closed = True
+            self.frame_ready.set()
+
+    def check(self):
+        if self.closed or not self.bus.connected:
+            raise RuntimeError("Screen stream ended. Check PipeWire and GStreamer.")
+
+    async def notify(self, kind, signature, *args):
+        await self.call(REMOTE, "Notify" + kind, "oa{sv}" + signature, [self.session, {}, *args])
+
+    async def frame(self, op, point):
+        self.check()
+        if point:
+            await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
+            if op in ("up", "down"):
+                await self.notify("PointerAxisDiscrete", "ui", 0, -1 if op == "up" else 1)
+            else:
+                await self.press("PointerButton", [272 if op == "tap" else 273])
+        elif op in SHORTCUTS:
+            await self.press("KeyboardKeycode", SHORTCUTS[op])
+        self.check()
+        return self.latest
+
+    async def press(self, kind, keys):
+        held = []
+        try:
+            for key in keys:
+                held.append(key)
+                await self.notify(kind, "iu", key, 1)
+        finally:
+            for key in reversed(held):
+                with contextlib.suppress(Exception):
+                    await self.notify(kind, "iu", key, 0)
+
+    async def close(self):
+        if self.pump:
+            self.pump.cancel()
+            await asyncio.gather(self.pump, return_exceptions=True)
+        if self.process:
+            with contextlib.suppress(ProcessLookupError):
+                self.process.kill()
+            await self.process.wait()
+        if self.bus:
+            if self.session and self.bus.connected:
+                with contextlib.suppress(Exception):
+                    await self.call(SESSION, "Close", path=self.session)
+            self.bus.disconnect()

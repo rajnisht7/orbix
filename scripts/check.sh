@@ -24,3 +24,4 @@ home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 HOME="$home" xvfb-run -a python3 tests/gui.py
 xvfb-run -a python3 tests/clip_transport.py
+env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 xvfb-run -a python3 tests/mirror_transport.py
