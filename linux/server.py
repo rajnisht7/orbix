@@ -268,7 +268,7 @@ class Host:
             if digest not in self.devices or writer.is_closing():
                 return
             if op == "capabilities":
-                reply["catalog"] = await self.tasks.capabilities(digest)
+                reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
             elif op in ("wifi", "bluetooth"):
                 if digest not in self.network:
                     raise ValueError("Enable Connections for this phone on Linux")
@@ -283,6 +283,9 @@ class Host:
                 reply.update(id=item["id"], state=item["state"], reason=item["reason"])
             elif op == "history":
                 reply["rows"] = self.tasks.history(digest)
+            elif op == "cancel":
+                self.tasks.cancel(digest, msg)
+                reply.update(note="Stopping after the current action", id=msg["id"])
             elif op == "delete":
                 self.tasks.delete(digest, msg)
                 reply.update(note="Task deleted", id=msg["id"])

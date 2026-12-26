@@ -11,6 +11,8 @@ public class ProviderCheck {
     private static Connection last;
     private static int response = 200;
     private static String body;
+    private static final java.util.Queue<String> replies = new java.util.ArrayDeque<>();
+    private static final java.util.List<String> payloads = new java.util.ArrayList<>();
 
     private static final class Connection extends HttpsURLConnection {
         final ByteArrayOutputStream data = new ByteArrayOutputStream();
@@ -25,7 +27,72 @@ public class ProviderCheck {
         public String getCipherSuite() { return "test"; }
         public int getResponseCode() { return response; }
         public OutputStream getOutputStream() { return data; }
-        public InputStream getInputStream() { return new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)); }
+        public InputStream getInputStream() {
+            payloads.add(new String(data.toByteArray(), StandardCharsets.UTF_8));
+            String reply = replies.isEmpty() ? body : replies.remove();
+            return new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String answer(String text) {
+        JSONObject message = new JSONObject().put("message", new JSONObject().put("content", text));
+        return new JSONObject().put("choices", new JSONArray().put(message)).toString();
+    }
+
+    private static void dynamic(String token) throws Exception {
+        JSONObject readings = new JSONObject().put("volume", 37).put("brightness", 64).put("secret", "private-data");
+        JSONObject tools = new JSONObject().put("brightness", "1..100").put("volume", "0..100")
+                .put("volume_by", "points").put("pause", "").put("mute_on", "").put("seek_percent", "0..99");
+        JSONObject catalog = new JSONObject().put("tools", tools).put("actions", tools.names())
+                .put("conditions", new JSONArray("[\"always\",\"volume_above\",\"media_playing\",\"muted\"]"))
+                .put("maxSteps", 5).put("readings", readings).put("triggers", new JSONArray().put("media_end"))
+                .put("playing", 1).put("timeline", true).put("trackId", "track-secret");
+        response = 200;
+        payloads.clear();
+        replies.add(answer("bad json"));
+        replies.add(answer("{\"inspect\":[\"volume\"]}"));
+        replies.add(answer("{\"action\":\"brightness\",\"value\":\"37\",\"delay\":0}"));
+        JSONObject result = Planner.request(3, Planner.MODELS[3], token, "Match brightness to volume", catalog);
+        assert result.getString("value").equals("37");
+        assert replies.isEmpty() && payloads.size() == 3;
+        for (String payload : payloads)
+            assert !payload.contains("private-data") && !payload.contains("track-secret")
+                    && !payload.contains("64") && !payload.contains("shutdown") && !payload.contains(token);
+        assert !payloads.get(0).contains("37") && payloads.get(2).contains("37");
+        for (String invalid : new String[]{"{\"inspect\":[\"secret\"]}", "{\"inspect\":[\"volume\",\"volume\"]}",
+                "{\"action\":\"lock\",\"value\":\"\",\"delay\":0}", "{\"inspect\":[\"volume\"],\"action\":\"mute\"}"}) {
+            body = answer(invalid);
+            try {
+                Planner.request(3, Planner.MODELS[3], token, "Check laptop", catalog);
+                throw new AssertionError("Unexpected result for " + invalid);
+            } catch (IllegalArgumentException expected) {}
+        }
+        body = answer("{\"action\":\"volume\",\"value\":\"30\",\"delay\":0}");
+        for (String command : new String[]{"If muted set volume to 30", "When music ends set volume to 30",
+                "Set volume after 5 minutes", "Jab gaana khatam ho volume 30 karo"}) {
+            try {
+                Planner.request(3, Planner.MODELS[3], token, command, catalog);
+                throw new AssertionError("Lost condition: " + command);
+            } catch (IllegalArgumentException expected) {}
+        }
+        for (String bad : new String[]{"volume_by 0", "seek to 100%", "check wifi on", "check battery above 101",
+                "require volume above 110", "if volume above 10, launch Firefox", "mute then pause then mute then pause then mute then pause"}) {
+            try {
+                Planner.request(0, "", "", bad, catalog);
+                throw new AssertionError("Accepted " + bad);
+            } catch (IllegalArgumentException expected) {}
+        }
+        JSONObject offline = Planner.request(0, "", "", "If volume above 20, lower volume by 5 then pause", catalog);
+        assert Planner.describe("workflow", offline.getString("value")).contains("volume above 20%");
+        assert Planner.request(0, "", "", "seek to 40%", catalog).getString("value").equals("40");
+        assert Planner.request(0, "", "", "When the movie ends mute then set volume to 20%", catalog)
+                .getString("trigger").equals("media_end");
+        assert Planner.local("If muted then unmute").getString("value").contains("mute_off");
+        assert Planner.local("If app Firefox missing, launch Firefox then require app Firefox open then focus Firefox")
+                .getString("value").contains("require");
+        assert Planner.local("If battery below 25, lower brightness by 15").getString("value").contains("brightness_by");
+        assert Planner.local("Check wifi on then check bluetooth on").getString("value").contains("bluetooth_on");
+        assert Planner.local("check app Firefox is open").getString("value").contains("app_open");
     }
 
     public static void main(String[] args) throws Exception {
@@ -148,6 +215,7 @@ public class ProviderCheck {
                 }
             }
         }
+        dynamic(token);
         System.out.println("Provider endpoints, authentication, payloads, redirects and failures passed");
     }
 }

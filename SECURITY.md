@@ -6,7 +6,7 @@ Pairing uses a short-lived invitation and a pinned TLS certificate. Keep the QR 
 
 The Linux host stores its TLS identity, device records and task history under ~/.config/orbix or the existing ~/.config/deskpilot directory. Treat these folders as sensitive. Avoid typing private data into task descriptions. Clipboard synchronization is optional. Disable it before copying sensitive information.
 
-Cloud planning sends requests and a capability summary to the selected provider. Android speech recognition can involve a network service. Use typed offline commands to avoid these services. Rotate any credential accidentally exposed in chat, logs or Git history.
+Cloud planning sends requests and a capability summary to the selected provider. A planner can ask for a limited snapshot of audio, brightness, playback counts and battery state. Window and tab checks run on Linux. Check each step and its conditions before confirming. Android speech recognition can involve a network service. Use typed offline commands to avoid these services. Rotate any credential accidentally exposed in chat, logs or Git history.
 
 ## Reporting a problem
 

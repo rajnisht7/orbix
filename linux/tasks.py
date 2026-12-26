@@ -8,6 +8,7 @@ import subprocess
 import time
 from urllib.parse import quote_plus
 
+import agent as tools
 import events
 import browse
 import radios
@@ -21,8 +22,8 @@ from monitor import Monitor
 RADIOS = {"wifi_on", "wifi_off", "wifi_switch", "bluetooth_on", "bluetooth_off", "bluetooth_connect"}
 APPS = {"key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
 TEXT = {"wifi_switch", "bluetooth_connect"} | (APPS - {"youtube_check"})
-LEVELS = {"brightness", "volume"}
-ACTIONS = RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
+LEVELS = tools.LEVELS
+ACTIONS = tools.ACTIONS | RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
 
 
 def plan(msg):
@@ -45,7 +46,13 @@ def plan(msg):
         raise ValueError("Unsupported site")
     if action == "shortcut" and value not in workflow.SHORTCUTS:
         raise ValueError("Unsupported browser shortcut")
-    if action in LEVELS:
+    if action in tools.DELTAS:
+        if not re.fullmatch(r"[+-]?(100|[1-9][0-9]?)", value):
+            raise ValueError("Use a change of 1 to 100 percentage points")
+    elif action == "seek_percent":
+        if not re.fullmatch(r"[1-9]?[0-9]", value):
+            raise ValueError("Seek from 0 to 99 percent")
+    elif action in LEVELS:
         if not re.fullmatch(r"[0-9]{1,3}", value) or not (int(action == "brightness") <= int(value) <= 100):
             raise ValueError("Invalid percentage")
     elif bool(value) != (action in TEXT):
@@ -116,6 +123,10 @@ def open_site(value):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+class PlanStopped(Exception):
+    pass
+
+
 class Tasks:
     def __init__(self, host, folder):
         self.host = host
@@ -156,30 +167,46 @@ class Tasks:
     def history(self, owner):
         return [{k: v for k, v in self.record(j).items() if k != "owner"} for j in self.jobs if j["owner"] == owner]
 
-    async def capabilities(self, owner):
+    async def capabilities(self, owner, dynamic=True):
         self.check(owner, "system_status", True)
+        players, battery = await asyncio.gather(
+            self.host.media.mpris.discover(), asyncio.to_thread(events.battery_status))
+        readings = await tools.read_controls(self.host) if dynamic else {}
+        self.check(owner, "system_status", True)
+        playing = [p for p in players if p.status == "Playing"]
+        paused = [p for p in players if p.status == "Paused"]
+        timeline = playing[0].timeline() if len(playing) == 1 else {}
+        if battery is not None:
+            readings.update(battery=round(battery.percent), plugged=battery.power_plugged)
+        readings.update(playing=len(playing), paused=len(paused))
         actions = []
-        for action in sorted(ACTIONS):
+        for action in sorted(ACTIONS if dynamic else ACTIONS - tools.ACTIONS):
             try:
                 self.check(owner, action, True)
             except ValueError:
                 continue
             actions.append(action)
-        players = [p for p in await self.host.media.mpris.discover() if p.status == "Playing"]
-        battery = await asyncio.to_thread(events.battery_status)
-        timeline = players[0].timeline() if len(players) == 1 else {}
-        return dict(actions=actions, keys=events.KEYS if "key" in actions else [],
-                    triggers=events.TRIGGERS, battery=battery is not None,
-                    playing=len(players), timeline=bool(timeline), trackId=timeline.get("trackId", ""))
+        catalog = dict(actions=actions, keys=events.KEYS if "key" in actions else [],
+                       triggers=events.TRIGGERS, battery=battery is not None,
+                       playing=len(playing), timeline=bool(timeline), trackId=timeline.get("trackId", ""))
+        if dynamic:
+            catalog.update(tools.describe(actions, workflow.SITES, workflow.SHORTCUTS, battery is not None))
+            catalog["readings"] = readings
+        return catalog
+
+    def check_step(self, owner, step):
+        self.check(owner, step["action"], True)
+        if step["when"] in tools.DESKTOP:
+            self.check(owner, "tab", True)
+        elif step["when"] in tools.NETWORK:
+            self.check(owner, step["when"], True)
 
     def check_job(self, job):
         owner = job["owner"]
         self.check(owner, job["action"], job["agent"])
         if job["action"] == "workflow":
             for step in workflow.steps(job["value"], plan):
-                self.check(owner, step["action"], True)
-                if step["when"] != "always":
-                    self.check(owner, "tab", True)
+                self.check_step(owner, step)
 
     def submit(self, owner, msg):
         action, value, delay = plan(msg)
@@ -198,9 +225,7 @@ class Tasks:
             for step in workflow.steps(value, plan):
                 if step["action"] == "browse" and browse.parse(step["value"])[1] == "private":
                     private = True
-                self.check(owner, step["action"], True)
-                if step["when"] != "always":
-                    self.check(owner, "tab", True)
+                self.check_step(owner, step)
         text = msg.get("text", "")
         if not isinstance(text, str) or len(text) > 240:
             raise ValueError("Shorten the task description")
@@ -222,7 +247,7 @@ class Tasks:
         if private:
             job["private"] = True
         before = self.jobs
-        past = [j for j in before if j["owner"] == owner and j["state"] in ("completed", "failed")]
+        past = [j for j in before if j["owner"] == owner and j["state"] in ("completed", "failed", "cancelled")]
         self.jobs = [job] + [j for j in before if j is not old and j not in past[99:]]
         try:
             self.save()
@@ -246,6 +271,15 @@ class Tasks:
         self.jobs.remove(job)
         self.save()
 
+    def cancel(self, owner, msg):
+        for job in self.jobs:
+            if job["owner"] == owner and job["id"] == msg.get("id") and job["state"] == "running":
+                if job["action"] != "workflow":
+                    break
+                job["stopping"] = True
+                return
+        raise ValueError("No running plan to stop")
+
     def revoke(self, owner):
         for job in self.jobs[:]:
             if job["owner"] == owner:
@@ -264,6 +298,10 @@ class Tasks:
                 self.finish(job, "failed", "Linux host closed before completion")
 
     def finish(self, job, state, reason):
+        if state in ("failed", "cancelled") and job.get("reason"):
+            reason = reason + " " + job["reason"]
+        job.pop("progress", None)
+        job.pop("stopping", None)
         job.update(state=state, ended=time.time(), reason=reason[:700])
         if job.get("private"):
             job.update(self.record(job))
@@ -290,8 +328,10 @@ class Tasks:
             self.check_job(job)
             job["state"] = "running"
             self.save()
-            result = await asyncio.wait_for(self.execute({**job, "_anchor": anchor}), 90)
+            result = await asyncio.wait_for(self.execute({**job, "_anchor": anchor, "_live": job}), 90)
             self.finish(job, "completed", result)
+        except PlanStopped:
+            self.finish(job, "cancelled", "Stopped. Earlier actions may have run.")
         except ValueError as error:
             self.finish(job, "failed", str(error) or "Invalid action")
         except (TimeoutError, subprocess.TimeoutExpired):
@@ -308,7 +348,11 @@ class Tasks:
         h = self.host
         owner, action, value = job["owner"], job["action"], job["value"]
 
+        live = job.get("_live", job)
+
         def allowed():
+            if live.get("stopping"):
+                raise PlanStopped
             self.check(owner, action, job["agent"])
             return True
 
@@ -316,32 +360,54 @@ class Tasks:
         if action == "workflow":
             results = []
 
-            def can_inspect():
-                self.check(owner, "tab", True)
-                return True
-
+            steps = workflow.steps(value, plan)
             previous = None
-            for index, step in enumerate(workflow.steps(value, plan), 1):
-                allowed()
+            for index, step in enumerate(steps, 1):
+                def can_inspect():
+                    allowed()
+                    self.check_step(owner, step)
+                    return True
+
+                can_inspect()
+                name, match = step["when"], step["match"]
+                live["progress"] = f"Step {index} of {len(steps)}"
                 try:
-                    # Both branches need the same state, even if one opens an app.
-                    guard = (step["when"].split("_")[0], step["match"].casefold())
-                    if previous and previous[0] == guard and previous[1] != step["when"]:
-                        can_inspect()
-                        run = not previous[2]
+                    if step["action"] == "check":
+                        run = await workflow.applies(h, step, can_inspect)
+                        result = f"{name.replace('_', ' ')} {match}".strip() + (" · yes" if run else " · no")
+                        previous = None
+                    elif step["action"] == "require":
+                        # Scanning browser tabs can change focus. Do it once.
+                        attempts = 1 if name.startswith("tab_") else 6
+                        for attempt in range(attempts):
+                            if await workflow.applies(h, step, can_inspect):
+                                break
+                            if attempt == attempts - 1:
+                                raise ValueError("Condition was not met")
+                            await asyncio.sleep(.5)
+                        result = "Condition verified"
                         previous = None
                     else:
-                        run = await workflow.applies(h, step, can_inspect)
-                        previous = (guard, step["when"], run) if step["when"] != "always" else None
-                    if run:
-                        result = await self.execute({**job, "action": step["action"], "value": step["value"]})
-                    else:
-                        state = "already open" if step["when"].endswith("_missing") else "not open"
-                        result = f"Skipped · {step['match'][:60]} {state}"
+                        if previous and previous[:2] == (name, match.casefold()):
+                            run = not previous[2]
+                            previous = None
+                        else:
+                            run = await workflow.applies(h, step, can_inspect)
+                            previous = (tools.OPPOSITE.get(name), match.casefold(), run)
+                        can_inspect()
+                        if run:
+                            result = await self.execute({**job, "action": step["action"], "value": step["value"]})
+                        elif name in tools.DESKTOP:
+                            state = "already open" if name.endswith("_missing") else "not open"
+                            result = f"Skipped · {match[:60]} {state}"
+                        else:
+                            result = "Skipped · condition false"
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     reason = str(error) if isinstance(error, ValueError) else "Desktop command failed"
                     raise ValueError(f"Step {index} failed. {reason}. Earlier steps may have run.") from error
                 results.append(f"{index}. {result[:130]}")
+                if not live.get("private"):
+                    live["reason"] = " / ".join(results)
             return " / ".join(results)
         if action == "key":
             async with h.focus_lock:
@@ -380,6 +446,10 @@ class Tasks:
             return await browser(h, action, value, allowed)
         async with h.lock:
             allowed()
+            if action in tools.MEDIA:
+                return await tools.playback(h, action, value, allowed)
+            if action in LEVELS | tools.DELTAS | {"mute_on", "mute_off"}:
+                return await tools.adjust(h, action, value, allowed)
             if action == "now_playing":
                 info = await h.media.handle({"key": "info"})
                 return " · ".join(part for part in (info.get("title"), info.get("artist"), info.get("status"))
@@ -392,7 +462,5 @@ class Tasks:
                     raise ValueError(result.get("note") or "Media command unavailable")
                 return "Media command sent"
             msg = {"type": action, "confirmed": True}
-            if action in LEVELS:
-                msg["value"] = int(value)
             await asyncio.to_thread(h.controls.apply, msg)
             return "Linux accepted the command"

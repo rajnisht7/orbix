@@ -71,6 +71,7 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
         self.host = SimpleNamespace(devices={"a", "b"}, agents={"a", "b"}, network={"a"},
                                     apps={"a"}, power={"a"}, lock=asyncio.Lock(), controls=Mock(),
                                     keyboard=Mock(), focus_lock=asyncio.Lock(), media=Mock())
+        self.host.controls.apply.side_effect = lambda msg: {msg["type"]: msg.get("value")}
         self.tasks = Tasks(self.host, self.path)
         self.addCleanup(self.tasks.close)
 

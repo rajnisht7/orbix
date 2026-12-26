@@ -19,6 +19,7 @@ for test in ProviderCheck Gestures QueueCheck Search TimelineCheck; do
     java -ea -cp "$PROBE_CP" "dev.deskpilot.remote.$test"
 done
 python3 tests/interop.py
+python3 tests/agent_transport.py
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 HOME="$home" xvfb-run -a python3 tests/gui.py

@@ -42,6 +42,10 @@ class Controls:
                 run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{value}%")
             else:
                 self.light.set(value)
+        elif action == "set_mute":
+            if type(msg.get("value")) is not bool:
+                raise ValueError("Invalid mute state")
+            run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if msg["value"] else "0")
         elif action == "mute":
             run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
         elif action in ("move", "scroll", "left", "right"):

@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 
+import agent
 from desktop import Desktop, BROWSER
 from tabs import PRIVATE
 from windows import windows
@@ -25,7 +26,7 @@ SHORTCUTS = {
     "previous_tab": ("PAGEUP", 1), "reload": ("R", 1),
     "reopen_tab": ("T", 5), "back": ("LEFT", 2), "forward": ("RIGHT", 2),
 }
-GUARDS = {"always", "tab_open", "tab_missing", "app_open", "app_missing"}
+GUARDS = {"always"} | agent.DESKTOP | agent.LEVEL_CHECKS | agent.FLAGS | agent.NETWORK
 
 
 def steps(value, validate):
@@ -39,12 +40,18 @@ def steps(value, validate):
             raise ValueError("Malformed step")
         if step["action"] == "workflow":
             raise ValueError("Nested plans are unsupported")
-        action, target, _ = validate(step)
+        if step["action"] in ("check", "require"):
+            if step["value"] != "" or step["when"] == "always":
+                raise ValueError("Choose a condition to check")
+            action, target = step["action"], ""
+        else:
+            action, target, _ = validate(step)
         step["value"] = target
         condition, name = step["when"], step["match"]
         if (not isinstance(condition, str) or condition not in GUARDS or not isinstance(name, str)
                 or len(name) > 80 or (name and not name.isprintable())
-                or (condition == "always") == bool(name.strip())):
+                or (condition in agent.DESKTOP | agent.LEVEL_CHECKS) != bool(name.strip())
+                or (condition in agent.LEVEL_CHECKS and not re.fullmatch(r"100|[1-9]?[0-9]", name.strip()))):
             raise ValueError("Invalid condition")
         step["match"] = name.strip()
         if index < len(items) - 1 and action in ("shutdown", "restart", "suspend", "lock"):
@@ -87,6 +94,10 @@ async def applies(host, step, allowed):
     if condition == "always":
         return True
     allowed()
+    if condition not in agent.DESKTOP:
+        result = await agent.condition(host, condition, name)
+        allowed()
+        return result
     if condition.startswith("tab_"):
         found = await tab_exists(host, name, allowed)
     else:

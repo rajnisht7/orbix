@@ -54,6 +54,7 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.host = SimpleNamespace(devices={"a","b"}, agents={"a","b"}, apps={"a"}, power=set(),
                                     network=set(), keyboard=Mock(), controls=Mock(), lock=asyncio.Lock(),
                                     focus_lock=asyncio.Lock(), media=SimpleNamespace(mpris=self.bus))
+        self.host.controls.apply.side_effect = lambda msg: {msg["type"]: msg.get("value")}
         self.tasks = Tasks(self.host, Path(folder.name))
         self.addCleanup(self.tasks.close)
         self.window = self.enterContext(patch("events.active_window", return_value=("Brave", "test")))

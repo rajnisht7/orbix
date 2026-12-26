@@ -74,11 +74,33 @@ Enable **Agent** and **Apps & keyboard** on Linux. Orbix supports Brave, Firefox
 
 A phrase opens search results. Orbix does not choose or play a video automatically. The direct commands above work locally even with a cloud planner selected. Complex requests can still go to your provider. Private searches are hidden from Orbix history, including the full task when one step uses private browsing. The laptop holds the target in memory until execution. The browser receives the URL as a process argument and the destination receives the search query. Do not include secrets in commands.
 
+### Dynamic plans
+
+Update both apps. Enable **Agent** and the permissions needed for the task on Linux. **Review task** asks Linux for the controls and conditions available to this phone. The catalog describes supported operations and arguments. Hardware, permissions or a player can change after review, so Linux validates the plan again before running it.
+
+The offline planner understands these examples. Use **then** to join up to five steps. In an **if** step, separate the condition and action with a comma.
+
+| Request | Result |
+| --- | --- |
+| If volume is above 50%, decrease volume by 15 then check muted | Lower volume by 15 percentage points only when above 50. Always report mute status. |
+| If app Firefox missing, launch Firefox then require app Firefox open then focus Firefox | Launch if needed and confirm a matching window exists before switching. |
+| If tab YouTube missing, open YouTube | Check readable browser tabs first. |
+| Check wifi on then check bluetooth on | Report both radio states without changing them. |
+| If battery below 25, lower brightness by 15 | Read the battery when the step runs. |
+| Seek to 50% then pause | Seek on one active player and verify the new position before pausing. |
+| When the movie ends mute then lock screen | Wait for the current track, confirm mute and then request a lock. |
+
+**Check** reports yes or no. **If** skips only its own action when false. **Require** stops the plan if the condition stays false. Orbix checks up to six times at half-second intervals. Browser tab checks run once because scanning can move focus. A missing reading or a failed verification stops the plan. Actions already sent remain in effect.
+
+Conditions include app and tab presence, Wi-Fi and Bluetooth power, mute status, media playing or paused, charging or unplugged, and percentages above or below a threshold for battery, volume, brightness, RAM or disk. Comparisons are strict. Use **mute** and **unmute** to request a specific state, or **toggle mute** to invert it. Explicit play, pause and percentage seek need a controllable MPRIS player. Seek accepts 0 through 99 percent.
+
+Volume and brightness are read back after changes. Relative adjustments use the current level at execution. A slow response causes another read, never a replay of the write. A successful launch or key press confirms dispatch only. Use a requirement to check a result that Linux can observe. For running multi-step tasks, **History** shows progress and **Stop remaining steps**. It cannot undo work already sent to another application.
+
 ### Conditional plans
 
 Try **Check if any browser have YouTube tab open if not then open it**. Orbix recognizes this pattern locally, even with a provider selected. It checks non-private browser windows at execution time and leaves an existing match alone. If no matching tab is found it opens the YouTube homepage in the default browser. Incomplete scans stop the step to avoid opening a duplicate. Enable Apps & keyboard on Linux. The same pattern supports GitHub, Gmail, Google, Reddit, Wikipedia, Spotify, WhatsApp, Netflix and LinkedIn.
 
-With a provider selected you can combine up to five supported actions under one delay or one event. For example, ask “If Firefox is missing launch Firefox, then set volume to 30” or “If a YouTube tab is open switch to that tab, then set brightness to 50”. Check the full preview. Each step can test whether a tab or application window is present or absent. Conditions are evaluated in order. Adjacent opposite checks on the same target share one observation, so an if/else pair runs only one branch. Window matching uses titles and app names. Tabs are identified by title, so a misleading title can give a false match. A false condition skips its step. Errors stop later steps. Earlier changes are kept. Lock, restart, shutdown and suspend must be last.
+A single delay or event applies to the whole plan. For example, ask “If Firefox is missing launch Firefox, then set volume to 30” or “If a YouTube tab is open switch to that tab, then set brightness to 50”. Check the full preview. Each step can test whether a tab or application window is present or absent. Conditions are evaluated in order. Adjacent opposite checks on the same target share one observation, so an if/else pair runs only one branch. Window matching uses titles and app names. Tabs are identified by title, so a misleading title can give a false match. A false condition skips its step. Errors stop later steps. Earlier changes are kept. Lock, restart, shutdown and suspend must be last.
 
 Browser shortcuts include new tab, next tab, previous tab, reopen tab, reload, back and forward. A regular browser window must be active. Orbix checks focus again before sending the shortcut. Opening an app or website hands it to Linux and does not wait for a page to load. Split timing-sensitive actions into separate tasks.
 
@@ -88,7 +110,7 @@ Browser checks use the same tab discovery as the Apps panel. Orbix may cycle win
 
 **Keep Linux Orbix running.** A confirmed task runs even after the phone disconnects. Permissions are checked again at execution. Closing the host marks unfinished jobs failed. If Linux sleeps past a deadline by more than a minute, Orbix skips that action. Verify the laptop state before retrying an interrupted command. History is available while connected. For non-private tasks Orbix stores task text, targets, timestamps and results in tasks.json in the private Linux configuration directory. Each phone has its own history, with up to 24 pending jobs and approximately 100 recent results. Unpairing removes that phone's history and pending tasks.
 
-**Provider privacy.** Offline planning stays local. When a provider is needed, Orbix sends your request and supported actions, enabled controls, event types, playing player count, timeline availability and battery sensor availability directly from the phone to that service when you review a task. Provider billing and data policies apply even if you cancel the preview. Orbix keeps the key in Android activity memory. Choose Offline to clear the selection or re-enter it after restarting the app. Keys are never part of the Linux protocol. Do not include secrets in task descriptions. The planner receives no automatic clipboard, app list, task history or browsing data.
+**Provider privacy.** Offline planning stays local. Cloud planning sends your request, the enabled tool descriptions, conditions, event types and names of available readings. A provider may request one snapshot of selected review-time values for volume, mute, brightness, battery level, plugged-in status and counts of playing or paused players. A malformed JSON response can get one correction attempt. Including the first request, planning takes at most three calls. The provider cannot run actions directly. Review any proposed values, especially for delayed tasks. Provider billing and data policies apply even if you cancel the preview. Orbix keeps the key in Android activity memory. Choose Offline to clear the selection or re-enter it after restarting the app. Keys are never part of the Linux protocol. Do not include secrets in task descriptions. The planner receives no automatic clipboard, app list, task history or browsing data.
 
 ## Apps
 

@@ -58,8 +58,10 @@ Enable **Agent** on Linux. Type or dictate a task, review the proposed action an
 - “Lock screen after 15 minutes.”
 - “When the song ends press Down.”
 - “Check if YouTube is open. If missing, open it.”
+- “If volume is above 50%, decrease volume by 15 then check muted.”
+- “Launch Firefox then require app Firefox open then focus Firefox.”
 
-The offline planner handles common requests. For natural language and combinations of up to five actions, choose OpenAI, Claude, Groq or Gemini. Cloud planning sends the request and capability summary to your provider. The Linux host enforces your permissions and waits for scheduled events even if the phone disconnects.
+At review, the phone discovers the controls enabled for it. Combine up to five steps offline with **then**, or use OpenAI, Claude, Groq or Gemini for natural language. Linux checks conditions as each step runs. See [dynamic plans](docs/GUIDE.md#dynamic-plans) for examples and provider data sharing. The Linux host enforces your permissions and waits for scheduled events even if the phone disconnects.
 
 <br clear="right">
 

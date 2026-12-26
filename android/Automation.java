@@ -256,8 +256,8 @@ final class Automation {
 
     private void settings(int index) {
         LinearLayout box = column();
-        label(box, "Your task text goes directly to " + Planner.PROVIDERS[index]
-                + ". API usage may cost money. The key stays in memory for this session. Choose Offline to clear it.", Ui.MUTED);
+        label(box, "Your task and enabled controls go to " + Planner.PROVIDERS[index]
+                + ". It can request battery, audio, brightness and playback status. Up to three calls may be billed. Your key stays in memory.", Ui.MUTED);
         EditText name = new EditText(app), secret = new EditText(app);
         name.setSingleLine();
         name.setText(index == provider ? model : Planner.MODELS[index]);
@@ -315,7 +315,7 @@ final class Automation {
         catalogRequest = ++requestNumber;
         status.setText("Checking laptop…");
         main.postDelayed(catalogTimeout, 10000);
-        send.accept(",\"op\":\"capabilities\",\"serial\":" + catalogRequest);
+        send.accept(",\"op\":\"capabilities\",\"dynamic\":true,\"serial\":" + catalogRequest);
     }
 
     private void prepare(JSONObject msg) {
@@ -373,7 +373,7 @@ final class Automation {
         if (!trigger.isEmpty()) summary += "\nKeep Orbix running on Linux. The wait expires in 24 hours.";
         if (value.contains("|private|")) summary += "\n\nPrivate query hidden from Orbix history. The search service still receives it.";
         if (action.equals("workflow")) {
-            summary += "\n\nConditions are checked on Linux at run time. Browser checks may switch tabs. Earlier actions stay applied if a later step fails.";
+            summary += "\n\nLinux checks each step when it runs. A false condition skips that step. A failed requirement stops the plan. Browser checks may switch tabs. Earlier changes stay applied.";
             if (value.contains("wifi_off") || value.contains("wifi_switch")) summary += "\nThe phone may disconnect.";
             if (value.contains("shutdown") || value.contains("restart")) summary += "\nSave your work first.";
         }
@@ -417,11 +417,18 @@ final class Automation {
             card.setOnClickListener(v -> {
                 String info = Planner.describe(job.optString("action"), job.optString("value"))
                         + "\n\nCreated  " + date(job.optLong("created")) + "\n" + timing
-                        + (job.has("ended") ? "\nFinished  " + date(job.optLong("ended")) + "\n\n" + job.optString("reason") : "");
+                        + (job.has("ended") ? "\nFinished  " + date(job.optLong("ended")) : "")
+                        + (job.optString("reason").isEmpty() ? "" : "\n\n" + job.optString("reason"));
                 child = new AlertDialog.Builder(app).setTitle(title).setMessage(info)
                         .setPositiveButton("Close", null).show();
             });
             if (state.equals("running") || state.equals("pending")) active = true;
+            if (state.equals("running") && job.has("progress")) {
+                label(card, job.optString("progress"), Ui.MUTED);
+                if (!job.optBoolean("stopping")) {
+                    button(card, "Stop remaining steps", () -> send.accept(",\"op\":\"cancel\",\"id\":" + JSONObject.quote(job.optString("id"))));
+                }
+            }
             if (state.equals("pending")) {
                 Button editButton = Ui.button(app, "Edit", () -> edit(job));
                 editButton.setEnabled(!job.optBoolean("private"));
@@ -491,7 +498,7 @@ final class Automation {
             return;
         }
         if (!read) {
-            if (input != null && !op.equals("delete")) edit(null);
+            if (input != null && (op.equals("add") || op.equals("edit"))) edit(null);
             if (op.equals("delete") && editing.equals(msg.optString("id")) && input != null) edit(null);
             main.removeCallbacks(refresh);
             status.setText(msg.optString("note"));

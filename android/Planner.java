@@ -17,7 +17,8 @@ final class Planner {
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"};
     private static final String ACTIONS = "lock suspend shutdown restart wifi_on wifi_off wifi_switch "
             + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
-            + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing site shortcut browse key";
+            + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing site shortcut browse key "
+            + "volume_by brightness_by mute_on mute_off play pause seek_percent";
     private static final String SITES = "youtube github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
     private static final String SHORTCUTS = "new_tab next_tab previous_tab reload reopen_tab back forward";
     private static final String NAVIGATION = "DOWN UP LEFT RIGHT PAGEUP PAGEDOWN HOME END TAB SPACE ESC ENTER";
@@ -53,6 +54,11 @@ final class Planner {
         return timed(local(command), "media_end");
     }
 
+    private static boolean listed(JSONArray options, String value) {
+        for (int i = 0; i < options.length(); i++) if (value.equals(options.optString(i))) return true;
+        return false;
+    }
+
     static void checkCatalog(JSONObject plan, JSONObject catalog) throws Exception {
         JSONArray allowed = catalog.getJSONArray("actions");
         Set<String> actions = new HashSet<>();
@@ -62,13 +68,34 @@ final class Planner {
         for (int i = 0; i < steps.length(); ++i) {
             JSONObject step = steps.getJSONObject(i);
             String name = step.getString("action");
-            if (!actions.contains(name) || (!step.optString("when", "always").equals("always") && !actions.contains("tab"))) {
+            String when = step.optString("when", "always");
+            boolean query = name.equals("check") || name.equals("require");
+            if (when.matches("(app|tab)_.*") && !actions.contains("tab"))
+                throw new IllegalArgumentException("Enable Apps & keyboard for this phone on Linux.");
+            if (when.matches("(wifi|bluetooth)_.*") && !actions.contains(when))
+                throw new IllegalArgumentException("Enable Connections for this phone on Linux.");
+            if (!query && !actions.contains(name)) {
                 String group = contains("lock shutdown restart suspend", name) ? "Power controls" :
-                        name.startsWith("wifi") || name.startsWith("bluetooth") ? "Connections" : "Apps & keyboard";
+                        name.startsWith("wifi") || name.startsWith("bluetooth") ? "Connections" :
+                        contains("key browse launch focus tab site shortcut web_search youtube_search youtube_if_open youtube_check", name)
+                                ? "Apps & keyboard" : "";
+                if (group.isEmpty()) throw new IllegalArgumentException("Update Orbix on Linux to use " + name);
                 throw new IllegalArgumentException("Enable " + group + " for this phone on Linux.");
+            }
+            if (catalog.has("tools")) {
+                Object spec = catalog.getJSONObject("tools").opt(name);
+                if ((!query && spec == null) || (spec instanceof JSONArray && !listed((JSONArray) spec, step.getString("value"))))
+                    throw new IllegalArgumentException("This control is unavailable on the laptop.");
+                if (!listed(catalog.getJSONArray("conditions"), when))
+                    throw new IllegalArgumentException("This condition is unavailable on the laptop.");
+            } else if (query || !contains("always app_open app_missing tab_open tab_missing", when)) {
+                throw new IllegalArgumentException("Update Orbix on Linux for dynamic checks.");
             }
         }
         String event = plan.optString("trigger");
+        if (!event.isEmpty() && catalog.has("triggers") &&
+                !listed(catalog.getJSONArray("triggers"), event.replaceFirst(":[0-9]+$", ":N")))
+            throw new IllegalArgumentException("This event is unavailable on the laptop.");
         if (event.equals("media_end")) {
             if (catalog.optInt("playing") != 1)
                 throw new IllegalArgumentException("Play exactly one track on the laptop, then review again.");
@@ -177,11 +204,13 @@ final class Planner {
         for (int i = 0; i < items.length(); i++) {
             JSONObject step = items.getJSONObject(i);
             String action = step.getString("action");
+            if (step.optString("when").startsWith("tab_"))
+                throw new IllegalArgumentException("Private tabs cannot be inspected.");
             if ("browse".equals(action)) {
                 String[] parts = browserParts(step.getString("value"));
                 if (!parts[1].equals("private") || (!browser.isEmpty() && !browser.equals(parts[0]))) break;
                 found = true;
-            } else if (contains("site launch focus tab web_search youtube_search youtube_if_open shortcut", action)) {
+            } else if (contains("site launch focus tab web_search youtube_search youtube_if_open youtube_check shortcut", action)) {
                 throw new IllegalArgumentException("Private window required. Name one browser and your search.");
             }
             if (i == items.length() - 1 && found) return plan;
@@ -203,12 +232,17 @@ final class Planner {
             JSONObject step = steps.getJSONObject(i);
             String when = step.optString("when"), match = step.optString("match").trim();
             if (step.length() != 4 || !(step.opt("when") instanceof String) || !(step.opt("match") instanceof String)
-                    || !contains("always tab_open tab_missing app_open app_missing", when)
-                    || when.equals("always") != match.isEmpty() || match.length() > 80
+                    || !AgentPlan.valid(when, match) || match.length() > 80
                     || match.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
                 throw new IllegalArgumentException("Check the condition for step " + (i + 1));
             Object target = step.get("value");
             String action = step.getString("action");
+            if (action.equals("check") || action.equals("require")) {
+                if (!"".equals(target) || when.equals("always"))
+                    throw new IllegalArgumentException("Choose a condition to check.");
+                step.put("match", match);
+                continue;
+            }
             // The window name may appear only in the condition.
             if ("".equals(target) && ((when.equals("app_open") && action.equals("focus"))
                     || (when.equals("app_missing") && action.equals("launch"))
@@ -237,12 +271,13 @@ final class Planner {
                 String when = step.getString("when");
                 if (i > 0) result.append("\n");
                 result.append(i + 1).append(". ");
-                if (!when.equals("always")) {
-                    result.append("If ").append(when.startsWith("tab") ? "tab " : "app ")
-                            .append("“").append(step.getString("match")).append("” is ")
-                            .append(when.endsWith("missing") ? "missing, " : "open, ");
-                }
                 String name = step.getString("action");
+                String condition = AgentPlan.condition(when, step.getString("match"));
+                if (name.equals("check") || name.equals("require")) {
+                    result.append(name.equals("check") ? "Check " : "Stop unless ").append(condition);
+                    continue;
+                }
+                if (!when.equals("always")) result.append("If ").append(condition).append(", ");
                 if (name.equals("browse")) {
                     result.append(browserLabel(step.getString("value")));
                     continue;
@@ -288,7 +323,12 @@ final class Planner {
             v = v.toUpperCase(Locale.ROOT).replace("ARROW", "").replace(" ", "");
             if (!contains(NAVIGATION, v)) throw new IllegalArgumentException("Unknown navigation key");
         }
-        boolean target = Arrays.asList("key", "browse", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
+        if (action.equals("volume_by") || action.equals("brightness_by")) {
+            if (!v.matches("[+-]?(100|[1-9][0-9]?)")) throw new IllegalArgumentException("Use 1 to 100 percentage points.");
+        }
+        if (action.equals("seek_percent") && !v.matches("[1-9]?[0-9]"))
+            throw new IllegalArgumentException("Seek from 0 to 99 percent.");
+        boolean target = Arrays.asList("volume_by", "brightness_by", "seek_percent", "key", "browse", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
                 "youtube_if_open", "web_search", "volume", "brightness").contains(action);
         if (target == v.isEmpty() || v.length() > 160 || v.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
             throw new IllegalArgumentException("Check the task target.");
@@ -311,13 +351,17 @@ final class Planner {
             input = input.substring(0, timer.start());
         }
         if (seconds < 0 || seconds > 604800) throw new IllegalArgumentException("Choose a delay up to seven days.");
+        JSONObject conditional = siteRequest(input);
+        if (conditional != null) return conditional.put("delay", (int) seconds);
+        JSONObject sequence = AgentPlan.sequence(input, (int) seconds);
+        if (sequence != null) return sequence;
+        JSONObject simple = AgentPlan.simple(input);
+        if (simple != null) return validate(simple.put("delay", (int) seconds));
         Matcher button = KEY.matcher(input);
         if (button.matches()) return validate(new JSONObject().put("action", "key")
                 .put("value", button.group(1)).put("delay", (int) seconds));
         JSONObject direct = browserRequest(input);
         if (direct != null) return direct.put("delay", (int) seconds);
-        JSONObject conditional = siteRequest(input);
-        if (conditional != null) return conditional.put("delay", (int) seconds);
         String lower = input.toLowerCase(Locale.ROOT);
         String action = lower.replace("wi-fi", "wifi").replace("lock screen", "lock")
                 .replaceFirst("^turn (on|off) (wifi|bluetooth)$", "$2 $1").replace(' ', '_');
@@ -350,9 +394,15 @@ final class Planner {
     }
 
     static JSONObject body(int provider, String model, String input, JSONObject catalog) throws Exception {
+        return payload(provider, model, input, catalog, "");
+    }
+
+    private static JSONObject payload(int provider, String model, String input, JSONObject catalog, String feedback) throws Exception {
         String rules = RULES;
-        if (catalog != null) rules += " Current laptop capabilities and state: " + catalog
+        if (catalog != null && catalog.has("tools")) rules = AgentPlan.rules(catalog);
+        else if (catalog != null) rules += " Current laptop capabilities and state: " + catalog
                 + ". Only listed actions are enabled. If unavailable never substitute another action.";
+        rules += feedback;
         JSONObject body = new JSONObject().put("model", model);
         if (provider == 1) return body.put("instructions", rules).put("input", input).put("store", false);
         JSONArray messages = new JSONArray();
@@ -364,6 +414,10 @@ final class Planner {
     }
 
     static JSONObject parse(int provider, JSONObject response) throws Exception {
+        return validate(rawPlan(provider, response));
+    }
+
+    private static JSONObject rawPlan(int provider, JSONObject response) throws Exception {
         String text = "";
         if (provider == 1) {
             JSONArray items = response.getJSONArray("output");
@@ -377,7 +431,7 @@ final class Planner {
         text = text.trim();
         if (text.startsWith("```") && text.endsWith("```"))
             text = text.substring(3, text.length() - 3).replaceFirst("(?i)^json", "").trim();
-        return validate(new JSONObject(text));
+        return new JSONObject(text);
     }
 
     static JSONObject request(int provider, String model, String key, String input) throws Exception {
@@ -388,7 +442,10 @@ final class Planner {
         JSONObject plan = generate(provider, model, key, input, catalog);
         if ((END.matcher(input).find() || input.matches("(?i).*\\b(?:gaana|gana|media|video|movie|song) (?:khatam|khatm) ho.*")) && !"media_end".equals(plan.optString("trigger")))
             throw new IllegalArgumentException("The planner missed the end-of-media condition. Try again.");
-        if (catalog != null) checkCatalog(plan, catalog);
+        if (catalog != null) {
+            checkCatalog(plan, catalog);
+            if (catalog.has("tools")) AgentPlan.checkIntent(input, plan);
+        }
         return plan;
     }
 
@@ -410,6 +467,36 @@ final class Planner {
         JSONObject known = siteRequest(input);
         if (known != null) return known;
         if (!key.matches("[!-~]{8,512}") || model.isEmpty()) throw new IllegalArgumentException("Set an API key and model first.");
+        boolean dynamic = catalog != null && catalog.has("tools");
+        String feedback = "";
+        boolean inspected = false, corrected = false;
+        for (int round = 0; round < 3; round++) {
+            JSONObject response = post(provider, key, payload(provider, model, input, catalog, feedback));
+            JSONObject candidate;
+            try {
+                candidate = rawPlan(provider, response);
+                if (candidate.has("inspect")) {
+                    if (!dynamic || inspected) throw new IllegalArgumentException("Invalid state request.");
+                    JSONObject snapshot = AgentPlan.inspect(candidate, catalog);
+                    feedback += " Requested readings: " + snapshot + ". Return the plan now. No more inspection.";
+                    inspected = true;
+                    continue;
+                }
+                if (candidate.length() > 0) candidate = validate(candidate);
+            } catch (org.json.JSONException bad) {
+                if (!dynamic || corrected) throw bad;
+                corrected = true;
+                feedback += " Invalid JSON. Use the exact schema and original intent, or return {}.";
+                continue;
+            }
+            if (candidate.length() == 0)
+                throw new IllegalArgumentException("No supported plan. Try a more specific request.");
+            return checkPrivacy(input, candidate);
+        }
+        throw new IllegalArgumentException("Could not build a valid plan.");
+    }
+
+    private static JSONObject post(int provider, String key, JSONObject body) throws Exception {
         HttpsURLConnection c = (HttpsURLConnection) URI.create(ENDPOINTS[provider]).toURL().openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(35000);
@@ -422,7 +509,7 @@ final class Planner {
             c.setRequestProperty("anthropic-version", "2023-06-01");
         } else c.setRequestProperty("Authorization", "Bearer " + key);
         try {
-            byte[] data = body(provider, model, input, catalog).toString().getBytes(StandardCharsets.UTF_8);
+            byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(data.length);
             try (OutputStream out = c.getOutputStream()) { out.write(data); }
             int code = c.getResponseCode();
@@ -436,7 +523,7 @@ final class Planner {
                     if (bytes.size() + n > 262144) throw new IOException();
                     bytes.write(buf, 0, n);
                 }
-                return checkPrivacy(input, parse(provider, new JSONObject(bytes.toString("UTF-8"))));
+                return new JSONObject(bytes.toString("UTF-8"));
             }
         } finally { c.disconnect(); }
     }
