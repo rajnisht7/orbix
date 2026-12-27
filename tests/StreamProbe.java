@@ -3,6 +3,7 @@ package dev.deskpilot.remote;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.Arrays;
+import java.nio.ByteBuffer;
 import javax.imageio.ImageIO;
 import javax.net.ssl.SSLSocket;
 
@@ -15,6 +16,11 @@ public class StreamProbe {
     }
 
     public static void main(String[] args) throws Exception {
+        byte[] pixels = new byte[12];
+        CameraPixels.plane(ByteBuffer.wrap(new byte[]{1,2,3,4,0,0,5,6,7,8}), 6, 1, 4, 2, 0, pixels);
+        CameraPixels.plane(ByteBuffer.wrap(new byte[]{10,0,12}), 4, 2, 4, 2, 1, pixels);
+        CameraPixels.plane(ByteBuffer.wrap(new byte[]{9,11}), 2, 1, 4, 2, 2, pixels);
+        for (int i = 0; i < pixels.length; i++) assert pixels[i] == i + 1;
         String address = new BufferedReader(new InputStreamReader(System.in)).readLine();
         denied(address, "listen");
         Link main = new Link(address, "Test", null);
@@ -41,6 +47,10 @@ public class StreamProbe {
             ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
             ImageIO.write(frame, "jpeg", jpeg);
             camera.frame(jpeg.toByteArray(), 90);
+            camera.sendFrame(jpeg.toByteArray(), 180);
+            camera.sendFrame(jpeg.toByteArray(), 270);
+            camera.confirmFrame();
+            camera.confirmFrame();
             main.shutdown();
             assert camera.input.read() == -1;
             assert mic.input.read() == -1;

@@ -16,6 +16,7 @@ from controls import Controls
 from server import Host
 from discovery import Discovery
 from streams import TITLES
+from webcam import cameras, create_camera, install_hint
 import session
 
 BG, PANEL, TILE, LINE = "#0e121a", "#151b26", "#202a39", "#293342"
@@ -522,7 +523,7 @@ async def run_desktop(ip, port, background, folder, instance):
         controls = tk.BooleanVar(box, False)
         options = tk.Frame(box, bg=PANEL)
         options.pack(fill="x")
-        tk.Checkbutton(options, text="Allow clicks, scrolling and window/tab shortcuts",
+        tk.Checkbutton(options, text="Allow clicks, scrolling, window titles and switching tabs or windows",
                        variable=controls, bg=PANEL, fg=INK, activebackground=PANEL,
                        activeforeground=INK, selectcolor=BG).pack(pady=8)
 
@@ -567,16 +568,70 @@ async def run_desktop(ip, port, background, folder, instance):
         def stop_stream():
             host.streams.stop(kind=kind)
 
+        setup = None
+        options = tk.Frame(box, bg=PANEL)
+        options.pack(fill="x")
         row = tk.Frame(box, bg=PANEL)
         row.pack(fill="x")
         button(row, "Deny", lambda: decide(False)).pack(side="left")
-        button(row, "Allow", lambda: decide(True), "Mint.TButton").pack(side="right")
+        allow = button(row, "Allow", lambda: decide(True), "Mint.TButton")
+        allow.pack(side="right")
+        if kind == "camera":
+            selector = ttk.Combobox(options, state="readonly", width=38)
+            selector.pack(fill="x")
+            note = label(options, "", 10, MUTED, wraplength=370, justify="left")
+            note.pack(fill="x", pady=6)
+            paths = []
+
+            def refresh():
+                choices = cameras()
+                paths[:] = sorted(choices, key=lambda path: choices[path].casefold() != "orbix")
+                selector.configure(values=[f"{choices[path]}  ·  {path}" for path in paths])
+                selector.set("")
+                if paths:
+                    selector.current(0)
+                allow.configure(state="normal" if paths else "disabled")
+                note.configure(text="Choose the output to use for this session." if paths else
+                               "No writable loopback camera. Install v4l2loopback-dkms and matching kernel headers, then choose Create.")
+
+            async def create():
+                try:
+                    await create_camera()
+                    refresh()
+                except (OSError, RuntimeError, TimeoutError) as exc:
+                    note.configure(text=str(exc) or "Setup timed out")
+                finally:
+                    if box.winfo_exists():
+                        create_button.configure(state="normal")
+
+            def request_setup():
+                nonlocal setup
+                create_button.configure(state="disabled")
+                note.configure(text="Approve Linux authentication to create the virtual camera.")
+                setup = asyncio.create_task(create())
+
+            def help_camera():
+                messagebox.showinfo("Virtual camera setup", install_hint(), parent=box)
+
+            create_button = button(options, "Create camera", request_setup)
+            create_button.pack(side="left", pady=8)
+            button(options, "Setup help", help_camera).pack(side="left", padx=6)
+            button(options, "Refresh", refresh).pack(side="right", pady=8)
+            allow.configure(command=lambda: decide(paths[selector.current()]) if paths else None)
+            refresh()
         box.protocol("WM_DELETE_WINDOW", stop_stream)
-        if not await answer:
+        try:
+            choice = await answer
+        finally:
+            if setup and not setup.done():
+                setup.cancel()
+                await asyncio.gather(setup, return_exceptions=True)
+        if not choice:
             return False
+        options.destroy()
         row.destroy()
         button(box, "Stop", stop_stream, "Red.TButton").pack(fill="x")
-        return True
+        return choice
 
     host.streams.approve = ask_stream
     host.streams.dismiss = dismiss_stream

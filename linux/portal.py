@@ -103,10 +103,10 @@ class Portal:
             self.process = await asyncio.create_subprocess_exec(
                 "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", f"path={self.node}",
                 "!", "queue", "leaky=downstream", "max-size-buffers=1",
-                "!", "videorate", "drop-only=true", "max-rate=10",
+                "!", "videorate", "drop-only=true", "max-rate=30",
                 "!", "videoconvert", "!", "videoscale", "!",
                 f"video/x-raw,format=I420,width={width},height={height}",
-                "!", "jpegenc", "quality=68", "!", "fdsink", "fd=1", "sync=false",
+                "!", "jpegenc", "quality=60", "!", "fdsink", "fd=1", "sync=false",
                 pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, limit=2**21)
         finally:
             os.close(fd)
@@ -130,7 +130,7 @@ class Portal:
     async def notify(self, kind, signature, *args):
         await self.call(REMOTE, "Notify" + kind, "oa{sv}" + signature, [self.session, {}, *args])
 
-    async def frame(self, op, point):
+    async def input(self, op, point):
         self.check()
         if point:
             await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
@@ -141,6 +141,18 @@ class Portal:
         elif op in SHORTCUTS:
             await self.press("KeyboardKeycode", SHORTCUTS[op])
         self.check()
+
+    async def next_frame(self):
+        try:
+            await asyncio.wait_for(self.frame_ready.wait(), 1.5)
+        except TimeoutError:
+            pass
+        self.frame_ready.clear()
+        self.check()
+        return self.latest
+
+    async def frame(self, op, point):
+        await self.input(op, point)
         return self.latest
 
     async def press(self, kind, keys):

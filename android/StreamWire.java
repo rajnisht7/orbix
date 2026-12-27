@@ -17,7 +17,7 @@ final class StreamWire implements AutoCloseable {
 
     void start(String kind) throws Exception {
         SSLSocket socket = link.connect();
-        socket.setSoTimeout(65000);
+        socket.setSoTimeout("camera".equals(kind) ? 120000 : 65000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = new DataOutputStream(socket.getOutputStream());
         JSONObject request = new JSONObject().put("channel", "stream").put("kind", kind).put("token", link.token());
@@ -37,9 +37,17 @@ final class StreamWire implements AutoCloseable {
     }
 
     void frame(byte[] jpeg, int rotation) throws IOException {
+        sendFrame(jpeg, rotation);
+        confirmFrame();
+    }
+
+    void sendFrame(byte[] jpeg, int rotation) throws IOException {
         output.writeInt(jpeg.length);
         output.writeByte(rotation / 90);
         output.write(jpeg);
+    }
+
+    void confirmFrame() throws IOException {
         if (input.read() != '1') throw new IOException("Webcam disconnected");
     }
 

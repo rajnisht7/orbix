@@ -227,7 +227,7 @@ class Host:
                 await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send)
                 return
             if hello.get("channel") == "mirror":
-                await self.mirror.serve(self, digest, reader, writer, read, send)
+                await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True)
                 return
             if hello.get("channel") == "clipboard":
                 if digest not in self.devices or digest not in self.sharing:

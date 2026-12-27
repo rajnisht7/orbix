@@ -9,6 +9,7 @@ import tkinter as tk
 
 from discovery import Discovery
 from server import Host
+import mirror
 
 
 async def test(folder):
@@ -25,7 +26,15 @@ async def test(folder):
     token = secrets.token_urlsafe(32)
     key = hashlib.sha256(token.encode()).hexdigest()
     host.save({key: "Test"})
-    grants = [False, True]
+    grants = [False, True, True]
+    focused = []
+
+    async def windows(target=""):
+        if target:
+            focused.append(target)
+        return [(f"Window {i}", "Browser", f"id-{i}", i == 0) for i in range(80)]
+
+    mirror.windows = windows
 
     async def approve(name, address):
         assert name == "Test" and address == "127.0.0.1"
@@ -47,7 +56,8 @@ async def test(folder):
             assert proc.returncode == 0
             root.update()
             assert not grants and host.mirror.task is None
-            assert events == [1, 3, 5, "Control_L", "Next", "Control_L", "Prior", "Alt_L", "Tab"], events
+            assert focused == ["id-79"]
+            assert events == [1, 3, 5, "Control_L", "Next", "Control_L", "Prior", "Alt_L", "Tab", 1], events
             print("Signed rediscovery, pinned TLS, X11 frames, consent, input and disconnect passed")
         finally:
             if proc.returncode is None:

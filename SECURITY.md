@@ -12,11 +12,13 @@ Cloud planning sends requests and a capability summary to the selected provider.
 
 When a saved connection fails, Android sends a random challenge authenticated with a key derived from the pairing token over UDP 47833. The signed reply includes the challenge, IPv4 address and port. The token stays off the broadcast network. Android still checks the pinned TLS certificate before sending credentials and saves the new address after authentication.
 
-Mirror uses a separate pinned TLS connection and requires a connected paired phone and fresh desktop approval. Mirror input is disabled by default. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Orbix does not save frames to disk or send them to the agent.
+Mirror uses a separate pinned TLS connection and requires a connected paired phone and fresh desktop approval. Mirror input and window titles are disabled by default. Approving control lets the phone list titles from other desktops and displays too. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Orbix does not save frames to disk or send them to the agent.
 
 ## Audio and video
 
 Only start streams on a trusted network. Each stream requires a live paired connection, pinned TLS and separate approval on Linux. Laptop audio includes all sound on the selected output, including calls and notifications. The phone uses the Android media route, which can change when headphones disconnect.
+
+The Linux camera picker only lists writable virtual loopback outputs. **Create camera** runs a fixed setup command after local authorization. The phone cannot supply a device path or setup command.
 
 Apps with local capture access can use the virtual microphone or camera. Orbix processes audio and frames in memory and does not send them to a planning provider. The virtual camera device can remain installed after the stream ends. Stop sharing before leaving a call.
 

@@ -58,7 +58,7 @@ async def test(folder):
                 assert proc.returncode == 0
                 assert prompts == ["mic", "listen", "mic", "camera"]
                 assert outputs["mic"].data == bytes([42]) * 1920
-                assert outputs["camera"].data == bytes(640 * 480 * 3)
+                assert outputs["camera"].data == bytes(640 * 480 * 3 * 3)
                 assert ended == {"mic", "camera", "listen"} and not host.streams.active
                 print("Stream permissions, simultaneous PCM and webcam traffic, and disconnect passed")
             finally:

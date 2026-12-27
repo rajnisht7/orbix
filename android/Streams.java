@@ -45,7 +45,7 @@ final class Streams {
         body.setPadding(gap, gap, gap, gap);
         TextView hint = new TextView(activity);
         hint.setText("Approve each stream on Linux and keep Orbix open. Use headphones to avoid feedback. "
-                + "In your laptop app, choose Orbix_Microphone or the Orbix camera.");
+                + "In your laptop app, choose Orbix_Microphone or your selected virtual camera.");
         body.addView(hint);
         for (int i = 0; i < buttons.length; i++) {
             int slot = i;

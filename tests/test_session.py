@@ -173,6 +173,9 @@ class Portal(IsolatedAsyncioTestCase):
                 await asyncio.wait_for(source.start(), 2)
                 self.assertIn("video/x-raw,format=I420,width=1280,height=720", start.call_args.args)
                 self.assertEqual(await source.frame("frame", None), b"second\xff\xd9")
+                self.assertEqual(await source.next_frame(), b"second\xff\xd9")
+                self.assertFalse(source.frame_ready.is_set())
+                self.assertIn("max-rate=30", start.call_args.args)
                 self.assertEqual("SelectDevices" in calls, granted)
                 if granted:
                     await source.frame("tap", [0, 10])

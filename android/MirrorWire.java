@@ -16,19 +16,32 @@ final class MirrorWire implements AutoCloseable {
     }
 
     boolean start() throws Exception {
+        return start(false);
+    }
+
+    boolean start(boolean live) throws Exception {
         socket = link.connect();
         socket.setSoTimeout(120000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = socket.getOutputStream();
-        boolean control = request(new JSONObject().put("channel", "mirror").put("token", link.token())
-                .toString()).getBoolean("control");
+        JSONObject hello = request(new JSONObject().put("live", live).put("channel", "mirror").put("token", link.token())
+                .toString());
+        if (live && !hello.optBoolean("live")) throw new Denied("Update Orbix on Linux");
         socket.setSoTimeout(12000);
-        return control;
+        return hello.getBoolean("control");
     }
 
     private JSONObject request(String message) throws Exception {
+        send(message);
+        return header();
+    }
+
+    synchronized void send(String message) throws IOException {
         output.write((message + "\n").getBytes(StandardCharsets.UTF_8));
         output.flush();
+    }
+
+    JSONObject header() throws Exception {
         StringBuilder header = new StringBuilder();
         while (header.length() < 1024) {
             int b = input.readUnsignedByte();
@@ -44,6 +57,10 @@ final class MirrorWire implements AutoCloseable {
 
     byte[] frame(String inputEvent) throws Exception {
         int size = request(inputEvent == null ? "{\"op\":\"frame\"}" : inputEvent).getInt("size");
+        return payload(size);
+    }
+
+    byte[] payload(int size) throws IOException {
         if (size <= 0 || size > 2097152) throw new IOException("Invalid size");
         byte[] frame = new byte[size];
         input.readFully(frame);
@@ -51,12 +68,9 @@ final class MirrorWire implements AutoCloseable {
     }
 
     static String pointer(String op, float x, float y, int width, int height, int imageW, int imageH) {
-        if (width <= 0 || height <= 0 || imageW <= 0 || imageH <= 0) return null;
-        float scale = Math.min((float) width / imageW, (float) height / imageH);
-        float u = .5f + (x - width / 2f) / (scale * imageW);
-        float v = .5f + (y - height / 2f) / (scale * imageH);
-        if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null;
-        return "{\"op\":\"" + op + "\",\"x\":" + u + ",\"y\":" + v + "}";
+        Viewport viewport = new Viewport();
+        viewport.layout(width, height, imageW, imageH);
+        return viewport.pointer(op, x, y);
     }
 
     public void close() { link.shutdown(); }

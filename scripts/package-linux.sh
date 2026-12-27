@@ -24,7 +24,7 @@ Architecture: all
 Maintainer: Orbix maintainers <${GITHUB_REPOSITORY_OWNER:-rajnisht7}@users.noreply.github.com>
 Depends: python3 (>= 3.11), python3-tk, python3-pil.imagetk, python3-cryptography, python3-evdev, python3-dbus-next, python3-psutil, python3-qrcode
 Recommends: wireplumber, brightnessctl, wl-clipboard, xclip, libglib2.0-bin, wmctrl, x11-utils, xdg-utils, acl, libxtst6, xdg-desktop-portal, gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-plugins-base, gstreamer1.0-pipewire
-Suggests: network-manager, bluez, pulseaudio-utils, ffmpeg, v4l2loopback-dkms
+Suggests: network-manager, bluez, pulseaudio-utils, ffmpeg, v4l2loopback-dkms, v4l2loopback-utils, pkexec
 Description: Android remote for a Linux desktop
  Pair a phone to control playback, apps, keyboard, pointer and clipboard over a local network.
 CONTROL
@@ -66,6 +66,8 @@ optdepend = xdg-utils: open links
 optdepend = libpulse: phone audio and microphone
 optdepend = ffmpeg: webcam output
 optdepend = v4l2loopback-dkms: virtual webcam
+optdepend = v4l2loopback-utils: create additional cameras
+optdepend = polkit: authorize virtual camera setup
 optdepend = libxtst: X11 mirror input
 optdepend = xdg-desktop-portal: Wayland sharing
 optdepend = gstreamer: Wayland capture

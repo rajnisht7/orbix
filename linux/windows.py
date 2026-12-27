@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -64,8 +65,40 @@ async def kwin(target="", factory=MessageBus):
         bus.disconnect()
 
 
+def properties(*args):
+    return subprocess.check_output(["xprop", *args], text=True, errors="replace", timeout=2)
+
+
+def xprop_rows(active):
+    listing = properties("-root", "_NET_CLIENT_LIST")
+    if "#" not in listing:
+        raise OSError("Window manager has no client list")
+    rows = []
+    for uid in re.findall(r"0x[0-9a-fA-F]+", listing.partition("#")[2]):
+        try:
+            data = properties("-id", uid, "_NET_WM_NAME", "WM_NAME", "WM_CLASS",
+                              "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE")
+        except subprocess.CalledProcessError:
+            continue
+        props = {}
+        for line in data.splitlines():
+            key, _, value = line.partition(" = ")
+            props[key.partition("(")[0]] = value.strip('"')
+        if props.get("_NET_WM_WINDOW_TYPE") in ("_NET_WM_WINDOW_TYPE_DOCK", "_NET_WM_WINDOW_TYPE_DESKTOP"):
+            continue
+        if "_NET_WM_STATE_SKIP_TASKBAR" in props.get("_NET_WM_STATE", ""):
+            continue
+        app = props.get("WM_CLASS", "").replace('", "', '.')
+        title = props.get("_NET_WM_NAME") or props.get("WM_NAME") or app or uid
+        rows.append([title, app, f"0x{int(uid, 16):08x}", int(uid, 16) == active])
+    return rows
+
+
 def x11(target=""):
-    output = subprocess.check_output(["wmctrl", "-lx"], text=True, errors="replace", timeout=3)
+    try:
+        output = subprocess.check_output(["wmctrl", "-lx"], text=True, errors="replace", timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        output = ""
     active = None
     try:
         value = subprocess.check_output(["xprop", "-root", "_NET_ACTIVE_WINDOW"], text=True, timeout=1)
@@ -77,6 +110,8 @@ def x11(target=""):
         fields = line.split(None, 4)
         if len(fields) == 5 and fields[1] != "-1":
             rows.append([fields[4], fields[2], fields[0], int(fields[0], 16) == active])
+    if not rows:
+        rows = xprop_rows(active)
     if target:
         if not any(row[2] == target for row in rows):
             raise OSError("Window closed")

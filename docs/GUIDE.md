@@ -24,25 +24,25 @@ Both audio features use PulseAudio or PipeWire with pipewire-pulse. Check `pactl
 
 ### Phone webcam
 
-Install FFmpeg, the headers matching your running kernel and v4l2loopback. For example, on CachyOS or Arch with matching headers installed, run `sudo pacman -S --needed ffmpeg v4l2loopback-dkms`. On Debian or Ubuntu use `sudo apt install ffmpeg v4l2loopback-dkms`.
+1. Choose the front or rear camera and start **Phone webcam**. Allow camera access on Android.
+2. On Linux, choose a writable v4l2loopback output from the list. The camera can have any name. If the list is empty, stop other producers and click **Refresh**. **Create camera** asks for local authorization to create a virtual camera. It does not install packages.
+3. Click **Allow**. Wait for **Live** before choosing the same device in your meeting app. Refresh the app's device list if needed. Start the microphone separately for sound.
 
-If the module is not already loaded, create a virtual camera for this boot with the following command.
+**First-time setup** requires FFmpeg, v4l2loopback and kernel headers matching the running kernel. Choose **Setup help** on Linux to check the kernel version. On CachyOS or Arch with matching headers installed, run `sudo pacman -S --needed ffmpeg v4l2loopback-dkms v4l2loopback-utils polkit`. On Debian or Ubuntu, use `sudo apt install ffmpeg v4l2loopback-dkms v4l2loopback-utils pkexec`. Run Orbix as your desktop user.
 
-```sh
-sudo modprobe v4l2loopback devices=1 card_label=Orbix exclusive_caps=1
-```
+If desktop authorization is unavailable, use `sudo modprobe v4l2loopback devices=1 card_label=Orbix exclusive_caps=1` for the first device this boot. If the module is already loaded, use `sudo v4l2loopback-ctl add -n Orbix -x 1` to add a device. Check `dkms status` if module loading fails. Then choose **Refresh** or start a new request if it expired.
 
-If you already use a virtual camera, add a separate device named Orbix to your existing configuration. Check `grep -H . /sys/class/video4linux/video*/name` and make sure your desktop user can write to the corresponding device. Run Orbix as your normal user.
-
-Select front or rear camera before starting **Phone webcam**. Grant camera access on Android and approve on Linux. Wait for **Live** before choosing **Orbix** in your meeting app. Refresh the device list if needed. The output is 640 x 480 at up to 15 frames per second. Portrait images have side borders. Stop and restart to change lenses. Start the microphone separately for sound.
+The webcam outputs 640 x 480 at up to 30 FPS. Portrait images have side borders. Stop and restart to change lenses.
 
 ## Mirror
 
 1. On the connected phone, tap **Mirror** beside Touchpad. Approve the named phone on Linux within 45 seconds. On Wayland choose a display in the desktop picker.
-2. The default is **View only**. To change the laptop, tick **Allow clicks, scrolling and window/tab shortcuts** before sharing. Tap to click, hold to right-click and swipe vertically to scroll. **Window** sends Alt+Tab, and **Prev tab** and **Next tab** send Ctrl+Page Up/Down to the focused application. Select a browser first. **Apps** and **Keys** use the existing Apps permission when available.
-3. Tap **Close** or **Stop sharing** on Linux. Leaving the Android activity, losing the connection or unpairing also ends the share. Reopening Mirror needs fresh approval.
+2. **Landscape** rotates the viewer. Pinch or tap **+** to zoom, drag to pan, and use **Fit** to reset. These controls work in view-only mode.
+3. To control the laptop, enable the checkbox before sharing. Tap to click, hold to right-click and swipe vertically at **Fit** to scroll. **Windows** lists open windows on Plasma 6 and X11, including minimized windows. Select one to restore and focus it, or use **Refresh**. Switching to another monitor does not change which monitor the Wayland picker shares.
+4. **Prev tab** and **Next tab** send Ctrl+Page Up/Down to the focused application. **Apps** and **Keys** use the existing Apps permission when available.
+5. Use **Close** on Android or **Stop sharing** on Linux. Leaving the Android activity, losing the connection or unpairing also ends the share. Each new share needs approval.
 
-Mirror sends live JPEG frames up to 1280 x 800, at most 10 per second, without audio. X11 shares the entire desktop and needs Pillow with XCB and libXtst for input. Wayland needs PipeWire, a working ScreenCast portal, display dimensions and GStreamer. Control also requires RemoteDesktop portal support. If your compositor only supports viewing, leave control unchecked.
+Update both apps for the low-latency viewer. Mirror streams JPEG frames up to 1280 x 800, targeting 30 FPS during motion. Unchanged frames are skipped. Actual response time depends on capture speed, Wi-Fi and phone decoding. Use **A/V** separately for sound. X11 shares the entire desktop and needs Pillow with XCB and libXtst for input. Install wmctrl and xprop for window switching. Wayland needs PipeWire, a working ScreenCast portal, display dimensions and GStreamer. Control also requires RemoteDesktop portal support.
 
 On CachyOS or Arch with KDE, check `sudo pacman -S --needed xdg-desktop-portal xdg-desktop-portal-kde pipewire gstreamer gst-plugin-pipewire gst-plugins-base gst-plugins-good`. On Debian or Ubuntu use the portal backend matching your desktop and install `gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good`.
 

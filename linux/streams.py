@@ -3,24 +3,17 @@ import asyncio
 from contextlib import suppress
 import io
 import os
-from pathlib import Path
 import secrets
-import time
 import shutil
+import time
 
 from PIL import Image, ImageOps
+
+from webcam import webcam_device
 
 
 TITLES = {"listen": "Laptop audio", "mic": "Phone microphone", "camera": "Phone webcam"}
 PCM = ("--raw", "--format=s16le", "--rate=48000", "--latency-msec=40", "--client-name=Orbix")
-
-
-def webcam_device(root=Path("/sys/class/video4linux")):
-    for entry in sorted(root.glob("video[0-9]*")):
-        if entry.name[5:].isdigit() and (entry / "name").read_text().strip() == "Orbix":
-            if entry.resolve().is_relative_to("/sys/devices/virtual"):
-                return "/dev/" + entry.name
-    raise RuntimeError("Create a v4l2loopback device named Orbix. See the Linux guide.")
 
 
 def pixels(data, rotation):
@@ -51,6 +44,7 @@ async def pactl(*args):
 class Device:
     def __init__(self, kind):
         self.kind = kind
+        self.camera = None
         self.modules = []
         self.proc = None
 
@@ -62,12 +56,12 @@ class Device:
 
     async def start(self):
         if self.kind == "camera":
-            path = webcam_device()
+            path = webcam_device(selected=self.camera)
             if not os.access(path, os.W_OK):
                 raise RuntimeError("Check write access to " + path)
             command = ("ffmpeg", "-nostdin", "-loglevel", "error", "-f", "rawvideo",
-                       "-pixel_format", "rgb24", "-video_size", "640x480", "-framerate", "15",
-                       "-i", "pipe:0", "-pix_fmt", "yuyv422", "-f", "v4l2", path)
+                       "-pixel_format", "rgb24", "-video_size", "640x480", "-framerate", "30",
+                       "-i", "pipe:0", "-threads", "1", "-pix_fmt", "yuyv422", "-f", "v4l2", path)
         elif self.kind == "listen":
             sink = await pactl("get-default-sink")
             if not sink or sink.startswith("orbix_"):
@@ -110,7 +104,7 @@ class Device:
             if self.kind == "camera":
                 writer.write(b"1")
                 await asyncio.wait_for(writer.drain(), 3)
-                await asyncio.sleep(max(0, start + 1 / 15 - time.monotonic()))
+                await asyncio.sleep(max(0, start + 1 / 30 - time.monotonic()))
 
     async def close(self):
         if self.proc:
@@ -151,11 +145,13 @@ class Streams:
         closed = asyncio.create_task(reader.read(1))
         started = False
         try:
-            done, _ = await asyncio.wait((approval, closed), timeout=45, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait((approval, closed), timeout=100 if kind == "camera" else 45, return_when=asyncio.FIRST_COMPLETED)
             if closed in done or main.is_closing():
                 return
             if not approval.done() or not approval.result():
                 raise RuntimeError("Request declined or expired")
+            if kind == "camera" and isinstance(approval.result(), str):
+                device.camera = approval.result()
             setup = asyncio.create_task(device.start())
             try:
                 await asyncio.shield(setup)

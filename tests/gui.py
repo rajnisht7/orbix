@@ -56,6 +56,12 @@ def check():
             if choice == "Allow":
                 assert any(isinstance(w, ttk.Button) and w.cget("text") == "Stop" for w in children(root))
             streams.dismiss(kind)
+        with patch("orbix.cameras", return_value={"/dev/video12": "Virtual output"}):
+            decision = asyncio.create_task(streams.approve("camera", "Phone", "127.0.0.1"))
+            await asyncio.sleep(.08)
+            next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == "Allow").invoke()
+            assert await decision == "/dev/video12"
+            streams.dismiss("camera")
         return True
 
     checks.append(asyncio.create_task(reconnect()))

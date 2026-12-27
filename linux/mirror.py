@@ -2,11 +2,15 @@
 import asyncio
 import ctypes as c
 import io
+import json
 import math
 import os
+import secrets
 import time
 
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
+
+from windows import windows
 
 SHORTCUTS = {"window": (56, 15), "next": (29, 109), "prev": (29, 104)}
 BUTTONS = {"tap": 1, "right": 3, "up": 4, "down": 5}
@@ -46,9 +50,9 @@ class XScreen:
         if self.size and image.size != self.size:
             raise RuntimeError("Display changed. Reopen Mirror.")
         self.size = image.size
-        image.thumbnail((1280, 800))
+        image.thumbnail((1280, 800), Image.Resampling.BILINEAR)
         out = io.BytesIO()
-        image.save(out, "JPEG", quality=68)
+        image.save(out, "JPEG", quality=60)
         return out.getvalue()
 
     def inject(self, op, point):
@@ -73,6 +77,12 @@ class XScreen:
         finally:
             self.x.XCloseDisplay(display)
 
+    async def next_frame(self):
+        return await self.frame("frame", None)
+
+    async def input(self, op, point):
+        self.inject(op, point)
+
     async def frame(self, op, point):
         if op != "frame":
             self.inject(op, point)
@@ -93,6 +103,91 @@ def screen(control):
     return XScreen(control)
 
 
+class Live:
+    """Keep at most two frames in flight while accepting input immediately."""
+
+    def __init__(self, source, writer):
+        self.source = source
+        self.writer = writer
+        self.slots = asyncio.BoundedSemaphore(2)
+        self.targets = {}
+        self.wake = asyncio.Event()
+
+    async def packet(self, kind, data):
+        if not 0 < len(data) <= 2**21:
+            raise ValueError("Invalid packet")
+        self.writer.write(json.dumps({kind: len(data)}).encode() + b"\n")
+        self.writer.write(data)
+        await asyncio.wait_for(self.writer.drain(), 5)
+
+    async def video(self):
+        last = None
+        sent = 0
+        while True:
+            await asyncio.wait_for(self.slots.acquire(), 10)
+            start = time.monotonic()
+            self.wake.clear()
+            frame = await asyncio.wait_for(self.source.next_frame(), 5)
+            if frame != last or start - sent >= 2:
+                await self.packet("size", frame)
+                last, sent = frame, start
+            else:
+                self.slots.release()
+            if not isinstance(self.source, XScreen):
+                continue
+            delay = 1 / 30 - (time.monotonic() - start)
+            if delay > 0:
+                try:
+                    await asyncio.wait_for(self.wake.wait(), delay)
+                except TimeoutError:
+                    pass
+
+    async def switch(self, message):
+        try:
+            if message["op"] == "windows":
+                self.targets.clear()
+                rows = []
+                for title, app, uid, active in await windows():
+                    key = secrets.token_hex(8)
+                    self.targets[key] = uid
+                    rows.append([key, str(title)[:250], str(app)[:100], bool(active)])
+                reply = {"rows": rows}
+            else:
+                uid = self.targets.pop(message.get("id"))
+                self.targets.clear()
+                await windows(uid)
+                self.wake.set()
+                return
+        except Exception:
+            reply = {"note": "Refresh Windows. Use Plasma 6 on Wayland or install wmctrl on X11."}
+        await self.packet("windows", json.dumps(reply, ensure_ascii=False).encode())
+
+    async def commands(self, reader, read):
+        while True:
+            message = await asyncio.wait_for(read(reader), 15)
+            op = message.get("op")
+            if op == "ack":
+                self.slots.release()
+            elif self.source.control and op in ("windows", "focus"):
+                await self.switch(message)
+            else:
+                op, point = action(message, self.source.control, self.source.size)
+                if op != "frame":
+                    await self.source.input(op, point)
+                    self.wake.set()
+
+    async def run(self, reader, read):
+        tasks = [asyncio.create_task(self.commands(reader, read)), asyncio.create_task(self.video())]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
 class Mirror:
     def __init__(self):
         self.task = self.main = self.approve = self.dismiss = None
@@ -103,7 +198,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send):
+    async def serve(self, host, digest, reader, writer, read, send, live=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -130,10 +225,15 @@ class Mirror:
             setup.result()
             closed.cancel()
             await asyncio.gather(closed, return_exceptions=True)
-            await send(writer, {"control": source.control})
+            await send(writer, {"control": source.control, "live": live})
+            if live:
+                await Live(source, writer).run(reader, read)
+                return
+            due = 0
             while not main.is_closing() and digest in host.devices:
-                start = time.monotonic()
                 message = await asyncio.wait_for(read(reader), 12)
+                await asyncio.sleep(max(0, due - time.monotonic()))
+                due = time.monotonic() + .1
                 if main.is_closing() or digest not in host.devices:
                     break
                 op, point = action(message, source.control, source.size)
@@ -143,7 +243,6 @@ class Mirror:
                 await send(writer, {"size": len(data)})
                 writer.write(data)
                 await asyncio.wait_for(writer.drain(), 8)
-                await asyncio.sleep(max(0, start + .1 - time.monotonic()))
         except (EOFError, ConnectionError):
             pass
         except Exception as exc:
