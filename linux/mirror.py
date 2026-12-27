@@ -219,6 +219,7 @@ class Live:
 
 class Mirror:
     def __init__(self):
+        self.owner = self.control = None
         self.task = self.main = self.approve = self.dismiss = None
         self.stopping = False
 
@@ -227,19 +228,23 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=()):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
-        if main is None or digest not in host.devices or not self.approve or self.task:
+        if main is None or digest not in host.devices or (not self.approve and "mirror" not in grants) or self.task:
             await send(writer, {"error": "Mirror unavailable or already in use"})
             return
+        self.owner = digest
         self.main, self.task = main, asyncio.current_task()
         source = None
 
         async def prepare():
             nonlocal source
-            mode = await asyncio.wait_for(self.approve(host.devices[digest], ip), 45)
+            if "mirror" in grants:
+                mode = "control" in grants
+            else:
+                mode = await asyncio.wait_for(self.approve(host.devices[digest], ip), 45)
             if mode is None:
                 raise RuntimeError("Sharing declined")
             source = screen(mode)
@@ -255,6 +260,7 @@ class Mirror:
             closed.cancel()
             await asyncio.gather(closed, return_exceptions=True)
             await send(writer, {"control": source.control, "live": live})
+            self.control = source.control
             if live:
                 await Live(source, writer, context).run(reader, read)
                 return
@@ -290,5 +296,6 @@ class Mirror:
                 if source:
                     await source.close()
             finally:
+                self.owner = self.control = None
                 self.task = self.main = None
                 self.stopping = False

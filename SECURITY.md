@@ -8,15 +8,19 @@ The Linux host stores its TLS identity, device records and task history under ~/
 
 Cloud planning sends requests and a capability summary to the selected provider. A planner can ask for a limited snapshot of audio, brightness, playback counts, timing, speed, seek support, RAM and disk usage and battery state. Window and tab checks run on Linux. Check each step and its conditions before confirming. Android speech recognition can involve a network service. Use typed offline commands to avoid these services. Rotate any credential accidentally exposed in chat, logs or Git history.
 
+## Saved approvals
+
+Auto-approval is off by default. A Linux user can trust a paired phone for reconnect, laptop audio, phone microphone, phone webcam and screen sharing. The choices in approvals.json persist across restarts and apply in the background. A holder of that phone credential can start approved sessions without a new prompt. Mirror control is a separate choice. Reopen Orbix to see sessions and stop them. Unpair a lost phone on Linux.
+
 ## Discovery and screen sharing
 
 When a saved connection fails, Android sends a random challenge authenticated with a key derived from the pairing token over UDP 47833. The signed reply includes the challenge, IPv4 address and port. The token stays off the broadcast network. Android still checks the pinned TLS certificate before sending credentials and saves the new address after authentication.
 
-Mirror uses a separate pinned TLS connection and requires a connected paired phone and fresh desktop approval. Mirror input and window titles are disabled by default. Approving control lets the phone list titles from other desktops and displays too. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Orbix does not save frames to disk or send them to the agent.
+Mirror uses a separate pinned TLS connection and requires a connected paired phone and manual or saved desktop approval. Mirror input and window titles are disabled by default. Approving control lets the phone list titles from other desktops and displays too. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Orbix does not save frames to disk or send them to the agent.
 
 ## Audio and video
 
-Only start streams on a trusted network. Each stream requires a live paired connection, pinned TLS and separate approval on Linux. Approved laptop audio can stay active over its own TLS connection after the phone leaves the app. The Linux Stop button and unpairing still end playback. The camera and microphone stop when the activity closes. Laptop audio includes all sound on the selected output, including calls and notifications. The phone uses the Android media route, which can change when headphones disconnect.
+Only start streams on a trusted network. Each stream requires a live paired connection, pinned TLS and manual or saved approval on Linux. Approved laptop audio can stay active over its own TLS connection after the phone leaves the app. The Linux Stop button and unpairing still end playback. The camera and microphone stop when the activity closes. Laptop audio includes all sound on the selected output, including calls and notifications. The phone uses the Android media route, which can change when headphones disconnect.
 
 The Linux camera picker only lists writable virtual loopback outputs. **Create camera** runs a fixed setup command after local authorization. The phone cannot supply a device path or setup command.
 

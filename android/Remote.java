@@ -157,7 +157,7 @@ public final class Remote extends Activity implements Link.Listener {
         ip.setText(parts[1]);
         ip.selectAll();
         new AlertDialog.Builder(this).setTitle("Laptop IP address")
-            .setMessage("Enter the IPv4 address shown in Orbix on Linux. The saved address changes after approval.")
+            .setMessage("Enter the IPv4 address shown in Orbix on Linux. The address is saved after a successful connection.")
             .setView(ip).setNegativeButton("Cancel", null)
             .setPositiveButton("Refresh", (dialog, which) -> {
                 String value = ip.getText().toString().trim();

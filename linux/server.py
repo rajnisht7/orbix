@@ -18,7 +18,7 @@ from keyboard import Keyboard
 from monitor import Monitor
 from media import Media
 from mirror import Mirror
-from streams import Streams
+from streams import Streams, TITLES
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -63,11 +63,16 @@ async def send(writer, msg):
     await writer.drain()
 
 
+REQUESTS = frozenset(TITLES) | {"mirror", "refresh"}
+
+
 class Host:
     def __init__(self, folder, controls, approve, approve_refresh=None):
         self.context, self.pin = identity(folder)
         self.file = folder / "devices.json"
         self.devices = json.loads(self.file.read_text()) if self.file.exists() else {}
+        self.policy = folder / "approvals.json"
+        self.approvals = self.load_approvals()
         self.controls = controls
         self.approve = approve
         self.approve_refresh = approve_refresh or approve
@@ -94,6 +99,42 @@ class Host:
         self.power.intersection_update(self.devices)
         self.ticket = None
         self.lock = asyncio.Lock()
+
+    def load_approvals(self):
+        try:
+            data = json.loads(self.policy.read_text())
+            if isinstance(data, dict):
+                return {key: frozenset(items) for key, items in data.items()
+                        if key in self.devices and isinstance(items, list)
+                        and all(isinstance(v, str) and v in REQUESTS | {"control"} for v in items)
+                        and ("control" not in items or "mirror" in items)}
+        except (OSError, ValueError, RecursionError):
+            pass
+        return {}
+
+    def set_approvals(self, key, items):
+        if key not in self.devices or not set(items) <= REQUESTS | {"control"}:
+            raise ValueError("Unknown phone or permission")
+        items = frozenset(items)
+        if "mirror" not in items:
+            items = items - {"control"}
+        old = self.approvals.get(key, frozenset())
+        if old == items:
+            return
+        updated = self.approvals.copy()
+        if items:
+            updated[key] = items
+        else:
+            updated.pop(key, None)
+        tmp = self.policy.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: sorted(v) for k, v in updated.items()}))
+        os.replace(tmp, self.policy)
+        self.approvals = updated
+        for kind in old - items:
+            if kind in ("mirror", "control") and self.mirror.owner == key:
+                self.mirror.stop()
+            elif self.streams.owners.get(kind) == key:
+                self.streams.stop(kind=kind)
 
     def invite(self, ip, port):
         self.ticket = secrets.token_urlsafe(32)
@@ -160,6 +201,8 @@ class Host:
             self.agents.discard(digest)
 
     def revoke(self, digest):
+        if digest in self.approvals:
+            self.set_approvals(digest, ())
         if self.streams.listener == digest:
             self.streams.stop(kind="listen")
         self.network.discard(digest)
@@ -190,12 +233,18 @@ class Host:
             client.close()
 
     async def refresh(self, digest, reader, writer):
-        if digest not in self.devices or self.approve_refresh is None:
+        automatic = "refresh" in self.approvals.get(digest, ())
+        if digest not in self.devices or (not automatic and self.approve_refresh is None):
             await send(writer, {"type": "unpaired"})
             return False
         if digest in self.refreshing:
             await send(writer, {"type": "busy"})
             return False
+        if automatic:
+            for previous, device in list(self.sessions.items()):
+                if device == digest:
+                    previous.close()
+            return True
         self.refreshing.add(digest)
         try:
             await send(writer, {"type": "pending"})
@@ -228,13 +277,15 @@ class Host:
             if not isinstance(token, str) or len(token) != 43 or not token.isascii():
                 return
             digest = hashlib.sha256(token.encode()).hexdigest()
+            grants = self.approvals.get(digest, ())
             if hello.get("channel") == "stream":
                 await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send,
-                                         hello.get("audio") == 2, hello.get("background") is True)
+                                         hello.get("audio") == 2, hello.get("background") is True,
+                                         grants=grants)
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
-                                        hello.get("context") is True)
+                                        hello.get("context") is True, grants=grants)
                 return
             if hello.get("channel") == "clipboard":
                 if digest not in self.devices or digest not in self.sharing:

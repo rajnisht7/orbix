@@ -46,7 +46,7 @@ final class Streams {
         int gap = Ui.dp(activity, 16);
         body.setPadding(gap, gap, gap, gap);
         TextView hint = new TextView(activity);
-        hint.setText("Approve on Linux. Laptop audio continues in the background. Keep Orbix open for the mic and camera. "
+        hint.setText("Approve on Linux if prompted. Laptop audio continues in the background. Keep Orbix open for the mic and camera. "
                 + "In your laptop app, choose Orbix_Microphone or your selected virtual camera.");
         body.addView(hint);
         for (int i = 0; i < buttons.length; i++) {

@@ -124,6 +124,8 @@ class Device:
 class Streams:
     def __init__(self):
         self.active = {}
+        self.owners = {}
+        self.ready = set()
         self.listener = None
         self.closing = set()
         self.approve = self.dismiss = None
@@ -139,20 +141,28 @@ class Streams:
                 if name not in self.closing and not task.cancelling():
                     task.cancel()
 
-    async def serve(self, host, digest, kind, reader, writer, send, realtime=False, background=False):
+    async def serve(self, host, digest, kind, reader, writer, send, realtime=False, background=False, grants=()):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
-        if (not isinstance(kind, str) or kind not in TITLES or kind in self.active or not self.approve
+        if (not isinstance(kind, str) or kind not in TITLES or kind in self.active
+                or (not self.approve and kind not in grants)
                 or not main or digest not in host.devices):
             await send(writer, {"error": "Stream unavailable or already active"})
             return
         self.active[kind] = main, asyncio.current_task()
+        self.owners[kind] = digest
         independent = kind == "listen" and realtime and background
         if independent:
             self.listener = digest
         device = Device(kind)
-        approval = asyncio.create_task(self.approve(kind, host.devices[digest], ip))
+
+        async def decide():
+            if kind in grants:
+                return True
+            return await self.approve(kind, host.devices[digest], ip)
+
+        approval = asyncio.create_task(decide())
         closed = asyncio.create_task(reader.read(1))
         started = False
         try:
@@ -176,6 +186,7 @@ class Streams:
                 await asyncio.gather(closed, return_exceptions=True)
             await send(writer, {"ready": True, "audio": 2 if realtime else 1})
             started = True
+            self.ready.add(kind)
             if realtime:
                 await audio.stream(device.proc.stdout, reader, writer)
             elif kind == "listen":
@@ -206,5 +217,7 @@ class Streams:
             finally:
                 if independent:
                     self.listener = None
+                self.ready.discard(kind)
+                del self.owners[kind]
                 del self.active[kind]
                 self.closing.remove(kind)

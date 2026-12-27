@@ -13,7 +13,7 @@ from evdev.uinput import UInputError
 
 from clipboard_sync import Preview
 from controls import Controls
-from server import Host
+from server import Host, REQUESTS
 from discovery import Discovery
 from streams import TITLES
 from webcam import cameras, create_camera, install_hint
@@ -316,12 +316,12 @@ class Dashboard:
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
         brand = tk.Frame(sidebar, bg=PANEL)
-        brand.pack(fill="x", padx=20, pady=(24, 32))
+        brand.pack(fill="x", padx=20, pady=(18, 18))
         label(brand, "", image=root.mark).pack(side="left")
         label(brand, "Orbix", 21, bold=True).pack(side="left", padx=10)
         label(sidebar, "PAIRED PHONES", 9, MUTED, True).pack(fill="x", padx=24)
         foot = tk.Frame(sidebar, bg=PANEL)
-        foot.pack(side="bottom", fill="x", padx=20, pady=22)
+        foot.pack(side="bottom", fill="x", padx=20, pady=14)
         label(foot, "Run on startup", 10, MUTED).pack(fill="x", pady=(0, 6))
         self.startup = ttk.Combobox(foot, values=("Off", "Background", "Launch app"), state="readonly")
         self.startup.pack(fill="x", pady=(0, 16))
@@ -331,7 +331,12 @@ class Dashboard:
         label(foot, "●   Listening", 10, MINT, True).pack(fill="x")
         self.address = label(foot, address, 10, MUTED)
         self.address.pack(fill="x", pady=(4, 0))
+        self.live = tk.Frame(sidebar, bg=PANEL)
+        self.live.pack(side="bottom", fill="x", padx=14)
+        self.current_sessions = None
         style = ttk.Style(root)
+        style.configure("Stop.TButton", font=(FONT, 9, "bold"), padding=(6, 5),
+                        background=TILE, foreground="#ffacae", width=5)
         style.configure("Phone.Treeview", rowheight=42, font=(FONT, 11), borderwidth=0,
                         background=PANEL, fieldbackground=PANEL, foreground=INK)
         style.map("Phone.Treeview", background=[("selected", DIM)], foreground=[("selected", MINT)])
@@ -339,7 +344,7 @@ class Dashboard:
         self.devices = ttk.Treeview(sidebar, style="Phone.Treeview", columns=("name",),
                                     show="", selectmode="browse", cursor="hand2")
         self.devices.column("name", width=160, stretch=True)
-        self.devices.pack(fill="both", expand=True, padx=18, pady=14)
+        self.devices.pack(fill="both", expand=True, padx=18, pady=8)
         self.devices.bind("<<TreeviewSelect>>", lambda event: self.update())
         main = tk.Frame(root, bg=BG)
         main.pack(fill="both", expand=True, padx=32, pady=28)
@@ -352,8 +357,33 @@ class Dashboard:
         self.connection = label(detail, "", 9, MINT, True)
         self.connection.pack(fill="x")
         self.name = label(detail, "", 21, bold=True)
-        self.name.pack(fill="x", pady=(4, 22))
-        label(detail, "Device access", 12, bold=True).pack(fill="x", pady=(0, 10))
+        self.name.pack(fill="x", pady=(4, 12))
+        tabs = tk.Frame(detail, bg=BG)
+        tabs.pack(fill="x", pady=(0, 10))
+        self.access_tab = button(tabs, "Device access", lambda: self.show_policy(False))
+        self.access_tab.pack(side="left")
+        self.policy_tab = button(tabs, "Approvals", lambda: self.show_policy(True))
+        self.policy_tab.pack(side="left", padx=6)
+        self.access = tk.Frame(detail, bg=BG)
+        self.policy = tk.Frame(detail, bg=BG)
+        self.rules = {}
+        for key, title in [
+                ("all", "Auto-approve all requests"),
+                ("refresh", "Reconnect this phone"),
+                ("listen", "Laptop audio"),
+                ("mic", "Phone microphone"),
+                ("camera", "Phone webcam"),
+                ("mirror", "Screen mirror"),
+                ("control", "Allow control while mirroring")]:
+            row = tk.Frame(self.policy, bg=PANEL, padx=14, pady=6)
+            row.pack(fill="x", pady=(0, 3))
+            switch = Switch(row, lambda k=key: self.change_rule(k))
+            switch.pack(side="right")
+            self.rules[key] = switch
+            label(row, title, 10, MINT if key == "all" else INK, True).pack(side="left")
+        self.hint = label(self.policy, "", 9, MUTED, justify="left", wraplength=420)
+        self.hint.pack(fill="x", pady=6)
+        self.show_policy(False)
         self.switches = []
         for title, note, group, setter in [
                 ("Apps & keyboard", "Launch apps, switch windows and tabs, type remotely", host.apps, host.set_apps),
@@ -361,21 +391,76 @@ class Dashboard:
                 ("Connections", "Change Wi-Fi and connect paired Bluetooth devices", host.network, host.set_network),
                 ("Agent", "Run tasks while Orbix is open, even if the phone disconnects", host.agents, host.set_agent),
                 ("Power controls", "Lock, suspend, restart or shut down this laptop", None, host.set_power)]:
-            line = tk.Frame(detail, bg=PANEL, padx=16, pady=9)
+            line = tk.Frame(self.access, bg=PANEL, padx=16, pady=6)
             line.pack(fill="x", pady=(0, 3))
             switch = Switch(line, lambda g=group, f=setter: self.toggle(g, f))
             switch.pack(side="right", padx=(10, 0))
             self.switches.append(switch)
             label(line, title, 11, INK, True).pack(fill="x")
             label(line, note, 9, MUTED).pack(fill="x", pady=(4, 0))
-        label(detail, "Only power access stays on after Orbix closes.", 9, MUTED).pack(fill="x", pady=12)
-        actions = tk.Frame(detail, bg=BG)
+        label(self.access, "Power and approval settings survive restarts.", 9, MUTED).pack(fill="x", pady=7)
+        actions = tk.Frame(self.access, bg=BG)
         actions.pack(fill="x", pady=6)
         self.open_clip = button(actions, "Open clipboard", self.clipboard)
         self.open_clip.pack(side="left")
         button(actions, "Continuity", self.links).pack(side="left", padx=5)
         button(actions, "Unpair", self.revoke, "Red.TButton").pack(side="right")
         self.update()
+
+    def show_policy(self, enabled):
+        self.access_tab.configure(style="TButton" if enabled else "Mint.TButton")
+        self.policy_tab.configure(style="Mint.TButton" if enabled else "TButton")
+        (self.access if enabled else self.policy).pack_forget()
+        (self.policy if enabled else self.access).pack(fill="x")
+
+    def change_rule(self, kind):
+        key = self.selected()
+        if not key:
+            return
+        grants = self.host.approvals.get(key, frozenset())
+        if kind == "all":
+            updated = set() if REQUESTS <= grants else grants | REQUESTS
+        elif kind == "control" and "mirror" not in grants:
+            return
+        else:
+            updated = grants ^ {kind}
+        try:
+            self.host.set_approvals(key, updated)
+        except OSError:
+            messagebox.showerror("Approvals", "Could not save permissions. No changes made.", parent=self.root)
+        self.update()
+
+    def show_sessions(self):
+        host = self.host
+        sessions = []
+        for kind, key in host.streams.owners.items():
+            task = host.streams.active[kind][1]
+            sessions.append((kind, key, task, "Live" if kind in host.streams.ready else "Starting"))
+        mirror = host.mirror
+        if mirror.owner:
+            mode = "Starting" if mirror.control is None else "Control" if mirror.control else "View only"
+            sessions.append(("mirror", mirror.owner, mirror.task, mode))
+        if sessions == self.current_sessions:
+            return
+        self.current_sessions = sessions
+        for widget in self.live.winfo_children():
+            widget.destroy()
+        for kind, key, task, mode in sessions:
+            row = tk.Frame(self.live, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            def stop(k=kind, t=task):
+                self.stop_session(k, t)
+
+            button(row, "Stop", stop, "Stop.TButton").pack(side="right")
+            label(row, TITLES.get(kind, "Screen mirror"), 9, MINT, True).pack(fill="x")
+            label(row, f"{host.devices.get(key, '')[:14]} · {mode}", 9, MUTED).pack(fill="x")
+
+    def stop_session(self, kind, task):
+        if kind == "mirror":
+            if self.host.mirror.task is task:
+                self.host.mirror.stop()
+        elif kind in self.host.streams.active and self.host.streams.active[kind][1] is task:
+            self.host.streams.stop(kind=kind)
 
     def configure_startup(self, event=None):
         try:
@@ -482,6 +567,7 @@ class Dashboard:
 
     def update(self):
         host = self.host
+        self.show_sessions()
         rows = [(key, name, key in host.sessions.values()) for key, name in host.devices.items()]
         if self.rows != rows:
             selected = self.selected()
@@ -493,7 +579,8 @@ class Dashboard:
             if rows:
                 self.devices.selection_set(selected if selected in self.keys else self.keys[0])
         key = self.selected()
-        state = (key, host.devices.get(key), key in host.sessions.values(), key in host.apps,
+        grants = host.approvals.get(key, frozenset())
+        state = (key, grants, host.devices.get(key), key in host.sessions.values(), key in host.apps,
                  key in host.sharing, key in host.network, key in host.agents, key in host.power)
         if self.displayed != state:
             self.displayed = state
@@ -505,6 +592,16 @@ class Dashboard:
                 self.detail.pack(fill="both", expand=True)
                 online = key in host.sessions.values()
                 self.name.configure(text=host.devices[key])
+                for kind, switch in self.rules.items():
+                    switch.set(REQUESTS <= grants if kind == "all" else kind in grants)
+                control = self.rules["control"].master
+                if "mirror" in grants:
+                    control.pack(fill="x", pady=(0, 3), before=self.hint)
+                else:
+                    control.pack_forget()
+                self.hint.configure(text="Enabled requests skip approval even after restart. Others ask each time. "
+                                    + ("Mirror control allows clicks, scrolling and window or tab switching."
+                                       if "mirror" in grants else "Choose view or control when sharing your screen."))
                 self.connection.configure(text=("CONNECTED" if online else "OFFLINE") + "   /   " + key[:6].upper(),
                                           fg=MINT if online else MUTED)
                 for switch, group in zip(self.switches, (host.apps, host.sharing, host.network, host.agents, host.power)):
@@ -628,15 +725,11 @@ async def run_desktop(ip, port, background, folder, instance):
         button(options, "Deny", lambda: decide(None)).pack(side="left")
         button(options, "Share", lambda: decide(controls.get()),
                "Mint.TButton").pack(side="right")
-        box.protocol("WM_DELETE_WINDOW", host.mirror.stop)
-        answer_mode = await answer
-        if answer_mode is None:
-            return None
-        options.destroy()
-        title.configure(text="Sharing · Control enabled" if answer_mode else "Sharing · View only")
-        button(box, "Stop sharing", host.mirror.stop, "Red.TButton").pack(fill="x")
-        box.geometry("+12+12")
-        return answer_mode
+        box.protocol("WM_DELETE_WINDOW", lambda: decide(None))
+        try:
+            return await answer
+        finally:
+            dismiss_share()
 
     streams = {}
 
@@ -660,9 +753,6 @@ async def run_desktop(ip, port, background, folder, instance):
         def decide(value):
             if not answer.done():
                 answer.set_result(value)
-
-        def stop_stream():
-            host.streams.stop(kind=kind)
 
         setup = None
         options = tk.Frame(box, bg=PANEL)
@@ -715,19 +805,14 @@ async def run_desktop(ip, port, background, folder, instance):
             button(options, "Refresh", refresh).pack(side="right", pady=8)
             allow.configure(command=lambda: decide(paths[selector.current()]) if paths else None)
             refresh()
-        box.protocol("WM_DELETE_WINDOW", stop_stream)
+        box.protocol("WM_DELETE_WINDOW", lambda: decide(False))
         try:
-            choice = await answer
+            return await answer
         finally:
             if setup and not setup.done():
                 setup.cancel()
                 await asyncio.gather(setup, return_exceptions=True)
-        if not choice:
-            return False
-        options.destroy()
-        row.destroy()
-        button(box, "Stop", stop_stream, "Red.TButton").pack(fill="x")
-        return choice
+            dismiss_stream(kind)
 
     host.streams.approve = ask_stream
     host.streams.dismiss = dismiss_stream

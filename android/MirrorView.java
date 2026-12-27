@@ -48,7 +48,7 @@ final class MirrorView {
         });
         LinearLayout head = new LinearLayout(activity);
         state = new TextView(activity);
-        state.setText("Approve on laptop");
+        state.setText("Approve if asked");
         state.setTextColor(Ui.MINT);
         state.setGravity(Gravity.CENTER);
         state.setTextSize(12);

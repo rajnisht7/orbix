@@ -46,6 +46,7 @@ def check():
         await asyncio.sleep(.08)
         next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == "Share").invoke()
         assert await mode is False
+        assert not any(isinstance(w, tk.Toplevel) and w.title() == "Mirror · Orbix" for w in children(root))
         active[0].mirror.dismiss()
         streams = active[0].streams
         for kind, choice in (("listen", "Allow"), ("camera", "Deny"), ("mic", "Allow")):
@@ -54,7 +55,7 @@ def check():
             next(w for w in children(root) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
             assert await decision == (choice == "Allow")
             if choice == "Allow":
-                assert any(isinstance(w, ttk.Button) and w.cget("text") == "Stop" for w in children(root))
+                assert not any(isinstance(w, tk.Toplevel) and w.title().endswith(" · Orbix") for w in children(root))
             streams.dismiss(kind)
         with patch("orbix.cameras", return_value={"/dev/video12": "Virtual output"}):
             decision = asyncio.create_task(streams.approve("camera", "Phone", "127.0.0.1"))
@@ -83,6 +84,59 @@ async def dashboard(folder):
     ui.update()
     window.update()
     assert ui.detail.winfo_ismapped() and not ui.empty.winfo_ismapped()
+    ui.policy_tab.invoke()
+    window.geometry("770x604")
+    window.update()
+
+    def toggle(rule):
+        ui.rules[rule].event_generate("<Button-1>", x=5, y=5)
+        window.update()
+
+    assert not ui.rules["control"].winfo_ismapped()
+    toggle("all")
+    assert ui.rules["mirror"].state and not ui.rules["control"].state
+    assert ui.rules["control"].winfo_ismapped()
+    toggle("control")
+    assert "control" in host.approvals["abcdef"]
+    toggle("mic")
+    assert not ui.rules["all"].state
+    ui.devices.selection_set("bbbbbb")
+    window.update()
+    assert not any(s.state for s in ui.rules.values())
+    ui.devices.selection_set("abcdef")
+    window.update()
+    toggle("mirror")
+    assert "control" not in host.approvals["abcdef"]
+    toggle("all")
+    toggle("all")
+    assert not host.approvals
+
+    async def hold():
+        await asyncio.Future()
+
+    tasks = [asyncio.create_task(hold()) for _ in range(4)]
+    for kind, task in zip(("listen", "mic", "camera"), tasks):
+        host.streams.active[kind] = 1, task
+        host.streams.owners[kind] = "abcdef"
+        host.streams.ready.add(kind)
+    host.mirror.owner, host.mirror.task, host.mirror.control = "abcdef", tasks[-1], False
+    ui.update()
+    window.update()
+    stops = [w for w in children(ui.live) if isinstance(w, ttk.Button)]
+    assert len(stops) == 4 and all(w.winfo_ismapped() for w in stops)
+    assert ui.devices.winfo_height() >= 42
+    for i, stop in enumerate(stops):
+        stop.invoke()
+        assert tasks[i].cancelling() and not any(t.cancelling() for t in tasks[i+1:])
+    await asyncio.gather(*tasks, return_exceptions=True)
+    host.streams.active.clear()
+    host.streams.owners.clear()
+    host.streams.ready.clear()
+    host.mirror.owner = host.mirror.task = None
+    ui.update()
+    ui.access_tab.invoke()
+    window.update()
+    assert not ui.live.winfo_children()
     for switch in ui.switches:
         switch.event_generate("<Button-1>", x=5, y=5)
     assert all("abcdef" in group for group in (host.apps, host.sharing, host.network, host.agents, host.power))

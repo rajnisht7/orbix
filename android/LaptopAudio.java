@@ -114,7 +114,7 @@ public final class LaptopAudio extends Service {
         current = id;
         String address = getSharedPreferences("devices", MODE_PRIVATE).getString("host", "");
         try {
-            notification("Waiting for laptop approval", PlaybackState.STATE_CONNECTING);
+            notification("Connecting to laptop. Approve if prompted.", PlaybackState.STATE_CONNECTING);
             if (!device(address).equals(pairing)) {
                 finish();
                 return START_NOT_STICKY;
