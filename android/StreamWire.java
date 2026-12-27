@@ -17,12 +17,16 @@ final class StreamWire implements AutoCloseable {
     }
 
     void start(String kind) throws Exception {
+        start(kind, false);
+    }
+
+    void start(String kind, boolean background) throws Exception {
         SSLSocket socket = link.connect();
         socket.setSoTimeout("camera".equals(kind) ? 120000 : 65000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = new DataOutputStream(socket.getOutputStream());
         JSONObject request = new JSONObject().put("channel", "stream").put("kind", kind).put("token", link.token());
-        if (kind.equals("listen")) request.put("audio", 2);
+        if (kind.equals("listen")) request.put("audio", 2).put("background", background);
         output.write((request + "\n").getBytes(StandardCharsets.UTF_8));
         StringBuilder header = new StringBuilder();
         while (header.length() < 1024) {

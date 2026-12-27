@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.deskpilot.remote" android:versionCode="17" android:versionName="0.2.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -10,6 +12,8 @@
     </queries>
     <application android:label="@string/app_name" android:icon="@drawable/icon" android:theme="@style/OrbixTheme"
         android:allowBackup="false" android:usesCleartextTraffic="false">
+        <service android:name=".LaptopAudio" android:exported="false"
+            android:foregroundServiceType="mediaPlayback" android:stopWithTask="true"/>
         <provider android:name=".ImageProvider" android:authorities="dev.deskpilot.remote.images" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".Remote" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:exported="true">
             <intent-filter>

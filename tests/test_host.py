@@ -47,6 +47,36 @@ class Pairing(unittest.IsolatedAsyncioTestCase):
         reader, _ = await self.connect(token)
         self.assertEqual(await asyncio.wait_for(reader.read(1), 2), b"")
 
+    async def test_background_audio_revocation(self):
+        from streams import Device
+
+        reader, control = await self.connect(self.ticket)
+        token = (await read(reader))["token"]
+        device_id = next(iter(self.host.devices))
+        pcm = asyncio.StreamReader()
+
+        async def start(device):
+            device.proc = Mock(stdout=pcm)
+
+        self.host.streams.approve = AsyncMock(return_value=True)
+        with patch.object(Device, "start", start), patch.object(Device, "close", AsyncMock()):
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_verify_locations(cafile=str(self.folder / "identity.pem"))
+            audio, writer = await asyncio.open_connection("127.0.0.1", self.port, ssl=context,
+                                                          server_hostname="Orbix")
+            self.addCleanup(writer.close)
+            await send(writer, dict(channel="stream", token=token, kind="listen", audio=2, background=True))
+            self.assertTrue((await read(audio))["ready"])
+            control.close()
+            async with asyncio.timeout(2):
+                while self.host.sessions:
+                    await asyncio.sleep(.01)
+            pcm.feed_data(b"x" * 1920)
+            self.assertEqual((await asyncio.wait_for(audio.readexactly(1928), 2))[8:], b"x" * 1920)
+            self.host.revoke(device_id)
+            self.assertEqual(await asyncio.wait_for(audio.read(1), 2), b"")
+            self.assertNotIn(device_id, self.host.devices)
+
     async def test_saved_pairing_after_host_restart_and_refresh(self):
         reader, _ = await self.connect(self.ticket)
         token = (await read(reader))["token"]

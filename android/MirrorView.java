@@ -21,7 +21,7 @@ final class MirrorView {
     private final MirrorWire wire;
     private final ImageView image;
     private final TextView state;
-    private final Button rotateButton;
+    private final Button rotateButton, previous, next;
     private final LinearLayout tools;
     private final Viewport viewport = new Viewport();
     private final Matrix transform = new Matrix();
@@ -71,8 +71,9 @@ final class MirrorView {
         tools = new LinearLayout(activity);
         tools.setVisibility(View.GONE);
         add("Windows", () -> command("windows"));
-        add("Prev tab", () -> command("prev"));
-        add("Next tab", () -> command("next"));
+        previous = add("Prev tab", () -> command("prev"));
+        next = add("Next tab", () -> command("next"));
+        tabs(false);
         if (apps != null) {
             add("Apps", apps);
             add("Keys", keyboard);
@@ -139,8 +140,16 @@ final class MirrorView {
         });
     }
 
-    private void add(String label, Runnable action) {
-        tools.addView(Ui.button(activity, label, action), new LinearLayout.LayoutParams(0, -1, 1));
+    private Button add(String label, Runnable action) {
+        Button button = Ui.button(activity, label, action);
+        tools.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
+        return button;
+    }
+
+    private void tabs(boolean enabled) {
+        int visibility = enabled && control ? View.VISIBLE : View.GONE;
+        previous.setVisibility(visibility);
+        next.setVisibility(visibility);
     }
 
     private void command(String op) {
@@ -213,6 +222,11 @@ final class MirrorView {
             sender.start();
             while (!closed) {
                 JSONObject header = connection.header();
+                if (header.has("tabs")) {
+                    boolean enabled = header.getBoolean("tabs");
+                    activity.runOnUiThread(() -> { if (!closed) tabs(enabled); });
+                    continue;
+                }
                 if (header.has("windows")) {
                     windows(new JSONObject(new String(connection.payload(header.getInt("windows")), StandardCharsets.UTF_8)));
                     continue;

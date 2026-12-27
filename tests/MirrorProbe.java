@@ -76,19 +76,34 @@ public final class MirrorProbe {
                 view.send("{\"op\":\"ack\"}");
                 view.send(tap);
                 view.send("{\"op\":\"windows\"}");
-                while (!(packet = view.header()).has("windows")) {
-                    view.payload(packet.getInt("size"));
+                boolean tabs = false;
+                while (true) {
+                    JSONObject message = view.header();
+                    if (message.has("tabs")) { tabs = message.getBoolean("tabs"); continue; }
+                    if (message.has("windows")) { packet = message; break; }
+                    view.payload(message.getInt("size"));
                     view.send("{\"op\":\"ack\"}");
                 }
                 JSONArray rows = new JSONObject(new String(view.payload(packet.getInt("windows")), "UTF-8")).getJSONArray("rows");
                 assert rows.length() == 80;
                 assert rows.getJSONArray(79).getString(1).equals("Window 79");
-                view.send(new JSONObject().put("op", "focus").put("id", rows.getJSONArray(79).getString(0)).toString());
-                view.send("{\"op\":\"windows\"}");
-                do {
+                while (!tabs) {
                     packet = view.header();
-                    view.payload(packet.has("windows") ? packet.getInt("windows") : packet.getInt("size"));
-                } while (!packet.has("windows"));
+                    if (packet.has("tabs")) tabs = packet.getBoolean("tabs");
+                    else {
+                        view.payload(packet.getInt("size"));
+                        view.send("{\"op\":\"ack\"}");
+                    }
+                }
+                view.send(new JSONObject().put("op", "focus").put("id", rows.getJSONArray(79).getString(0)).toString());
+                while (tabs) {
+                    packet = view.header();
+                    if (packet.has("tabs")) tabs = packet.getBoolean("tabs");
+                    else {
+                        view.payload(packet.getInt("size"));
+                        view.send("{\"op\":\"ack\"}");
+                    }
+                }
                 main.shutdown();
                 try {
                     for (int i = 0; i < 5; i++) view.payload(view.header().getInt("size"));

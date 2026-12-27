@@ -653,6 +653,8 @@ async def run_desktop(ip, port, background, folder, instance):
         title = label(box, TITLES[kind], 15, bold=True)
         title.pack(fill="x")
         label(box, f"{name}  ·  {ip}", 10, MINT).pack(fill="x", pady=6)
+        if kind == "listen":
+            label(box, "Playback can continue in the background on the phone.", 9, MUTED).pack(fill="x")
         answer = asyncio.get_running_loop().create_future()
 
         def decide(value):

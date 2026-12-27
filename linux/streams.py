@@ -124,8 +124,14 @@ class Device:
 class Streams:
     def __init__(self):
         self.active = {}
+        self.listener = None
         self.closing = set()
         self.approve = self.dismiss = None
+
+    def disconnect(self, writer):
+        for name in TITLES:
+            if name != "listen" or self.listener is None:
+                self.stop(writer, name)
 
     def stop(self, writer=None, kind=None):
         for name, (main, task) in self.active.items():
@@ -133,7 +139,7 @@ class Streams:
                 if name not in self.closing and not task.cancelling():
                     task.cancel()
 
-    async def serve(self, host, digest, kind, reader, writer, send, realtime=False):
+    async def serve(self, host, digest, kind, reader, writer, send, realtime=False, background=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -142,13 +148,16 @@ class Streams:
             await send(writer, {"error": "Stream unavailable or already active"})
             return
         self.active[kind] = main, asyncio.current_task()
+        independent = kind == "listen" and realtime and background
+        if independent:
+            self.listener = digest
         device = Device(kind)
         approval = asyncio.create_task(self.approve(kind, host.devices[digest], ip))
         closed = asyncio.create_task(reader.read(1))
         started = False
         try:
             done, _ = await asyncio.wait((approval, closed), timeout=100 if kind == "camera" else 45, return_when=asyncio.FIRST_COMPLETED)
-            if closed in done or main.is_closing():
+            if closed in done or (not independent and main.is_closing()):
                 return
             if not approval.done() or not approval.result():
                 raise RuntimeError("Request declined or expired")
@@ -159,7 +168,7 @@ class Streams:
                 await asyncio.shield(setup)
             finally:
                 await setup
-            if closed.done() or main.is_closing() or digest not in host.devices:
+            if closed.done() or (not independent and main.is_closing()) or digest not in host.devices:
                 return
             realtime = realtime and kind == "listen"
             if kind != "listen" or realtime:
@@ -195,5 +204,7 @@ class Streams:
                 await asyncio.gather(approval, closed, return_exceptions=True)
                 await device.close()
             finally:
+                if independent:
+                    self.listener = None
                 del self.active[kind]
                 self.closing.remove(kind)

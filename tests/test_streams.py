@@ -65,6 +65,22 @@ class Streams(IsolatedAsyncioTestCase):
             self.assertEqual([c.args for c in command.await_args_list],
                              [("unload-module", "13"), ("unload-module", "12")])
 
+    async def test_control_disconnect_only_preserves_background_playback(self):
+        from streams import Streams
+        streams = Streams()
+        main = object()
+        for background in (False, True):
+            streams.listener = "phone" if background else None
+            for name in ("listen", "mic", "camera"):
+                job = Mock()
+                job.cancelling.return_value = 0
+                streams.active[name] = main, job
+            streams.disconnect(main)
+            for name, (_, job) in streams.active.items():
+                self.assertEqual(job.cancel.called, not background or name != "listen")
+            streams.stop(kind="listen")
+            self.assertTrue(streams.active["listen"][1].cancel.called)
+
     async def test_listen_uses_only_monitor(self):
         device = Device("listen")
         proc = SimpleNamespace(returncode=None)

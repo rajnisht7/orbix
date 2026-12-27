@@ -160,6 +160,8 @@ class Host:
             self.agents.discard(digest)
 
     def revoke(self, digest):
+        if self.streams.listener == digest:
+            self.streams.stop(kind="listen")
         self.network.discard(digest)
         self.agents.discard(digest)
         self.continuity.store(digest, None)
@@ -227,10 +229,12 @@ class Host:
                 return
             digest = hashlib.sha256(token.encode()).hexdigest()
             if hello.get("channel") == "stream":
-                await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send, hello.get("audio") == 2)
+                await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send,
+                                         hello.get("audio") == 2, hello.get("background") is True)
                 return
             if hello.get("channel") == "mirror":
-                await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True)
+                await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
+                                        hello.get("context") is True)
                 return
             if hello.get("channel") == "clipboard":
                 if digest not in self.devices or digest not in self.sharing:
@@ -274,7 +278,7 @@ class Host:
         finally:
             self.clip_channels.pop(writer, None)
             self.clients.discard(writer)
-            self.streams.stop(writer)
+            self.streams.disconnect(writer)
             self.mirror.stop(writer)
             self.sessions.pop(writer, None)
             writer.close()

@@ -28,11 +28,21 @@ async def test(folder):
     host.save({key: "Test"})
     grants = [False, True, True]
     focused = []
+    changes = asyncio.Queue()
+
+    async def watch_focus(changed):
+        while True:
+            changed(await changes.get())
+
+    mirror.watch_focus = watch_focus
 
     async def windows(target=""):
         if target:
             focused.append(target)
-        return [(f"Window {i}", "Browser", f"id-{i}", i == 0) for i in range(80)]
+            changes.put_nowait("Konsole")
+        else:
+            changes.put_nowait("Firefox")
+        return [(f"Window {i}", "Firefox", f"id-{i}", i == 0) for i in range(80)]
 
     mirror.windows = windows
 

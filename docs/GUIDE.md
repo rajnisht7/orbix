@@ -10,11 +10,13 @@ Close the Linux window and choose **Background** to hide it while keeping connec
 
 ## Audio and video
 
-Tap **A/V** beside the connection status on Android. Start each stream separately and approve it on Linux within 45 seconds. **Done** hides the panel. The number beside A/V includes pending requests. Reopen it to stop a stream or choose **Stop all**. Each Linux stream window also has a **Stop** button. Keep Orbix in the foreground on the phone. Leaving the Android activity or disconnecting ends the streams.
+Tap **A/V** beside the connection status on Android. Start each stream separately and approve it on Linux within 45 seconds. **Done** hides the panel. The number beside A/V includes pending requests. Reopen it to stop a stream or choose **Stop all**. Each Linux stream window also has a **Stop** button. Keep Orbix in the foreground for the phone microphone and webcam. Leaving the activity stops both. Laptop audio can continue while you use another app.
 
 ### Listen on your phone
 
-Choose your normal output on the laptop. Connect headphones to the phone and select them as the Android media output. Start **Laptop audio**. The laptop continues playing through its current output. Restart the stream if you switch laptop outputs. Use headphones to avoid feedback when using the microphone at the same time. Bluetooth and Wi-Fi buffering can add delay.
+Choose your normal output on the laptop. Connect headphones to the phone and select them as the Android media output. Start **Laptop audio**. After approval, press Home, switch apps or lock the phone. An Android media service keeps the stream open. Return to **A/V** or use **Stop** in the media notification or Linux window to end playback. Removing Orbix from Recents, unpairing, losing the stream or permanently losing audio focus also stops playback. A temporary interruption skips missed audio and resumes live. Update both apps for background listening.
+
+The laptop continues playing through its current output. Restart the stream if you switch laptop outputs. Use headphones to avoid feedback when using the microphone at the same time. Bluetooth and Wi-Fi buffering can add delay.
 
 ### Phone microphone
 
@@ -39,7 +41,7 @@ The webcam outputs 640 x 480 at up to 30 FPS. Portrait images have side borders.
 1. On the connected phone, tap **Mirror** beside Touchpad. Approve the named phone on Linux within 45 seconds. On Wayland choose a display in the desktop picker.
 2. **Landscape** rotates the viewer. Pinch or tap **+** to zoom, drag to pan, and use **Fit** to reset. These controls work in view-only mode.
 3. To control the laptop, enable the checkbox before sharing. Tap to click, hold to right-click and swipe vertically at **Fit** to scroll. **Windows** lists open windows on Plasma 6 and X11, including minimized windows. Select one to restore and focus it, or use **Refresh**. Switching to another monitor does not change which monitor the Wayland picker shares.
-4. **Prev tab** and **Next tab** send Ctrl+Page Up/Down to the focused application. **Apps** and **Keys** use the existing Apps permission when available.
+4. **Prev tab** and **Next tab** appear only for a recognized browser with control enabled. They send Ctrl+Page Up/Down after a fresh focus check. If focus detection is unavailable, the buttons stay hidden. **Apps** and **Keys** use the existing Apps permission when available.
 5. Use **Close** on Android or **Stop sharing** on Linux. Leaving the Android activity, losing the connection or unpairing also ends the share. Each new share needs approval.
 
 Update both apps for the low-latency viewer. Mirror streams JPEG frames up to 1280 x 800, targeting 30 FPS during motion. Unchanged frames are skipped. Actual response time depends on capture speed, Wi-Fi and phone decoding. Use **A/V** separately for sound. X11 shares the entire desktop and needs Pillow with XCB and libXtst for input. Install wmctrl and xprop for window switching. Wayland needs PipeWire, a working ScreenCast portal, display dimensions and GStreamer. Control also requires RemoteDesktop portal support.

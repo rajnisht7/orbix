@@ -90,6 +90,28 @@ class LiveMirror(IsolatedAsyncioTestCase):
                 await self.live.commands(self.reader, read)
             listing.assert_not_called()
 
+    async def test_tab_buttons_follow_focus(self):
+        self.writer.is_closing.return_value = False
+        live = Live(self.source, self.writer, context=True)
+        for app in ("konsole", "brave-browser", "org.mozilla.firefox", "Dolphin", "microsoft-edge", ""):
+            live.focus(app)
+        self.assertEqual([json.loads(c.args[0])["tabs"] for c in self.writer.write.call_args_list],
+                         [True, False, True, False])
+        self.source.control = False
+        Live(self.source, self.writer, context=True).focus("Firefox")
+        self.live.focus("Firefox")
+        self.assertEqual(self.writer.write.call_count, 4)
+
+    async def test_tab_shortcut_checks_fresh_focus(self):
+        self.reader.feed_data(b'{"op":"next"}\n{"op":"prev"}\n{"op":"next"}\n')
+        self.reader.feed_eof()
+        terminal = [("Firefox", "konsole", "1", True), ("Web", "Firefox", "2", False)]
+        browser = [("Page", "Brave", "3", True)]
+        with patch("mirror.windows", side_effect=[terminal, OSError(), browser]):
+            with self.assertRaises(EOFError):
+                await self.live.commands(self.reader, read)
+        self.source.input.assert_awaited_once_with("next", None)
+
     async def test_stale_window_id(self):
         with patch("mirror.windows", new_callable=AsyncMock, return_value=[("Browser", "Firefox", "42", False)]) as listing:
             await self.live.switch({"op": "windows"})

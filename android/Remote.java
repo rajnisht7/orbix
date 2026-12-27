@@ -184,6 +184,7 @@ public final class Remote extends Activity implements Link.Listener {
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (d, i) -> {
                         disconnect();
+                        LaptopAudio.stop(this);
                         prefs.edit().clear().apply();
                         device.setText("Scan QR");
                         refresh.setVisibility(View.GONE);
@@ -642,6 +643,7 @@ public final class Remote extends Activity implements Link.Listener {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
             return;
         }
+        LaptopAudio.stop(this);
         disconnect();
         scanning = true;
         setContentView(new ScannerView(this));

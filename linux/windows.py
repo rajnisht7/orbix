@@ -13,20 +13,25 @@ from dbus_next.service import ServiceInterface, method
 
 
 class WindowReply(ServiceInterface):
-    def __init__(self, ticket):
+    def __init__(self, ticket, changed=None):
         super().__init__("dev.deskpilot.Windows")
         self.ticket = ticket
+        self.changed = changed
         self.response = asyncio.get_running_loop().create_future()
 
     @method()
     def Reply(self, ticket: 's', payload: 's'):
-        if secrets.compare_digest(ticket, self.ticket) and not self.response.done():
+        if not secrets.compare_digest(ticket, self.ticket):
+            return
+        if self.changed:
+            self.changed(payload)
+        if not self.response.done():
             self.response.set_result(payload)
 
 
-async def kwin(target="", factory=MessageBus):
+async def kwin(target="", factory=MessageBus, changed=None):
     ticket = secrets.token_hex(16)
-    receiver = WindowReply(ticket)
+    receiver = WindowReply(ticket, changed)
     bus = await asyncio.wait_for(factory().connect(), 2)
     bus.export("/Orbix", receiver)
 
@@ -44,6 +49,16 @@ async def kwin(target="", factory=MessageBus):
     label = "deskpilot-" + ticket
     try:
         source = Path(__file__).with_name("kwin.js").read_text()
+        if changed:
+            source = """
+                function reportFocus() {
+                    const w = workspace.activeWindow;
+                    const app = w && w.normalWindow ? String(w.resourceClass) : "";
+                    callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply", ticket, app);
+                }
+                workspace.windowActivated.connect(reportFocus);
+                reportFocus();
+            """
         variables = {"ticket": ticket, "target": target, "destination": bus.unique_name}
         with tempfile.TemporaryDirectory(prefix="deskpilot-") as folder:
             script = Path(folder) / "switch.js"
@@ -54,7 +69,11 @@ async def kwin(target="", factory=MessageBus):
                 if number < 0:
                     raise OSError("KWin rejected script")
                 await call("run", script=number)
-                data = json.loads(await asyncio.wait_for(receiver.response, 2))
+                payload = await asyncio.wait_for(receiver.response, 2)
+                if changed:
+                    await bus.wait_for_disconnect()
+                    return
+                data = json.loads(payload)
                 if target and not data["switched"]:
                     raise OSError("Window closed")
                 return data["rows"]
@@ -129,3 +148,36 @@ async def windows(target=""):
     if os.getenv("WAYLAND_DISPLAY"):
         raise OSError("Requires Plasma 6 on Wayland")
     return await asyncio.to_thread(x11, target)
+
+
+async def watch_focus(changed):
+    if "KDE" in os.getenv("XDG_CURRENT_DESKTOP", "").upper() or os.getenv("KDE_FULL_SESSION"):
+        try:
+            await kwin(changed=changed)
+        except Exception:
+            changed("")
+    if os.getenv("WAYLAND_DISPLAY"):
+        changed("")
+        return
+    proc = await asyncio.create_subprocess_exec(
+        "xprop", "-spy", "-root", "_NET_ACTIVE_WINDOW",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        while line := await proc.stdout.readline():
+            match = re.search(rb"0x[0-9A-Fa-f]+", line)
+            if not match or int(match[0], 16) == 0:
+                changed("")
+                continue
+            try:
+                data = await asyncio.to_thread(properties, "-id", match[0].decode(), "WM_CLASS")
+                changed(data.partition(" = ")[2])
+            except (OSError, subprocess.SubprocessError):
+                changed("")
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.wait()
+        changed("")

@@ -10,7 +10,8 @@ import time
 
 from PIL import Image, ImageGrab
 
-from windows import windows
+from windows import windows, watch_focus
+from desktop import BROWSER
 
 SHORTCUTS = {"window": (56, 15), "next": (29, 109), "prev": (29, 104)}
 BUTTONS = {"tap": 1, "right": 3, "up": 4, "down": 5}
@@ -103,15 +104,38 @@ def screen(control):
     return XScreen(control)
 
 
+async def browser_active():
+    try:
+        rows = await asyncio.wait_for(windows(), 1.5)
+        return any(active and BROWSER.search(app) for _, app, _, active in rows)
+    except Exception:
+        return False
+
+
 class Live:
     """Keep at most two frames in flight while accepting input immediately."""
 
-    def __init__(self, source, writer):
+    def __init__(self, source, writer, context=False):
         self.source = source
         self.writer = writer
+        self.context = context and source.control
+        self.browser = False
         self.slots = asyncio.BoundedSemaphore(2)
         self.targets = {}
         self.wake = asyncio.Event()
+
+    def focus(self, app):
+        browser = bool(BROWSER.search(app))
+        if self.context and self.browser != browser and not self.writer.is_closing():
+            self.browser = browser
+            self.writer.write(json.dumps({"tabs": browser}).encode() + b"\n")
+
+    async def monitor(self):
+        try:
+            await watch_focus(self.focus)
+        except Exception:
+            self.focus("")
+        await asyncio.Future()
 
     async def packet(self, kind, data):
         if not 0 < len(data) <= 2**21:
@@ -172,12 +196,17 @@ class Live:
                 await self.switch(message)
             else:
                 op, point = action(message, self.source.control, self.source.size)
+                if op in ("prev", "next") and not await browser_active():
+                    self.focus("")
+                    continue
                 if op != "frame":
                     await self.source.input(op, point)
                     self.wake.set()
 
     async def run(self, reader, read):
         tasks = [asyncio.create_task(self.commands(reader, read)), asyncio.create_task(self.video())]
+        if self.context:
+            tasks.append(asyncio.create_task(self.monitor()))
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
@@ -198,7 +227,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -227,7 +256,7 @@ class Mirror:
             await asyncio.gather(closed, return_exceptions=True)
             await send(writer, {"control": source.control, "live": live})
             if live:
-                await Live(source, writer).run(reader, read)
+                await Live(source, writer, context).run(reader, read)
                 return
             due = 0
             while not main.is_closing() and digest in host.devices:
@@ -237,6 +266,8 @@ class Mirror:
                 if main.is_closing() or digest not in host.devices:
                     break
                 op, point = action(message, source.control, source.size)
+                if op in ("prev", "next") and not await browser_active():
+                    op, point = "frame", None
                 data = await asyncio.wait_for(source.frame(op, point), 8)
                 if not 0 < len(data) <= 2**21:
                     raise ValueError("Invalid frame")

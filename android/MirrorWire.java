@@ -24,7 +24,7 @@ final class MirrorWire implements AutoCloseable {
         socket.setSoTimeout(120000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = socket.getOutputStream();
-        JSONObject hello = request(new JSONObject().put("live", live).put("channel", "mirror").put("token", link.token())
+        JSONObject hello = request(new JSONObject().put("live", live).put("context", live).put("channel", "mirror").put("token", link.token())
                 .toString());
         if (live && !hello.optBoolean("live")) throw new Denied("Update Orbix on Linux");
         socket.setSoTimeout(12000);

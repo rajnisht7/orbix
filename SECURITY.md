@@ -16,7 +16,7 @@ Mirror uses a separate pinned TLS connection and requires a connected paired pho
 
 ## Audio and video
 
-Only start streams on a trusted network. Each stream requires a live paired connection, pinned TLS and separate approval on Linux. Laptop audio includes all sound on the selected output, including calls and notifications. The phone uses the Android media route, which can change when headphones disconnect.
+Only start streams on a trusted network. Each stream requires a live paired connection, pinned TLS and separate approval on Linux. Approved laptop audio can stay active over its own TLS connection after the phone leaves the app. The Linux Stop button and unpairing still end playback. The camera and microphone stop when the activity closes. Laptop audio includes all sound on the selected output, including calls and notifications. The phone uses the Android media route, which can change when headphones disconnect.
 
 The Linux camera picker only lists writable virtual loopback outputs. **Create camera** runs a fixed setup command after local authorization. The phone cannot supply a device path or setup command.
 

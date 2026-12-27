@@ -30,6 +30,8 @@ async def test(folder):
     prompts = []
     outputs = {}
     ended = set()
+    background = asyncio.Event()
+    source = None
 
     async def approve(kind, name, ip):
         assert (name, ip) == ("Phone", "127.0.0.1")
@@ -37,13 +39,18 @@ async def test(folder):
         return len(prompts) > 1
 
     async def start(device):
+        nonlocal source
         sink = outputs[device.kind] = Output()
         device.proc = SimpleNamespace(stdin=sink, stdout=asyncio.StreamReader())
         device.proc.stdout.feed_data(bytes([23]) * 3840)
+        if device.kind == "listen":
+            source = device.proc.stdout
 
     async def close(device):
         if device.proc:
             ended.add(device.kind)
+            if device.kind == "mic":
+                background.set()
 
     host.streams.approve = approve
     server = await asyncio.start_server(host.handle, "127.0.0.1", 0, ssl=host.context)
@@ -54,13 +61,23 @@ async def test(folder):
                 "java", "-ea", "-cp", os.environ["PROBE_CP"], "dev.deskpilot.remote.StreamProbe",
                 stdin=asyncio.subprocess.PIPE)
             try:
-                await asyncio.wait_for(proc.communicate((address + "\n").encode()), 25)
+                result = asyncio.create_task(proc.communicate((address + "\n").encode()))
+                await asyncio.wait_for(background.wait(), 12)
+                assert not host.sessions and host.streams.listener in host.devices
+                for i in range(101):
+                    source.feed_data(bytes([i]) * 1920)
+                    await asyncio.sleep(.01)
+                await asyncio.wait_for(result, 10)
+                async with asyncio.timeout(2):
+                    while host.streams.active:
+                        await asyncio.sleep(.01)
+                assert host.streams.listener is None
                 assert proc.returncode == 0
                 assert prompts == ["mic", "listen", "mic", "camera"]
                 assert outputs["mic"].data == bytes([42]) * 1920
                 assert outputs["camera"].data == bytes(640 * 480 * 3 * 3)
                 assert ended == {"mic", "camera", "listen"} and not host.streams.active
-                print("Stream permissions, simultaneous PCM and webcam traffic, and disconnect passed")
+                print("Stream permissions, background PCM, reconnect, webcam and disconnect passed")
             finally:
                 if proc.returncode is None:
                     proc.kill()

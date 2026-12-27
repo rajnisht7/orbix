@@ -36,6 +36,8 @@ final class Streams {
     void connected(String saved) {
         address = saved;
         launcher.setEnabled(true);
+        LaptopAudio.attach(this, saved);
+        render();
     }
 
     private void show() {
@@ -44,7 +46,7 @@ final class Streams {
         int gap = Ui.dp(activity, 16);
         body.setPadding(gap, gap, gap, gap);
         TextView hint = new TextView(activity);
-        hint.setText("Approve each stream on Linux and keep Orbix open. Use headphones to avoid feedback. "
+        hint.setText("Approve on Linux. Laptop audio continues in the background. Keep Orbix open for the mic and camera. "
                 + "In your laptop app, choose Orbix_Microphone or your selected virtual camera.");
         body.addView(hint);
         for (int i = 0; i < buttons.length; i++) {
@@ -66,29 +68,35 @@ final class Streams {
         panel.show();
     }
 
-    private void render() {
+    void render() {
         int count = 0;
         for (int i = 0; i < active.length; i++) {
-            boolean running = active[i] != null;
+            String state = i == 0 ? LaptopAudio.status() : states[i];
+            boolean running = i == 0 ? state != null : active[i] != null;
             if (running) count++;
             if (panel == null) continue;
             buttons[i].setEnabled(pending < 0);
-            buttons[i].setText(LABELS[i] + "  ·  " + (running ? states[i] + " · Stop" : "Start"));
+            buttons[i].setText(LABELS[i] + "  ·  " + (running ? state + " · Stop" : "Start"));
             Ui.tint(buttons[i], Ui.CARD, running ? Ui.MINT : Ui.TEXT);
         }
         if (panel != null) front.setEnabled(active[2] == null);
         launcher.setText(count == 0 ? "A/V" : "A/V · " + count);
-        if (count > 0) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (active[1] != null || active[2] != null) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void toggle(int slot) {
+        if (slot == 0) {
+            if (LaptopAudio.status() != null) LaptopAudio.stop(activity);
+            else if (address != null) LaptopAudio.start(activity, address);
+            return;
+        }
         if (active[slot] != null) {
             stop(slot);
             return;
         }
         String permission = slot == 1 ? Manifest.permission.RECORD_AUDIO : Manifest.permission.CAMERA;
-        if (slot != 0 && activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+        if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
             pending = slot;
             render();
             activity.requestPermissions(new String[]{permission}, REQUEST);
@@ -123,8 +131,7 @@ final class Streams {
             String reason = LABELS[slot] + " disconnected";
             try (StreamWire stream = wire) {
                 stream.start(KINDS[slot]);
-                if (slot == 0) listen(stream, ready);
-                else if (slot == 1) record(stream, ready);
+                if (slot == 1) record(stream, ready);
                 else new PhoneCamera().send(activity, stream, useFront, ready);
             } catch (StreamWire.Refused e) {
                 reason = e.getMessage();
@@ -139,57 +146,6 @@ final class Streams {
                 Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
             });
         }, "Orbix " + KINDS[slot]).start();
-    }
-
-    private static void receive(StreamWire wire, AudioBuffer buffer) {
-        try {
-            while (!wire.closed) {
-                long captured = wire.realtime ? wire.input.readLong() : 0;
-                byte[] data = new byte[AudioBuffer.BYTES];
-                wire.input.readFully(data);
-                long now = System.nanoTime();
-                buffer.offer(wire.realtime ? captured : now, now, data);
-                if (wire.realtime) wire.output.writeByte('+');
-            }
-        } catch (IOException disconnected) {
-            wire.close();
-        }
-    }
-
-    private static void listen(StreamWire wire, Runnable ready) throws Exception {
-        int mask = AudioFormat.CHANNEL_OUT_STEREO, pcm = AudioFormat.ENCODING_PCM_16BIT;
-        AudioTrack track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000).setEncoding(pcm).setChannelMask(mask).build())
-                .setBufferSizeInBytes(Math.max(9600, AudioTrack.getMinBufferSize(48000, mask, pcm)))
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
-        AudioBuffer buffer = new AudioBuffer();
-        Thread receiver = new Thread(() -> receive(wire, buffer), "Orbix audio input");
-        try {
-            track.setBufferSizeInFrames(960);
-            receiver.start();
-            track.play();
-            ready.run();
-            int underruns = track.getUnderrunCount();
-            while (!wire.closed) {
-                byte[] block = buffer.take();
-                if (block == null) continue;
-                int offset = 0;
-                while (offset < block.length && !wire.closed) {
-                    int written = track.write(block, offset, block.length - offset);
-                    if (written <= 0) throw new IOException();
-                    offset += written;
-                }
-                if (track.getUnderrunCount() > underruns + 2) {
-                    underruns = track.getUnderrunCount();
-                    track.setBufferSizeInFrames(Math.min(2400, track.getBufferSizeInFrames() + 480));
-                }
-            }
-        } finally {
-            wire.close();
-            track.release();
-            receiver.join(500);
-        }
     }
 
     private static void record(StreamWire wire, Runnable ready) throws Exception {
@@ -219,14 +175,21 @@ final class Streams {
     }
 
     private void stopAll() {
+        LaptopAudio.stop(activity);
+        stopCapture();
+    }
+
+    private void stopCapture() {
         pending = -1;
-        for (int i = 0; i < active.length; i++) stop(i);
+        stop(1);
+        stop(2);
     }
 
     void disconnect() {
         address = null;
         if (panel != null) panel.dismiss();
-        stopAll();
+        LaptopAudio.detach(this);
+        stopCapture();
         launcher.setEnabled(false);
     }
 }

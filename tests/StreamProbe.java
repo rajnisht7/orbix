@@ -33,7 +33,7 @@ public class StreamProbe {
             assert new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine().contains("ready");
             denied(address, "invalid");
             denied(address, "mic");
-            listen.start("listen");
+            listen.start("listen", true);
             denied(address, "listen");
             mic.start("mic");
             camera.start("camera");
@@ -59,7 +59,22 @@ public class StreamProbe {
             main.shutdown();
             assert camera.input.read() == -1;
             assert mic.input.read() == -1;
-            assert listen.input.read() == -1;
+            for (int i = 0; i < 100; i++) {
+                assert listen.input.readLong() > 0;
+                listen.input.readFully(audio, 0, 1920);
+                assert (audio[0] & 255) == i;
+                listen.output.writeByte('+');
+            }
+            try (SSLSocket resumed = new Link(address, "Test", null).connect()) {
+                PrintWriter out = new PrintWriter(resumed.getOutputStream(), true);
+                out.println("{\"token\":\"" + main.token() + "\"}");
+                assert new BufferedReader(new InputStreamReader(resumed.getInputStream())).readLine().contains("ready");
+                denied(address, "listen");
+            }
+            listen.input.readLong();
+            listen.input.readFully(audio, 0, 1920);
+            assert audio[0] == 100;
+            listen.output.writeByte('+');
         }
     }
 }
