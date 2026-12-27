@@ -69,6 +69,15 @@ public class AgentProbe implements Link.Listener {
     private void browser(Link link) throws Exception {
         link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
         JSONObject catalog = reply("capabilities").getJSONObject("catalog");
+        String request = "bhai brave me youtube kholna";
+        JSONObject open = null;
+        for (int provider = 0; provider < Planner.PROVIDERS.length; provider++) {
+            open = Planner.request(provider, Planner.MODELS[provider], "", request, catalog);
+            assert open.getString("value").equals("brave|normal|site|youtube");
+        }
+        link.send(open.put("type", "automation").put("op", "add").put("text", request).put("confirmed", true).toString());
+        String first = reply("add").getString("id");
+        awaitBrowser(link, first);
         String text = "check if youtube is open in any browser, if yes close it, open it in incognito in brave and search tmkoc";
         JSONObject plan = null;
         for (int provider = 0; provider < Planner.PROVIDERS.length; provider++) {
@@ -79,7 +88,10 @@ public class AgentProbe implements Link.Listener {
             assert steps.getJSONObject(1).getString("value").equals("brave|private|youtube|tmkoc");
         }
         link.send(plan.put("type", "automation").put("op", "add").put("text", text).put("confirmed", true).toString());
-        String id = reply("add").getString("id");
+        awaitBrowser(link, reply("add").getString("id"));
+    }
+
+    private void awaitBrowser(Link link, String id) throws Exception {
         for (int i = 0; i < 40; i++) {
             link.send(new JSONObject().put("type", "automation").put("op", "result").put("id", id).toString());
             JSONObject job = reply("result");

@@ -120,6 +120,11 @@ Enable **Agent** and **Apps & keyboard** on Linux. Orbix supports Brave, Firefox
 
 | Request | Destination |
 | --- | --- |
+| bhai brave me youtube kholna | YouTube homepage in Brave |
+| Brave mein YouTube pe TMKOC search karo | YouTube results for TMKOC in Brave |
+| Brave me YouTube kholo phir usme funny videos search karo | Open YouTube and search in the same browser. The search may open another tab. |
+| agar YouTube khula nahi hai to Brave me YouTube kholna | Open YouTube in Brave if missing from readable tabs |
+| Brave me YouTube kholna aur volume 40 kar do | Request YouTube in Brave, then set volume to 40% |
 | open funny episode in Brave incognito | Google results in a Brave private window |
 | search funny episode on YouTube in Brave incognito | YouTube results in a Brave private window |
 | open a new incognito window in Brave | Blank private window |

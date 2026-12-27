@@ -27,6 +27,54 @@ public class AgentMatrix {
     }
 
     public static void main(String[] args) throws Exception {
+        for (String app : Planner.BROWSERS.split(" ")) {
+            for (String site : Planner.SITES.split(" ")) {
+                String route = app + "|normal|site|" + site;
+                check("bhai " + app + " me " + site + " kholna", "browse", route);
+                check("please " + site + " " + app + " mein khol do", "browse", route);
+                check("yaar " + app + " browser pe " + site + " open kar do", "browse", route);
+                check(site + " kholo " + app + " mein", "browse", route);
+                check(app + " ke incognito me " + site + " kholo", "browse", app + "|private|site|" + site);
+            }
+        }
+        for (String verb : new String[]{"kholo","khol de","kholna hai","khol do na","open karo","chalao","khol dena"}) {
+            check("Bhai, zara Brave mein YouTube " + verb + "!", "browse", "brave|normal|site|youtube");
+        }
+        for (String text : new String[]{"brave me youtube pe TMKOC search karo", "brave me youtube khol ke TMKOC search karo",
+                "Brave pe YouTube open karke TMKOC search karo", "brave me youtube khol do aur usme TMKOC search karna",
+                "brave me youtube pe search karo TMKOC", "Open YouTube in Brave and search TMKOC"})
+            check(text, "browse", "brave|normal|youtube|TMKOC");
+        check("bhai brave mein incognito me youtube kholna", "browse", "brave|private|site|youtube");
+        check("Brave me Google pe C++ tutorials search karo", "browse", "brave|normal|web|C++ tutorials");
+        check("youtube kholna", "site", "youtube");
+        check("terminal khol do", "launch", "terminal");
+        check("bhai wifi off kar do", "wifi_off", "");
+        check("bluetooth on karna", "bluetooth_on", "");
+        check("volume 10 badha do", "volume_by", "10");
+        check("brightness 15 kam kar do", "brightness_by", "-15");
+        assert check("jab video khatam ho to down arrow daba do", "key", "DOWN").getString("trigger").equals("media_end");
+        assert check("bhai 5 min baad brave me youtube kholna", "browse", "brave|normal|site|youtube").getInt("delay") == 300;
+        JSONArray sites = sequence("brave me youtube aur github kholo", "browse browse");
+        assert sites.getJSONObject(1).getString("value").equals("brave|normal|site|github");
+        sequence("bhai brave me youtube kholna aur volume 40 kar do", "browse volume");
+        sequence("volume 30 kar do fir brightness 40 kar do", "volume brightness");
+        JSONArray missing = sequence("agar youtube khula nahi hai to brave me youtube kholna", "browse");
+        assert missing.getJSONObject(0).getString("when").equals("tab_missing");
+        check("भाई ब्रेव में यूट्यूब खोलना", "browse", "brave|normal|site|youtube");
+        check("ब्रेव में यूट्यूब पर दिल्ली सर्च करो", "browse", "brave|normal|youtube|दिल्ली");
+        check("open YouTube in Google Chrome", "browse", "chrome|normal|site|youtube");
+        check("bhai Google Chrome mei youtube open karna hai", "browse", "chrome|normal|site|youtube");
+        JSONArray same = sequence("brave me youtube kholo fir usme TMKOC search karo", "browse browse");
+        assert same.getJSONObject(1).getString("value").equals("brave|normal|youtube|TMKOC");
+        check("bhai brave me youtube open krdo", "browse", "brave|normal|site|youtube");
+        check("bhai brave me youtube pe tmkoc search krdo", "browse", "brave|normal|youtube|tmkoc");
+        check("bhai volume 50 krdo", "volume", "50");
+        check("open https://github.com/brave", "open_link", "https://github.com/brave");
+        sequence("open youtube in brave and set volume to 40", "browse volume");
+        sequence("bhai brave me youtube khol do aur firefox me github khol do", "browse browse");
+        sequence("open youtube in brave and github in firefox", "browse browse");
+        JSONArray follow = sequence("brave me youtube kholo and then search for funny videos", "browse browse");
+        assert follow.getJSONObject(1).getString("value").equals("brave|normal|youtube|funny videos");
         for (String speed : new String[]{"0.25","0.5","0.75","1","1.1","1.25","1.5","1.75","2","2.5","3","4"}) {
             for (String prefix : new String[]{"set playback speed to ", "change video speed to ", "play at ", "speed "})
                 check(prefix + speed + "x", "speed", speed);
@@ -77,6 +125,8 @@ public class AgentMatrix {
                 "mute then wait 10 seconds", "seek to 3:61", "open file:///tmp/private", "open https://a:b@example.org/",
                 "lock then mute", "pause then pause then pause then pause then pause then pause then pause then pause then pause then pause then pause",
                 "if volume above 105, mute", "when battery below 101, mute", "after 8 hours mute after 1 hour",
+                "bhai brave mein youtube mat kholna", "youtube brave me mat kholna",
+                "brave me youtube pe search karo", "open youtube in brave or firefox",
                 "run shell command", "check clipboard", "wait until nonsense then restart"}) {
             try {
                 Planner.request(0, "", "", bad);

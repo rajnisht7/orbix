@@ -55,10 +55,43 @@ final class PlanResponse {
         return text.toString();
     }
 
+    private static String browserValue(Object raw) throws JSONException {
+        String[] parts;
+        if (raw instanceof JSONObject) {
+            JSONObject args = (JSONObject)raw;
+            String[] fields = {"browser", "mode", "kind", "target"};
+            if (args.length() != fields.length) throw new JSONException("Unexpected browser fields");
+            parts = new String[4];
+            for (int i = 0; i < fields.length; i++) {
+                Object field = args.get(fields[i]);
+                if (!(field instanceof String) || (i < 3 && field.toString().contains("|")))
+                    throw new JSONException("Invalid browser field");
+                parts[i] = (String)field;
+            }
+        } else {
+            if (!(raw instanceof String)) throw new JSONException("Invalid browser request");
+            parts = raw.toString().split("\\|", 4);
+            if (parts.length != 4) throw new IllegalArgumentException("The model missed a browser field. Specify browser, window mode and destination.");
+        }
+        for (int i = 0; i < 3; i++) parts[i] = parts[i].trim().toLowerCase(Locale.ROOT);
+        if (parts[1].matches("incognito|inprivate")) parts[1] = "private";
+        if (parts[1].equals("regular")) parts[1] = "normal";
+        parts[3] = parts[3].trim();
+        if (parts[2].equals("site")) {
+            String name = BrowserIntent.site(parts[3]);
+            if (name != null) parts[3] = name;
+        }
+        return String.join("|", parts);
+    }
+
     private static void normalize(JSONObject step) throws JSONException {
         String action = step.optString("action");
         if (!step.has("value")) step.put("value", "");
         Object value = step.opt("value");
+        if (action.equals("browse")) {
+            step.put("value", browserValue(value));
+            return;
+        }
         if (!(value instanceof Number || value instanceof String)) return;
         if (Arrays.asList("brightness", "volume", "brightness_by", "volume_by", "seek_percent", "wait", "seek_seconds", "speed").contains(action)) {
             String number = value.toString().trim();

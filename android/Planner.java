@@ -19,7 +19,7 @@ final class Planner {
             + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
             + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing close_site site shortcut browse key "
             + "volume_by brightness_by mute_on mute_off play pause seek_percent speed seek_seconds match_level wait ensure_app open_link";
-    private static final String SITES = "youtube github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
+    static final String SITES = "youtube github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
     private static final String SHORTCUTS = "new_tab next_tab previous_tab reload reopen_tab back forward";
     private static final String NAVIGATION = "DOWN UP LEFT RIGHT PAGEUP PAGEDOWN HOME END TAB SPACE ESC ENTER";
     private static final Pattern END = Pattern.compile("(?i)\\b(?:when|once|as soon as|after) (?:the |this |current )*(?:media|video|song|track|movie|playback) (?:ends?|finishes|is over|has ended)\\b");
@@ -137,9 +137,9 @@ final class Planner {
             + "now_playing reads media title. playPause and mute are toggles. Do not guess current state. "
             + "Return {} for unsupported, ambiguous or absolute-time requests. No markdown, code or extra fields.";
 
-    private static final String BROWSERS = "brave firefox chrome chromium edge";
-    private static final Pattern PRIVATE = Pattern.compile("(?i)\\b(?:incognito|private|inprivate|in cognito)\\b");
-    private static final Pattern BROWSER = Pattern.compile("(?i)\\b(" + BROWSERS.replace(" ", "|") + ")\\b");
+    static final String BROWSERS = "brave firefox chrome chromium edge";
+    static final Pattern PRIVATE = Pattern.compile("(?i)\\b(?:incognito|private|inprivate|in cognito)\\b");
+    static final Pattern BROWSER = Pattern.compile("(?i)\\b(" + BROWSERS.replace(" ", "|") + ")\\b");
 
     private static String[] browserParts(String value) {
         String[] parts = value.split("\\|", 4);
@@ -147,7 +147,7 @@ final class Planner {
                 || !contains("web youtube site home", parts[2]) || parts[3].trim().isEmpty()
                 || (parts[2].equals("site") && !contains(SITES, parts[3]))
                 || (parts[2].equals("home") && !parts[3].equals("-")))
-            throw new IllegalArgumentException("Check browser, mode and search terms.");
+            throw new IllegalArgumentException("Invalid browser plan. Use a supported browser and a site name or search query.");
         return parts;
     }
 
@@ -160,48 +160,30 @@ final class Planner {
         return prefix + "\n" + destination + parts[3];
     }
 
-    private static JSONObject browserRequest(String input) throws Exception {
-        String text = input.trim().replaceAll("\\s+", " ").replaceFirst("[.!]$", "");
-        if (text.matches("(?i).*\\b(then|after|if|and|phir|agar)\\b.*")) return null;
-        String names = "(" + BROWSERS.replace(" ", "|") + ")";
-        String mode = "(?: (incognito|in cognito|private|inprivate)(?: mode| window)?)?";
-        Matcher blank = Pattern.compile("(?i)^open (?:a )?(?:new )?(?:incognito|private|inprivate) (?:window|tab) (?:in|on) " + names + "$").matcher(text);
-        if (blank.matches()) return validate(new JSONObject().put("action", "browse")
-                .put("value", blank.group(1).toLowerCase(Locale.ROOT) + "|private|home|-").put("delay", 0));
-        Matcher end = Pattern.compile("(?i)^(?:open|search(?: for)?|find) (.+?) (?:in|using|on) " + names + mode + "$").matcher(text);
-        Matcher start = Pattern.compile("(?i)^(?:open )?" + names + mode + "(?: (?:mein|me|for|and search) (.+?)(?: search karo| kholo| open karo)?)?$").matcher(text);
-        String browser, query;
-        if (end.matches()) {
-            browser = end.group(2);
-            query = end.group(1);
-        } else if (start.matches()) {
-            browser = start.group(1);
-            query = start.group(3);
-        } else return null;
-        String kind = "web";
-        if (query == null) {
-            kind = "home";
-            query = "-";
-        } else {
-            if (PRIVATE.matcher(query).find()) return null;
-            String lower = query.toLowerCase(Locale.ROOT);
-            if (contains(SITES, lower)) {
-                kind = "site";
-                query = lower;
-            } else if (lower.endsWith(" on youtube") || lower.startsWith("youtube ")) {
-                kind = "youtube";
-                query = query.replaceFirst("(?i)^youtube (?:search )?", "").replaceFirst("(?i) on youtube$", "");
-            }
-        }
-        String value = browser.toLowerCase(Locale.ROOT) + (PRIVATE.matcher(text).find() ? "|private|" : "|normal|") + kind + "|" + query;
-        return validate(new JSONObject().put("action", "browse").put("value", value).put("delay", 0));
-    }
-
     static JSONObject checkPrivacy(String input, JSONObject plan) throws Exception {
-        if (!PRIVATE.matcher(input).find()) return plan;
+        input = input.replaceAll("(?i)https?://\\S+", "");
+        boolean privateMode = PRIVATE.matcher(input).find();
         Matcher requested = BROWSER.matcher(input);
         String browser = requested.find() ? requested.group(1).toLowerCase(Locale.ROOT) : "";
         JSONArray items = "workflow".equals(plan.optString("action")) ? new JSONArray(plan.getString("value")) : new JSONArray().put(plan);
+        if (!privateMode) {
+            boolean single = !browser.isEmpty() && !requested.find();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                String name = item.getString("action");
+                if (name.equals("browse")) {
+                    String[] args = browserParts(item.getString("value"));
+                    if (args[1].equals("private"))
+                        throw new IllegalArgumentException("The plan added an unrequested private window.");
+                    if (single && !args[0].equals(browser))
+                        throw new IllegalArgumentException("The plan changed the requested browser.");
+                } else if (single && contains("site web_search youtube_search open_link", name)
+                        && items.length() == 1) {
+                    throw new IllegalArgumentException("Use the requested browser instead of the default browser.");
+                }
+            }
+            return plan;
+        }
         boolean found = false;
         for (int i = 0; i < items.length(); i++) {
             JSONObject step = items.getJSONObject(i);
@@ -407,13 +389,17 @@ final class Planner {
         if (conditional != null) return conditional.put("delay", (int) seconds);
         JSONObject sequence = AgentPlan.sequence(input, (int) seconds);
         if (sequence != null) return sequence;
+        JSONObject direct = BrowserIntent.parse(input);
+        if (direct != null) return direct.put("delay", (int) seconds);
+        input = Spoken.command(input);
         JSONObject simple = AgentPlan.simple(input);
         if (simple != null) return validate(simple.put("delay", (int) seconds));
         Matcher button = KEY.matcher(input);
         if (button.matches()) return validate(new JSONObject().put("action", "key")
                 .put("value", button.group(1)).put("delay", (int) seconds));
-        JSONObject direct = browserRequest(input);
-        if (direct != null) return direct.put("delay", (int) seconds);
+        if (BROWSER.matcher(input).find() && input.matches("(?i)^(?:open|search|youtube) .*")
+                && !input.matches("(?i)^youtube (?:check|if open .+)$"))
+            throw new IllegalArgumentException("Specify one destination per browser step.");
         String lower = input.toLowerCase(Locale.ROOT);
         String action = lower.replace("wi-fi", "wifi").replace("lock screen", "lock")
                 .replaceFirst("^turn (on|off) (wifi|bluetooth)$", "$2 $1").replace(' ', '_');
@@ -476,6 +462,9 @@ final class Planner {
     }
 
     static JSONObject request(int provider, String model, String key, String input, JSONObject catalog) throws Exception {
+        input = Spoken.clean(input);
+        if (input.matches("(?i).*\\b(?:mat|nahi|nhi|don't|never|do not) (?:khol\\w*|kar\\w*|open|launch|close|shutdown|lock|restart|search|turn|press)\\b.*"))
+            throw new IllegalArgumentException("Specify the action you want to run without a negation.");
         JSONObject plan = generate(provider, model, key, input, catalog);
         checkSchedule(input, plan);
         if (catalog != null) {
@@ -506,14 +495,15 @@ final class Planner {
                 // Let the provider try this wording.
             }
         }
-        JSONObject direct = END.matcher(input).find() ? null : browserRequest(input);
-        if (direct != null) return direct;
         Matcher delayed = TIMER.matcher(input);
-        if (delayed.find() && browserRequest(input.substring(0, delayed.start())) != null)
+        if (delayed.find() && BrowserIntent.parse(input.substring(0, delayed.start())) != null)
             return checkPrivacy(input, local(input));
+        JSONObject direct = END.matcher(input).find() || TIMER.matcher(input).find() ? null : BrowserIntent.parse(input);
+        if (direct != null) return checkPrivacy(input, direct);
         JSONObject known = siteRequest(input);
         if (known != null) return known;
-        if (dynamic && (input.matches("(?is).*\\b(?:then|phir|otherwise|wait until|speed|seek to|focus or launch)\\b.*")
+        if (dynamic && (BROWSER.matcher(input).find() || !Spoken.command(input).equals(input)
+                || input.matches("(?is).*\\b(?:then|phir|fir|aur|otherwise|wait until|speed|seek to|focus or launch)\\b.*")
                 || input.contains("://"))) {
             try {
                 JSONObject localPlan = checkPrivacy(input, local(input));

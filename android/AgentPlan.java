@@ -33,7 +33,7 @@ final class AgentPlan {
     }
 
     static String clean(String input) {
-        String text = input.trim().replaceAll("\\s+", " ");
+        String text = Spoken.clean(input);
         if (text.contains("://")) return text;
         return text.replaceFirst("(?i)^please ", "").replaceFirst("[.!]$", "")
                 .replaceFirst("(?i)^(?:in|after) ([0-9]+) (seconds?|minutes?|hours?)[, ]+(.+)$", "$3 after $1 $2")
@@ -114,9 +114,15 @@ final class AgentPlan {
     static JSONObject sequence(String text, int delay) throws Exception {
         text = text.trim().replaceFirst("(?i)^if ([^,]+?)\\s+then\\s+", "if $1, ");
         text = text.replaceAll("(?i),? (otherwise|else) ", " then otherwise ")
-                .replaceAll("(?i) (?:aur )?phir ", " then ");
-        if (!text.matches("(?i).*(?:search |youtube |https?://).*"))
+                .replaceAll("(?i) (?:aur )?(?:phir|fir) ", " then ");
+        if (!text.matches("(?i).*(?:search |https?://).*"))
             text = text.replaceAll("(?i) and (?=(?:set |mute\\b|unmute\\b|pause\\b|resume\\b|turn |lock |press |wait |lower |raise |increase |decrease ))", " then ");
+        text = text.replaceAll("(?i) aur (?=(?:volume|brightness|wifi|bluetooth|mute|unmute|lock|pause|resume|open|launch|press|wait|speed)\\b)", " then ");
+        if (!text.contains("://")) {
+            String browsers = "(?:" + Planner.BROWSERS.replace(" ", "|") + ")";
+            text = text.replaceAll("(?i) (?:aur|and) (?=" + browsers + " " + Spoken.IN + " )", " then ")
+                    .replaceAll("(?i) and (?=(?:" + Planner.SITES.replace(" ", "|") + ") in " + browsers + "\\b)", " then open ");
+        }
         String[] parts = text.split("(?i)\\s*,?\\s+(?:and )?then\\s+", -1);
         if (parts.length == 1 && !text.matches("(?i)^(if |wait until |require |check (?!if |whether )).*")) return null;
         if (parts.length > 10) throw new IllegalArgumentException("Use at most ten steps.");
@@ -151,6 +157,25 @@ final class AgentPlan {
                 }
                 if (command.isEmpty() || command.matches("(?i)^(if|check|require) .*"))
                     throw new IllegalArgumentException("Use one condition per step.");
+                if (steps.length() > 0 && command.matches("(?i)^search (?:for )?.+")) {
+                    JSONObject prior = steps.getJSONObject(steps.length() - 1);
+                    if (prior.getString("action").equals("browse") && prior.getString("value").endsWith("|site|youtube")
+                            && prior.getString("when").equals("always") && !Planner.BROWSER.matcher(command).find()
+                            && !command.matches("(?i).*\\b(?:youtube|google|web)\\b.*"))
+                        command = "usme " + command.replaceFirst("(?i)^search (?:for )?", "") + " search karo";
+                }
+                if (command.matches("(?i)^(?:usme|usmein|uspe|waha|there) .+")) {
+                    if (steps.length() == 0) throw new IllegalArgumentException("Specify a browser first.");
+                    JSONObject prior = steps.getJSONObject(steps.length() - 1);
+                    String[] route = prior.getString("value").split("\\|", 4);
+                    if (!prior.getString("action").equals("browse") || !prior.getString("when").equals("always")
+                            || route.length != 4 || !route[2].equals("site") || !route[3].equals("youtube"))
+                        throw new IllegalArgumentException("Name the site for the search.");
+                    String query = command.substring(command.indexOf(' ') + 1);
+                    if (!query.matches("(?i).+ search(?: " + Spoken.DO + ")?"))
+                        throw new IllegalArgumentException("Specify a YouTube search query.");
+                    command = route[0] + (route[1].equals("private") ? " private" : "") + " me youtube pe " + query;
+                }
                 JSONObject plan = Planner.local(command);
                 if (plan.has("trigger") || plan.getInt("delay") != 0 || plan.getString("action").equals("workflow"))
                     throw new IllegalArgumentException("Use one timer or event for the entire task.");
@@ -245,12 +270,15 @@ final class AgentPlan {
         JSONObject spec = new JSONObject();
         for (String field : new String[]{"tools", "conditions", "triggers", "maxSteps"})
             spec.put(field, catalog.get(field));
+        JSONObject tools = new JSONObject(spec.getJSONObject("tools").toString());
+        if (tools.has("browse")) tools.put("browse", "object with browser, mode, kind and target");
+        spec.put("tools", tools);
         JSONArray fields = new JSONArray();
         JSONObject readings = catalog.optJSONObject("readings");
         for (String key : READINGS) if (readings != null && readings.has(key)) fields.put(key);
         spec.put("readable", fields);
         return "Plan one English or Hinglish laptop task. Return only JSON. Laptop catalog " + spec
-                + ". Only use listed tools. Tool descriptions specify string value, empty for no argument or toggle. "
+                + ". Only use listed tools. Use a string value except for browse. Use an empty string for no argument or toggle. "
                 + "Return {\"action\":\"volume\",\"value\":\"30\",\"delay\":0} or "
                 + "{\"steps\":[{\"when\":\"volume_above\",\"match\":\"50\",\"action\":\"volume_by\",\"value\":\"-10\"}],\"delay\":0}. "
                 + "Use always for unconditional steps. All steps need when, match, action and value. "
@@ -265,7 +293,11 @@ final class AgentPlan {
                 + "mute_on or mute_off for a desired state, play or pause for explicit playback. Never guess or toggle instead. "
                 + "close_site closes one verified regular tab if present. Only use for explicit close requests, with always and empty match. "
                 + "Follow with browse for reopening privately. Use youtube for YouTube searches. "
-                + "Use site for websites. browse requires brave/firefox/chrome/chromium/edge|normal/private|web/youtube/site/home|query or site or -. "
+                + "For a named browser use action browse with value {\"browser\":\"brave\",\"mode\":\"normal\",\"kind\":\"site\",\"target\":\"youtube\"}. "
+                + "Browser: brave, firefox, chrome, chromium or edge. Mode: normal or private. "
+                + "kind site opens a named site. kind youtube searches YouTube, web searches Google. Use the bare query as target. "
+                + "Use home with target - for a blank window. Preserve the named browser and mode. "
+                + "In Hinglish kholna, khol do, chalao and kholo are instructions to open, never search terms. "
                 + "Private requests require private browse. No arbitrary URLs. Power operations must be last. "
                 + "Delay is seconds 0..604800. For a future event use one top-level trigger from triggers with delay 0. "
                 + "Replace :N with :percentage. media_end means when the current track finishes. Never drop timing or conditions. "

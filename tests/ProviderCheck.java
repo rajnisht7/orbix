@@ -67,9 +67,11 @@ public class ProviderCheck {
                 throw new AssertionError("Unexpected result for " + invalid);
             } catch (IllegalArgumentException expected) {}
         }
+        assert Planner.request(3, Planner.MODELS[3], token, "Jab gaana khatam ho volume 30 karo", catalog)
+                .getString("trigger").equals("media_end");
         body = answer("{\"action\":\"volume\",\"value\":\"30\",\"delay\":0}");
         for (String command : new String[]{"If muted set volume to 30", "When music ends set volume to 30",
-                "Set volume after 5 minutes", "Jab gaana khatam ho volume 30 karo"}) {
+                "Set volume after 5 minutes", "When the song ends adjust my sound"}) {
             try {
                 Planner.request(3, Planner.MODELS[3], token, command, catalog);
                 throw new AssertionError("Lost condition: " + command);
@@ -98,6 +100,23 @@ public class ProviderCheck {
         replies.add(answer("{\"action\":\"volume\",\"value\":31}"));
         Planner.probe(3, Planner.MODELS[3], token);
         assert replies.isEmpty();
+        tools.put("browse", "browser|mode|kind|target").put("site", new JSONArray().put("youtube"));
+        catalog.put("actions", tools.names());
+        payloads.clear();
+        for (int provider = 0; provider < Planner.PROVIDERS.length; provider++) {
+            JSONObject direct = Planner.request(provider, Planner.MODELS[provider], token, "bhai brave me youtube kholna", catalog);
+            assert direct.getString("value").equals("brave|normal|site|youtube");
+        }
+        assert payloads.isEmpty();
+        String structured = "{\"action\":\"browse\",\"value\":{\"browser\":\"Brave\",\"mode\":\"regular\",\"kind\":\"site\",\"target\":\"YouTube\"}}";
+        for (String wrong : new String[]{"{\"action\":\"browse\",\"value\":\"Brave|normal|youtube|\"}",
+                "{\"action\":\"site\",\"value\":\"youtube\"}", structured.replace("Brave", "Firefox")}) {
+            replies.add(answer(wrong));
+            replies.add(answer(structured));
+            JSONObject corrected = Planner.request(3, Planner.MODELS[3], token, "Bring up YouTube using my Brave browser please", catalog);
+            assert corrected.getString("value").equals("brave|normal|site|youtube");
+            assert replies.isEmpty();
+        }
         assert Planner.local("set volume to 30 and then mute").getString("value").contains("mute_on");
         JSONObject offline = Planner.request(0, "", "", "If volume above 20, lower volume by 5 then pause", catalog);
         assert Planner.describe("workflow", offline.getString("value")).contains("volume above 20%");

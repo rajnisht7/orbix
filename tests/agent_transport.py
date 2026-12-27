@@ -84,6 +84,8 @@ async def test(folder):
                   patch("browse.start", return_value="Requested") as launch):
                 await asyncio.wait_for(proc.communicate((address + "\n").encode()), 20)
                 assert proc.returncode == 0
+                assert launch.call_count == 2
+                assert launch.call_args_list[0].args[0] == ["/usr/bin/brave", "https://www.youtube.com/"]
                 assert launch.call_args.args[0] == ["/usr/bin/brave", "--incognito",
                                                    "https://www.youtube.com/results?search_query=tmkoc"]
                 assert host.keyboard.press.call_count == 1 and host.keyboard.press.call_args.args[:2] == ("W", 1)
