@@ -303,7 +303,8 @@ class Host:
                 item = next((j for j in self.tasks.history(digest) if j["id"] == msg.get("id")), None)
                 if not item:
                     raise ValueError("Task unavailable")
-                reply.update(id=item["id"], state=item["state"], reason=item["reason"])
+                reply.update(id=item["id"], state=item["state"], reason=item["reason"],
+                             progress=item.get("progress", ""))
             elif op == "history":
                 reply["rows"] = self.tasks.history(digest)
             elif op == "cancel":

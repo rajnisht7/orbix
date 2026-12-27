@@ -30,6 +30,8 @@ public final class Remote extends Activity implements Link.Listener {
     private TextView track;
     private AlertDialog player, picker;
     private SeekBar timelineBar;
+    private Button speed;
+    private String speedId = "";
     private TextView times;
     private final Timeline timeline = new Timeline();
     private boolean dragging;
@@ -351,13 +353,50 @@ public final class Remote extends Activity implements Link.Listener {
     private void clearTimeline() {
         handler.removeCallbacks(tick);
         dragging = false;
+        speedId = "";
+        speed.setVisibility(View.GONE);
         timeline.duration = 0;
         timelineBar.setVisibility(View.GONE);
         times.setVisibility(View.GONE);
         ignoreBefore = mediaSerial + 1;
     }
 
+    private void updateSpeed(JSONObject msg) {
+        speedId = msg.optString("speedId");
+        double low = msg.optDouble("minSpeed"), high = msg.optDouble("maxSpeed");
+        double current = msg.optDouble("speed");
+        if (speedId.isEmpty() || !(low <= 1 && high >= 1 && current > 0)) {
+            speed.setVisibility(View.GONE);
+            return;
+        }
+        speed.setVisibility(View.VISIBLE);
+        speed.setEnabled(true);
+        speed.setText("Playback speed  ·  " + Timeline.speedLabel(current) + "  ▾");
+        String token = speedId;
+        speed.setOnClickListener(v -> {
+            double[] values = Timeline.speeds(low, high, current);
+            String[] labels = new String[values.length];
+            int selected = -1;
+            for (int i = 0; i < values.length; i++) {
+                labels[i] = Timeline.speedLabel(values[i]);
+                if (Math.abs(values[i] - current) < .001) selected = i;
+            }
+            picker = new AlertDialog.Builder(this).setTitle("Playback speed")
+                    .setSingleChoiceItems(labels, selected, (dialog, index) -> {
+                        dialog.dismiss();
+                        if (player == null || !token.equals(speedId)) {
+                            toast("Playback changed. Select the speed again.");
+                            return;
+                        }
+                        speed.setEnabled(false);
+                        ignoreBefore = mediaSerial + 1;
+                        mediaRequest("speed", ",\"speed\":" + values[index] + ",\"speedId\":" + JSONObject.quote(token));
+                    }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
     private void addTimeline(LinearLayout body) {
+        speed = button("", () -> {});
         timelineBar = new SeekBar(this);
         timelineBar.setMax(Timeline.STEPS);
         android.content.res.ColorStateList red = android.content.res.ColorStateList.valueOf(0xffef334e);
@@ -449,6 +488,7 @@ public final class Remote extends Activity implements Link.Listener {
         if (player == null) return;
         if (dragging) return;
         updateTimeline(msg);
+        updateSpeed(msg);
         org.json.JSONArray list = msg.optJSONArray("players");
         if (list != null) {
             sources = new String[list.length() + 2];
@@ -500,6 +540,7 @@ public final class Remote extends Activity implements Link.Listener {
         byline.setPadding(dp(4), 0, dp(4), dp(12));
         body.addView(byline);
         addTimeline(body);
+        body.addView(speed, -1, dp(48));
         LinearLayout transport = new LinearLayout(this);
         play = button("Play / Pause", () -> playback("playPause"));
         Ui.tint(play, Ui.MINT, Ui.BG);

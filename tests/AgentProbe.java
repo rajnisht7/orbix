@@ -9,6 +9,7 @@ public class AgentProbe implements Link.Listener {
 
     public void receive(Link link, JSONObject message) {
         if ("automation".equals(message.optString("type")) || "continuity".equals(message.optString("type"))) messages.add(message);
+        if ("media".equals(message.optString("type"))) messages.add(message);
         if ("ready".equals(message.optString("type")))
             link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
     }
@@ -90,6 +91,35 @@ public class AgentProbe implements Link.Listener {
         throw new AssertionError("Browser task timed out");
     }
 
+    private void playback(Link link) throws Exception {
+        link.send(new JSONObject().put("type", "media").put("key", "info").toString());
+        JSONObject info = messages.poll(5, TimeUnit.SECONDS);
+        assert info.getDouble("speed") == 1;
+        link.send(new JSONObject().put("type", "media").put("key", "speed")
+                .put("speed", 1.25).put("speedId", info.getString("speedId")).toString());
+        assert messages.poll(5, TimeUnit.SECONDS).getDouble("speed") == 1.25;
+        link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
+        JSONObject catalog = reply("capabilities").getJSONObject("catalog");
+        assert catalog.getJSONObject("readings").getDouble("speed") == 1.25;
+        String text = "if media is playing, pause then wait until media paused then seek to 1:23 then "
+                + "set playback speed to 1.75x then wait 1 second then resume then require media playing then check muted";
+        JSONObject plan = Planner.request(3, "", "", text, catalog);
+        assert new JSONArray(plan.getString("value")).length() == 8;
+        link.send(plan.put("type", "automation").put("op", "add").put("text", text).put("confirmed", true).toString());
+        String id = reply("add").getString("id");
+        for (int i = 0; i < 60; i++) {
+            link.send(new JSONObject().put("type", "automation").put("op", "result").put("id", id).toString());
+            JSONObject job = reply("result");
+            assert !"failed".equals(job.getString("state")) : job;
+            if (job.getString("state").equals("completed")) {
+                assert job.getString("reason").contains("Verified playback speed 1.75x") : job;
+                return;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Timed out");
+    }
+
     public static void main(String[] args) throws Exception {
         AgentProbe probe = new AgentProbe();
         String address = new BufferedReader(new InputStreamReader(System.in)).readLine();
@@ -98,6 +128,7 @@ public class AgentProbe implements Link.Listener {
             probe.exercise(link);
             probe.handoff(link);
             probe.browser(link);
+            probe.playback(link);
         } finally {
             link.shutdown();
             link.join(3000);

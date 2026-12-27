@@ -6,7 +6,8 @@ from pathlib import Path
 import secrets
 import tempfile
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, AsyncMock
+from media import Player, Variant
 from server import Host
 
 
@@ -33,6 +34,26 @@ class Mixer:
 async def test(folder):
     mixer = Mixer()
     host = Host(folder, mixer, None)
+    player = Player("fixture", "Playing", "Sample", {
+        "Position": 2000000, "CanSeek": True, "MinimumRate": .5, "MaximumRate": 2., "Rate": 1.,
+        "Metadata": {"mpris:length": Variant("x", 180000000)}}, ":1.5")
+    bus = host.media.mpris
+    bus.discover = AsyncMock(return_value=[player])
+    bus.describe = AsyncMock(return_value=player)
+    operations = []
+
+    async def write(owner, path, interface, method, signature="", body=None):
+        operations.append(method)
+        if method == "Set":
+            player.properties["Rate"] = body[2].value
+        elif method in ("Pause", "Play"):
+            player.status = "Paused" if method == "Pause" else "Playing"
+        elif method == "Seek":
+            player.properties["Position"] += body[0]
+        else:
+            raise AssertionError(method)
+
+    bus.call = write
     token = secrets.token_urlsafe(32)
     key = hashlib.sha256(token.encode()).hexdigest()
     host.save({key: "Test"})
@@ -71,6 +92,8 @@ async def test(folder):
             assert proc.returncode == 0
             assert mixer.changes == ["volume", "set_mute"]
             assert mixer.level == 45 and mixer.muted
+            assert operations == ["Set", "Pause", "Seek", "Set", "Play"], operations
+            assert player.properties["Rate"] == 1.75 and player.properties["Position"] == 83000000
             print("Agent discovery, planning, verification and history passed over TLS")
         finally:
             if proc.returncode is None:

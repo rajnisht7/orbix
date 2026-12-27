@@ -1,6 +1,7 @@
 package dev.deskpilot.remote;
 
 import android.app.*;
+import android.content.DialogInterface;
 import android.os.*;
 import android.text.InputType;
 import android.view.*;
@@ -25,6 +26,7 @@ final class Automation {
     private boolean showHistory;
     private Dictation voice;
     private String page, editing = "", model = "", key = "";
+    private String watching = "";
     private int provider, generation, requestNumber;
     private boolean waiting;
     private int catalogRequest;
@@ -158,6 +160,7 @@ final class Automation {
     private void historyMode(boolean show) {
         voice.cancel();
         status.setText("");
+        watching = "";
         showHistory = show;
         composer.setVisibility(show ? View.GONE : View.VISIBLE);
         list.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -207,6 +210,7 @@ final class Automation {
 
     void close() {
         generation++;
+        watching = "";
         main.removeCallbacks(catalogTimeout);
         draft = null;
         if (voice != null) voice.cancel();
@@ -257,7 +261,7 @@ final class Automation {
     private void settings(int index) {
         LinearLayout box = column();
         label(box, "Your task and enabled controls go to " + Planner.PROVIDERS[index]
-                + ". It can request battery, audio, brightness and playback status. Up to three calls may be billed. Your key stays in memory.", Ui.MUTED);
+                + ". It can request device levels, RAM, disk usage and playback status. Up to three calls per plan. Test sends one sample request. Calls may be billed. Your key stays in memory.", Ui.MUTED);
         EditText name = new EditText(app), secret = new EditText(app);
         name.setSingleLine();
         name.setText(index == provider ? model : Planner.MODELS[index]);
@@ -273,11 +277,37 @@ final class Automation {
                     String k = secret.getText().toString().trim();
                     if (index == provider && k.isEmpty()) k = key;
                     secret.setText("");
-                    if (k.isEmpty()) status.setText("Enter an API key.");
+                    if (k.isEmpty() || name.getText().toString().trim().isEmpty()) status.setText("Enter the model and API key.");
                     else setProvider(index, name.getText().toString().trim(), k);
                 }).create();
         child.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        child.show();
+        AlertDialog settings = child;
+        settings.setButton(AlertDialog.BUTTON_NEUTRAL, "Test", (DialogInterface.OnClickListener)null);
+        settings.show();
+        Button test = settings.getButton(AlertDialog.BUTTON_NEUTRAL);
+        test.setOnClickListener(v -> {
+            String entered = secret.getText().toString().trim();
+            String credential = entered.isEmpty() && provider == index ? key : entered;
+            String selected = name.getText().toString().trim();
+            test.setEnabled(false);
+            test.setText("Testing…");
+            new Thread(() -> {
+                String result;
+                try {
+                    Planner.probe(index, selected, credential);
+                    result = "Model and key verified. No laptop action ran.";
+                } catch (Exception e) {
+                    result = e instanceof IllegalArgumentException ? e.getMessage() : "Model test failed. Check connection and JSON support.";
+                }
+                String message = result;
+                main.post(() -> {
+                    if (!settings.isShowing()) return;
+                    test.setEnabled(true);
+                    test.setText("Test");
+                    Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+                });
+            }, "Orbix provider test").start();
+        });
     }
 
     private void setProvider(int index, String name, String secret) {
@@ -287,10 +317,10 @@ final class Automation {
         providerButton.setText(plannerName());
     }
 
-    private void checkRadio(String id) {
+    private void checkResult(String id) {
         int session = generation;
         main.postDelayed(() -> {
-            if (session == generation) send.accept(",\"op\":\"result\",\"id\":" + JSONObject.quote(id));
+            if (session == generation && (input == null || id.equals(watching))) send.accept(",\"op\":\"result\",\"id\":" + JSONObject.quote(id));
         }, 800);
     }
 
@@ -305,9 +335,10 @@ final class Automation {
     }
 
     private void review() {
+        watching = "";
         String text = input.getText().toString().trim();
-        if (text.isEmpty() || text.length() > 240) {
-            status.setText("Enter a task up to 240 characters.");
+        if (text.isEmpty() || text.length() > 480) {
+            status.setText("Enter a task up to 480 characters.");
             return;
         }
         planning(true);
@@ -352,8 +383,10 @@ final class Automation {
                 main.post(() -> {
                     if (session != generation) return;
                     planning(false);
-                    status.setText(e.getClass() == IllegalArgumentException.class ? e.getMessage()
-                            : "Could not plan this request. Check the provider or try a simpler command.");
+                    if (e instanceof java.net.SocketTimeoutException) status.setText("Provider timed out. No task was added.");
+                    else if (e instanceof java.io.IOException) status.setText("Cannot reach the provider. Check your connection.");
+                    else if (e instanceof org.json.JSONException) status.setText("Incomplete plan from the provider. Review again or change model.");
+                    else status.setText(e instanceof IllegalArgumentException ? e.getMessage() : "Could not prepare this plan.");
                 });
             }
         }, "Orbix planner").start();
@@ -487,12 +520,25 @@ final class Automation {
         }
         if (op.equals("radio")) {
             status.setText("Applying change…");
-            checkRadio(msg.optString("id"));
+            checkResult(msg.optString("id"));
             return;
         }
         if (op.equals("result")) {
             String state = msg.optString("state");
-            if (state.equals("running") || state.equals("pending")) checkRadio(msg.optString("id"));
+            if (input != null) {
+                if (watching.isEmpty() || !watching.equals(msg.optString("id"))) return;
+                if (state.equals("running")) {
+                    String progress = msg.optString("progress");
+                    status.setText(progress.isEmpty() ? "Running…" : progress);
+                    checkResult(watching);
+                } else {
+                    watching = "";
+                    status.setText(state.equals("pending") ? "Scheduled · See History for updates"
+                            : state + " · " + msg.optString("reason"));
+                }
+                return;
+            }
+            if (state.equals("running") || state.equals("pending")) checkResult(msg.optString("id"));
             else {
                 status.setText(state + " · " + msg.optString("reason"));
                 load();
@@ -500,7 +546,11 @@ final class Automation {
             return;
         }
         if (!read) {
-            if (input != null && (op.equals("add") || op.equals("edit"))) edit(null);
+            if (input != null && (op.equals("add") || op.equals("edit"))) {
+                edit(null);
+                watching = msg.optString("id");
+                if (!watching.isEmpty()) checkResult(watching);
+            }
             if (op.equals("delete") && editing.equals(msg.optString("id")) && input != null) edit(null);
             main.removeCallbacks(refresh);
             status.setText(msg.optString("note"));

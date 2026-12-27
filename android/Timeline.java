@@ -25,6 +25,21 @@ final class Timeline {
                 || ("Desktop controls playback".equals(status) && title.trim().isEmpty());
     }
 
+    static String speedLabel(double speed) {
+        return new java.text.DecimalFormat("0.###", java.text.DecimalFormatSymbols.getInstance(Locale.US))
+                .format(speed) + "×";
+    }
+
+    static double[] speeds(double low, double high, double current) {
+        java.util.TreeSet<Double> options = new java.util.TreeSet<>();
+        for (double value : new double[]{low, .25, .5, .75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, high, current})
+            if (low <= value && value <= high) options.add(value);
+        double[] result = new double[options.size()];
+        int index = 0;
+        for (double value : options) result[index++] = value;
+        return result;
+    }
+
     static String label(long millis) {
         long seconds = Math.max(0, millis / 1000);
         if (seconds >= 3600)

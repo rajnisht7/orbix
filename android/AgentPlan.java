@@ -16,7 +16,8 @@ final class AgentPlan {
     private static final List<String> FLAGS = Arrays.asList("muted", "unmuted", "charging", "unplugged",
             "media_playing", "media_paused", "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off");
     private static final List<String> READINGS = Arrays.asList("volume", "brightness", "battery", "muted",
-            "plugged", "playing", "paused");
+            "plugged", "playing", "paused", "ram", "disk", "positionMs", "durationMs", "canSeek",
+            "speed", "minSpeed", "maxSpeed");
 
     static boolean valid(String name, String target) {
         if (name.matches("(app|tab)_(open|missing)")) return !target.isEmpty();
@@ -31,7 +32,50 @@ final class AgentPlan {
         return name.replace('_', ' ') + (match.isEmpty() ? "" : " " + match + "%");
     }
 
+    static String clean(String input) {
+        String text = input.trim().replaceAll("\\s+", " ");
+        if (text.contains("://")) return text;
+        return text.replaceFirst("(?i)^please ", "").replaceFirst("[.!]$", "")
+                .replaceFirst("(?i)^(?:in|after) ([0-9]+) (seconds?|minutes?|hours?)[, ]+(.+)$", "$3 after $1 $2")
+                .replaceFirst("(?i)^([0-9]+) (seconds?|minutes?|hours?) (?:ke )?baad (.+)$", "$3 after $1 $2")
+                .replaceFirst("(?i)^(?:laptop|screen|pc) lock (?:kar do|karo)(?= after |$)", "lock")
+                .replaceFirst("(?i)^lock (?:my |the )?(?:laptop|pc|computer)(?= after |$)", "lock")
+                .replaceFirst("(?i)^(?:set )?(volume|brightness) (?:ko )?([0-9]+)%? (?:kar do|karo)$", "$1 $2")
+                .replaceFirst("(?i)^(?:video|media|playback) (?:ki )?speed ([0-9.]+)x? (?:kar do|karo)$", "speed $1");
+    }
+
+    static JSONObject event(String text) throws Exception {
+        Matcher m = Pattern.compile("(?i)^(?:when|once|as soon as) (?:the )?(media (?:is )?(?:playing|paused)|charging|unplugged|battery (?:is )?(?:above|below) [0-9]{1,3}%?)[, ]+(?:then )?(.+)$").matcher(text);
+        if (!m.matches()) return null;
+        String name = m.group(1).toLowerCase(Locale.ROOT).replace(" is ", " ").replace("%", "")
+                .replaceFirst(" ([0-9]+)$", ":$1").replace(' ', '_');
+        JSONObject plan = Planner.local(m.group(2));
+        if (plan.has("trigger")) throw new IllegalArgumentException("Choose one event.");
+        return Planner.timed(plan, name);
+    }
+
     static JSONObject simple(String text) throws Exception {
+        Matcher speed = Pattern.compile("(?i)^(?:(?:set|change) )?(?:(?:the )?(?:playback|video|media) )?(?:speed(?: to)? |play (?:at )?)([0-9]+(?:[.][0-9]{1,3})?)[x×]?(?: speed)?$").matcher(text);
+        if (speed.matches()) return action("speed", speed.group(1));
+        if (text.matches("(?i)^(?:reset (?:playback )?speed|normal speed)$")) return action("speed", "1");
+        Matcher seek = Pattern.compile("(?i)^(?:seek|jump|skip) to (?:([0-9]{1,2}):)?([0-9]{1,3}):([0-5][0-9])$").matcher(text);
+        if (seek.matches()) {
+            int hours = seek.group(1) == null ? 0 : Integer.parseInt(seek.group(1));
+            int minutes = Integer.parseInt(seek.group(2));
+            if (hours > 0 && minutes >= 60) throw new IllegalArgumentException("Use hours:minutes:seconds.");
+            return action("seek_seconds", Integer.toString(hours * 3600 + minutes * 60 + Integer.parseInt(seek.group(3))));
+        }
+        Matcher duration = Pattern.compile("(?i)^(wait(?: for)?|seek to|jump to) ([0-9]{1,5}) (second|minute)s?$").matcher(text);
+        if (duration.matches()) return action(duration.group(1).toLowerCase(Locale.ROOT).startsWith("wait") ? "wait" : "seek_seconds",
+                Integer.toString(Integer.parseInt(duration.group(2)) * (duration.group(3).equalsIgnoreCase("minute") ? 60 : 1)));
+        Matcher match = Pattern.compile("(?i)^match (volume|brightness) (?:to|with) (volume|brightness|battery)$").matcher(text);
+        if (match.matches()) return action("match_level", (match.group(1) + "|" + match.group(2)).toLowerCase(Locale.ROOT));
+        Matcher ensure = Pattern.compile("(?i)^(?:focus or (?:open|launch)|(?:open|launch) or focus|switch to or open) (.+)$").matcher(text);
+        if (ensure.matches()) return action("ensure_app", ensure.group(1));
+        Matcher link = Pattern.compile("(?i)^open (https?://\\S+)$").matcher(text);
+        if (link.matches()) return action("open_link", link.group(1));
+        Matcher search = Pattern.compile("(?i)^(?:search (?:on )?youtube for (.+)|search (?:for )?(.+) on youtube)$").matcher(text);
+        if (search.matches()) return action("youtube_search", search.group(1) == null ? search.group(2) : search.group(1));
         String lower = text.toLowerCase(Locale.ROOT);
         Matcher change = CHANGE.matcher(lower), level = LEVEL.matcher(lower);
         if (change.matches()) {
@@ -69,19 +113,37 @@ final class AgentPlan {
 
     static JSONObject sequence(String text, int delay) throws Exception {
         text = text.trim().replaceFirst("(?i)^if ([^,]+?)\\s+then\\s+", "if $1, ");
+        text = text.replaceAll("(?i),? (otherwise|else) ", " then otherwise ")
+                .replaceAll("(?i) (?:aur )?phir ", " then ");
+        if (!text.matches("(?i).*(?:search |youtube |https?://).*"))
+            text = text.replaceAll("(?i) and (?=(?:set |mute\\b|unmute\\b|pause\\b|resume\\b|turn |lock |press |wait |lower |raise |increase |decrease ))", " then ");
         String[] parts = text.split("(?i)\\s*,?\\s+(?:and )?then\\s+", -1);
-        if (parts.length == 1 && !text.matches("(?i)^(if |require |check (?!if |whether )).*")) return null;
-        if (parts.length > 5) throw new IllegalArgumentException("Use at most five steps.");
+        if (parts.length == 1 && !text.matches("(?i)^(if |wait until |require |check (?!if |whether )).*")) return null;
+        if (parts.length > 10) throw new IllegalArgumentException("Use at most ten steps.");
         JSONArray steps = new JSONArray();
         for (String part : parts) {
             String command = part.trim();
             JSONObject step = new JSONObject().put("when", "always").put("match", "");
-            if (command.matches("(?i)^(check|require) .*")) {
+            if (command.matches("(?i)^wait until .*")) {
+                guard(step, command.substring(11));
+                step.put("action", "wait_until").put("value", "");
+            } else if (command.matches("(?i)^(check|require) .*")) {
                 int space = command.indexOf(' ');
                 guard(step, command.substring(space + 1));
                 step.put("action", command.substring(0, space).toLowerCase(Locale.ROOT)).put("value", "");
             } else {
-                if (command.matches("(?i)^if .*")) {
+                if (command.matches("(?i)^otherwise .*")) {
+                    if (steps.length() == 0) throw new IllegalArgumentException("Add the condition first.");
+                    JSONObject prior = steps.getJSONObject(steps.length() - 1);
+                    String previous = prior.getString("when");
+                    String[] pairs = {"app_open", "app_missing", "tab_open", "tab_missing", "muted", "unmuted",
+                            "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off", "charging", "unplugged"};
+                    int index = Arrays.asList(pairs).indexOf(previous);
+                    if (index < 0 || prior.getString("action").matches("check|require|wait_until"))
+                        throw new IllegalArgumentException("Use a separate condition for this branch.");
+                    step.put("when", pairs[index ^ 1]).put("match", prior.getString("match"));
+                    command = command.substring(10).trim();
+                } else if (command.matches("(?i)^if .*")) {
                     int comma = command.indexOf(',');
                     if (comma < 0) throw new IllegalArgumentException("Use a comma after the condition.");
                     guard(step, command.substring(3, comma));
@@ -108,6 +170,28 @@ final class AgentPlan {
             for (int i = 0; i < steps.length(); ++i)
                 guarded |= !"always".equals(steps.getJSONObject(i).getString("when"));
         }
+        JSONArray items = action.equals("workflow") ? new JSONArray(plan.getString("value")) : new JSONArray().put(plan);
+        boolean waiting = false, speed = false;
+        for (int i = 0; i < items.length(); ++i) {
+            JSONObject step = items.getJSONObject(i);
+            String name = step.getString("action");
+            if (name.equals("open_link") && !Arrays.asList(input.split("\\s+")).contains(step.getString("value")))
+                throw new IllegalArgumentException("Only open an exact URL from the request.");
+            if (name.equals("wait_until")) waiting = true;
+            if (name.equals("speed")) speed = true;
+            if (name.matches("lock|shutdown|restart|suspend")) {
+                String words = name.equals("shutdown") ? "shut ?down|power off|turn off (?:the )?(?:laptop|pc|computer)|laptop band"
+                        : name.equals("restart") ? "restart|reboot" : name.equals("suspend") ? "sleep|suspend" : "lock";
+                if (!text.matches("(?s).*\\b(?:" + words + ")\\b.*"))
+                    throw new IllegalArgumentException("The plan included an unrequested power action.");
+            }
+        }
+        if (text.contains("wait until ") && !waiting && !plan.has("trigger"))
+            throw new IllegalArgumentException("The plan missed the wait condition.");
+        if (text.matches(".*\\bspeed (?:to )?[0-9.]+[x×]?.*") && !speed)
+            throw new IllegalArgumentException("The plan missed playback speed.");
+        if (text.matches(".* (?:then|phir) .*") && items.length() == 1 && !guarded && !plan.has("trigger"))
+            throw new IllegalArgumentException("The plan missed part of the sequence.");
         checkTiming(text, plan, guarded);
     }
 
@@ -133,9 +217,12 @@ final class AgentPlan {
             throw new IllegalArgumentException("The planner missed your condition. Please rephrase.");
         if (text.matches("^(?:when|once|as soon as|jab)\\b.*") && !plan.has("trigger"))
             throw new IllegalArgumentException("The planner missed your event. Please rephrase.");
-        if (text.matches(".*\\b(?:in|after) [0-9]+ (?:seconds?|minutes?|hours?)\\b.*")
-                && plan.getInt("delay") == 0)
-            throw new IllegalArgumentException("The planner missed your timer. Please rephrase.");
+        Matcher timer = Pattern.compile("\\b(?:in|after) ([0-9]{1,9}) (second|minute|hour)s?\\b").matcher(text);
+        if (timer.find()) {
+            long unit = timer.group(2).equals("hour") ? 3600 : timer.group(2).equals("minute") ? 60 : 1;
+            if (plan.getInt("delay") != Long.parseLong(timer.group(1)) * unit)
+                throw new IllegalArgumentException("The planner changed your timer. Please rephrase.");
+        }
     }
 
     static JSONObject inspect(JSONObject request, JSONObject catalog) throws Exception {
@@ -168,6 +255,10 @@ final class AgentPlan {
                 + "{\"steps\":[{\"when\":\"volume_above\",\"match\":\"50\",\"action\":\"volume_by\",\"value\":\"-10\"}],\"delay\":0}. "
                 + "Use always for unconditional steps. All steps need when, match, action and value. "
                 + "Match is a percentage without % for above/below, requested name for app/tab, otherwise empty. "
+                + "Use wait with seconds between steps. wait_until takes a non-tab condition and empty value, waits up to 60 seconds. "
+                + "Use ensure_app to reuse or launch. Use match_level for live comparisons like brightness|volume. "
+                + "Use speed with a decimal multiplier like 1.5, seek_seconds for timestamps and seek_percent for percentages. "
+                + "Only open_link for an exact HTTP(S) URL supplied by the user. Never invent URLs. "
                 + "Use check as a step to report a condition, require to verify it before continuing. Both take empty value. "
                 + "Use app_missing or tab_missing before opening only if absent. Adjacent opposite conditions mean if/else. "
                 + "Use runtime conditions even if you know current state. Use signed volume_by or brightness_by for changes, "

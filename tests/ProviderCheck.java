@@ -86,6 +86,18 @@ public class ProviderCheck {
         replies.add(answer("{\"action\":\"volume\",\"value\":\"50\",\"delay\":0}"));
         assert Planner.request(3, Planner.MODELS[3], token, "Set volume to 50", catalog).getString("value").equals("50");
         assert replies.isEmpty();
+        replies.add(answer("{}"));
+        replies.add(answer("{\"action\":\"volume\",\"value\":31}"));
+        assert Planner.request(3, Planner.MODELS[3], token, "Sound at 31 please", catalog).getString("value").equals("31");
+        replies.add(answer("{\"action\":\"volume\",\"value\":40,\"delay\":5}"));
+        replies.add(answer("{\"action\":\"volume\",\"value\":\"40%\",\"delay\":\"300\"}"));
+        assert Planner.request(3, Planner.MODELS[3], token, "Sound at 40 after 5 minutes", catalog).getInt("delay") == 300;
+        replies.add(answer("{}{}"));
+        replies.add(answer("{\"steps\":[{\"action\":\"mute_on\"},{\"action\":\"pause\"}]}"));
+        assert Planner.request(3, Planner.MODELS[3], token, "Mute and pause please", catalog).getString("action").equals("workflow");
+        replies.add(answer("{\"action\":\"volume\",\"value\":31}"));
+        Planner.probe(3, Planner.MODELS[3], token);
+        assert replies.isEmpty();
         assert Planner.local("set volume to 30 and then mute").getString("value").contains("mute_on");
         JSONObject offline = Planner.request(0, "", "", "If volume above 20, lower volume by 5 then pause", catalog);
         assert Planner.describe("workflow", offline.getString("value")).contains("volume above 20%");

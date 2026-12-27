@@ -30,17 +30,17 @@ GUARDS = {"always"} | agent.DESKTOP | agent.LEVEL_CHECKS | agent.FLAGS | agent.N
 
 
 def steps(value, validate):
-    if not isinstance(value, str) or len(value.encode("utf-8")) > 1600:
+    if not isinstance(value, str) or len(value.encode("utf-8")) > 3200:
         raise ValueError("Plan too large")
     items = json.loads(value)
-    if not isinstance(items, list) or not 1 <= len(items) <= 5:
-        raise ValueError("Choose one to five steps")
+    if not isinstance(items, list) or not 1 <= len(items) <= 10:
+        raise ValueError("Choose one to ten steps")
     for index, step in enumerate(items):
         if not isinstance(step, dict) or set(step) != {"action", "value", "when", "match"}:
             raise ValueError("Malformed step")
         if step["action"] == "workflow":
             raise ValueError("Nested plans are unsupported")
-        if step["action"] in ("check", "require"):
+        if step["action"] in ("check", "require", "wait_until"):
             if step["value"] != "" or step["when"] == "always":
                 raise ValueError("Choose a condition to check")
             action, target = step["action"], ""
@@ -53,6 +53,10 @@ def steps(value, validate):
                 or (condition in agent.DESKTOP | agent.LEVEL_CHECKS) != bool(name.strip())
                 or (condition in agent.LEVEL_CHECKS and not re.fullmatch(r"100|[1-9]?[0-9]", name.strip()))):
             raise ValueError("Invalid condition")
+        if action == "wait_until" and condition.startswith("tab_"):
+            raise ValueError("Use require for a one-time browser check")
+        if action == "wait" and index == len(items) - 1:
+            raise ValueError("Add an action after waiting")
         step["match"] = name.strip()
         if index < len(items) - 1 and action in ("shutdown", "restart", "suspend", "lock"):
             raise ValueError("Power actions must be last")

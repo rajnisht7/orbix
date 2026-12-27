@@ -5,15 +5,21 @@ import subprocess
 import events
 import radios
 from monitor import Monitor
-from media import PATH, PLAYER, PREFIX
+from media import PATH, PLAYER, PREFIX, set_speed
 
 LEVELS = {"volume", "brightness"}
 DELTAS = {"volume_by", "brightness_by"}
-MEDIA = {"play", "pause", "seek_percent"}
-ACTIONS = DELTAS | MEDIA | {"mute_on", "mute_off"}
+MEDIA = {"play", "pause", "seek_percent", "seek_seconds", "speed"}
+ACTIONS = DELTAS | MEDIA | {"wait", "match_level", "mute_on", "mute_off"}
 INPUTS = {
     "volume": "0..100", "brightness": "1..100",
     "volume_by": "signed percentage points", "brightness_by": "signed percentage points",
+    "speed": "playback multiplier 0.25..4, subject to player support",
+    "seek_seconds": "absolute position in seconds, 0..86400",
+    "wait": "wait 1..300 seconds between actions",
+    "match_level": "target|source, target volume or brightness, source volume, brightness or battery",
+    "open_link": "exact HTTP(S) URL from request",
+    "ensure_app": "focus if open, otherwise launch and wait for app",
     "seek_percent": "0..99 percent of current track",
     "mute": "toggle", "playPause": "toggle",
     "launch": "installed app", "focus": "window", "tab": "tab title",
@@ -41,7 +47,7 @@ def describe(actions, sites, shortcuts, battery):
     if not battery:
         checks -= {"battery_above", "battery_below", "charging", "unplugged"}
     return dict(tools={a: choices.get(a, INPUTS.get(a, "")) for a in actions},
-                conditions=sorted(checks), maxSteps=5)
+                conditions=sorted(checks), maxSteps=10)
 
 
 async def read_controls(host):
@@ -117,10 +123,16 @@ async def playback(host, action, value, allowed):
     player = active[0]
     allowed()
     timeline = player.timeline()
-    if action == "seek_percent":
+    if action == "speed":
+        await set_speed(bus, player, float(value), player.speed().get("speedId"), allowed)
+        return f"Verified playback speed {float(value):g}x"
+    if action in ("seek_percent", "seek_seconds"):
         if not timeline.get("canSeek"):
             raise ValueError("This player cannot seek")
-        position = timeline["durationMs"] * int(value) // 100
+        position = (timeline["durationMs"] * int(value) // 100 if action == "seek_percent"
+                    else int(value) * 1000)
+        if position >= timeline["durationMs"]:
+            raise ValueError("Position outside track")
         await bus.seek(player, position)
     else:
         wanted = "Playing" if action == "play" else "Paused"
@@ -138,10 +150,10 @@ async def playback(host, action, value, allowed):
         now = current.timeline()
         if timeline and now.get("trackId") != timeline["trackId"]:
             raise ValueError("Track changed during the action")
-        if action != "seek_percent":
+        if action not in ("seek_seconds", "seek_percent"):
             if current.status == wanted:
                 return "Verified " + wanted.lower()
         else:
             if abs(now["positionMs"] - position) <= 1200:
-                return f"Verified seek to {value}%"
+                return f"Verified seek to {value}" + ("%" if action == "seek_percent" else " s")
     raise ValueError("Player did not confirm " + action)

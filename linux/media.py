@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 
-from dbus_next import Message, MessageFlag, MessageType
+from dbus_next import Message, MessageFlag, MessageType, Variant
 from dbus_next.aio import MessageBus
 from dbus_next.errors import AuthError, DBusError, InvalidAddressError
 from evdev import UInput, ecodes
@@ -79,6 +79,19 @@ class Player:
         return {"durationMs": length // 1000, "positionMs": min(position, length) // 1000,
                 "rate": rate if self.status == "Playing" else 0, "trackId": token,
                 "canSeek": bool(self.properties.get("CanSeek") and self.properties.get("CanControl", True))}
+
+    def speed(self):
+        if self.status == "Stopped" or not self.properties.get("CanControl", True):
+            return {}
+        low, high, rate = (self.properties.get(key) for key in ("MinimumRate", "MaximumRate", "Rate"))
+        if not all(type(x) in (int, float) and math.isfinite(x) for x in (low, high, rate)):
+            return {}
+        low, high = max(low, .25), min(high, 4)
+        if not low <= 1 <= high or low == high or rate <= 0:
+            return {}
+        identity = (self.owner, self.name, self.metadata("mpris:trackid"), self.metadata("xesam:url"), self.title)
+        token = hashlib.sha256(repr(identity).encode()).hexdigest()[:32]
+        return dict(speed=rate, minSpeed=low, maxSpeed=high, speedId=token)
 
     def supports(self, key):
         capability = COMMANDS[key][2]
@@ -186,6 +199,34 @@ class Mpris:
             await self.call(player.owner, PATH, PLAYER, method)
 
 
+async def set_speed(bus, player, speed, token, allowed=lambda: True):
+    info = player.speed() if player else {}
+    if not info or info["speedId"] != token:
+        raise ValueError("Player changed or speed control unavailable")
+    if type(speed) not in (int, float) or not info["minSpeed"] <= speed <= info["maxSpeed"]:
+        raise ValueError(f'Choose a speed between {info["minSpeed"]:g}x and {info["maxSpeed"]:g}x')
+    if math.isclose(info["speed"], speed, abs_tol=.001):
+        return player
+    if not allowed():
+        raise ValueError("Access disabled")
+    try:
+        await bus.call(player.owner, PATH, "org.freedesktop.DBus.Properties", "Set", "ssv",
+                       [PLAYER, "Rate", Variant("d", float(speed))])
+        for delay in (0, .06, .14, .25):
+            await asyncio.sleep(delay)
+            if not allowed():
+                raise ValueError("Access disabled")
+            current = await bus.describe(PREFIX + player.name)
+            fields = current.speed() if current else {}
+            if fields.get("speedId") != token:
+                break
+            if math.isclose(fields["speed"], speed, abs_tol=.001):
+                return current
+    except BUS_ERRORS:
+        pass
+    raise ValueError("Player did not confirm playback speed")
+
+
 class Media:
     def __init__(self):
         self.mpris = Mpris()
@@ -199,7 +240,7 @@ class Media:
     async def handle(self, request):
         key = request.get("key")
         target = request.get("target", "auto")
-        if not isinstance(key, str) or (key not in ("info", "seek") and key not in COMMANDS):
+        if not isinstance(key, str) or (key not in ("info", "seek", "speed") and key not in COMMANDS):
             raise ValueError("Unknown media command")
         if not isinstance(target, str) or len(target) > 128:
             raise ValueError("Invalid media target")
@@ -210,6 +251,8 @@ class Media:
                 raise ValueError("Invalid seek")
             if target == "system":
                 raise ValueError("System keys cannot seek to a timestamp")
+        if target == "system" and key == "speed":
+            raise ValueError("System keys cannot change playback speed")
         if target == "system" and key != "info":
             return await self.system_key(key, {"type": "media", "target": target,
                                                "player": "System keys", "status": "Desktop controls playback"})
@@ -230,6 +273,19 @@ class Media:
                 result.update(player=target[:60], status="Unavailable", note="Select another player or Auto")
                 return result
 
+        if key == "speed":
+            try:
+                chosen = await set_speed(self.mpris, chosen, request.get("speed"), request.get("speedId"))
+                self.last = chosen.name
+            except ValueError as error:
+                result["note"] = str(error)
+                if chosen:
+                    chosen = next((p for p in await self.mpris.discover() if p.owner == chosen.owner), None)
+            if chosen:
+                result.update(player=chosen.name, status=chosen.status, title=chosen.title, artist=chosen.artist,
+                              **chosen.timeline(), **chosen.speed())
+            return result
+
         if key == "seek":
             timeline = chosen.timeline() if chosen else {}
             if not timeline.get("canSeek") or request["trackId"] != timeline.get("trackId"):
@@ -245,7 +301,7 @@ class Media:
                 except BUS_ERRORS:
                     result["note"] = "Player could not confirm the seek"
             if chosen:
-                result.update(player=chosen.name, status=chosen.status, title=chosen.title, artist=chosen.artist, **chosen.timeline())
+                result.update(player=chosen.name, status=chosen.status, title=chosen.title, artist=chosen.artist, **chosen.timeline(), **chosen.speed())
             return result
 
         if chosen is not None:
@@ -274,7 +330,7 @@ class Media:
             except BUS_ERRORS:
                 # A toggle may have worked despite the timeout. Skip the retry.
                 result["note"] = "No confirmation from player. Try System keys."
-        result.update(player=chosen.name, status=chosen.status, title=chosen.title, artist=chosen.artist, **chosen.timeline())
+        result.update(player=chosen.name, status=chosen.status, title=chosen.title, artist=chosen.artist, **chosen.timeline(), **chosen.speed())
         return result
 
     async def system_key(self, key, result):

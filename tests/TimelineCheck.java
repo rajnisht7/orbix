@@ -9,6 +9,9 @@ public class TimelineCheck {
         assert !Timeline.idle("Paused", "", 90000);
         assert !Timeline.idle("Playing", "", 0);
         assert !Timeline.idle("Unavailable", "", 0);
+        assert Timeline.speedLabel(1.25).equals("1.25×");
+        assert Timeline.speedLabel(1).equals("1×");
+        assert java.util.Arrays.equals(Timeline.speeds(.9, 1.2, 1.15), new double[]{.9, 1, 1.1, 1.15, 1.2});
         Timeline clock = new Timeline();
         clock.duration = 95000;
         clock.position = 12000;

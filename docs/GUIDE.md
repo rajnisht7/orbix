@@ -124,10 +124,16 @@ A phrase opens search results. Orbix does not choose or play a video automatical
 
 Update both apps. Enable **Agent** and the permissions needed for the task on Linux. **Review task** asks Linux for the controls and conditions available to this phone. The catalog describes supported operations and arguments. Hardware, permissions or a player can change after review, so Linux validates the plan again before running it.
 
-The offline planner understands these examples. Use **then** to join up to five steps. In an **if** step, separate the condition and action with a comma.
+Use **Test** in provider settings to check the model with a sample volume request. The test makes one billable provider request and runs nothing on Linux. Some recognized requests are handled locally even with a provider selected.
+
+The offline planner understands these examples. Use **then** to join up to ten steps. In an **if** step, separate the condition and action with a comma.
 
 | Request | Result |
 | --- | --- |
+| Pause then seek to 1:23 then set playback speed to 1.75x then resume | Seek to 83 seconds, verify the new speed and resume. A failed step stops the sequence. |
+| Focus or launch Visual Studio Code | Launch only if missing, wait for the window and verify focus. |
+| Match brightness to battery | Read battery at execution and set brightness with a 1% floor. |
+| Open https://example.org | Hand the exact link to the default browser. Avoid links with secrets in task history. |
 | If volume is above 50%, decrease volume by 15 then check muted | Lower volume by 15 percentage points only when above 50. Always report mute status. |
 | If app Firefox missing, launch Firefox then require app Firefox open then focus Firefox | Launch if needed and confirm a matching window exists before switching. |
 | If tab YouTube missing, open YouTube | Check readable browser tabs first. |
@@ -137,6 +143,8 @@ The offline planner understands these examples. Use **then** to join up to five 
 | When the movie ends mute then lock screen | Wait for the current track, confirm mute and then request a lock. |
 
 **Check** reports yes or no. **If** skips only its own action when false. **Require** stops the plan if the condition stays false. Orbix checks up to six times at half-second intervals. Browser tab checks run once because scanning can move focus. A missing reading or a failed verification stops the plan. Actions already sent remain in effect.
+
+Use **wait 2 seconds** between steps for a pause of 1 to 300 seconds. **Wait until media paused** checks for about a minute. Use **require** for a single tab scan. Keep the original window active for a key action after a wait. Use **History** to stop remaining steps or see scheduled results.
 
 Conditions include app and tab presence, Wi-Fi and Bluetooth power, mute status, media playing or paused, charging or unplugged, and percentages above or below a threshold for battery, volume, brightness, RAM or disk. Comparisons are strict. Use **mute** and **unmute** to request a specific state, or **toggle mute** to invert it. Explicit play, pause and percentage seek need a controllable MPRIS player. Seek accepts 0 through 99 percent.
 
@@ -156,7 +164,7 @@ Browser checks use the same tab discovery as the Apps panel. Orbix may cycle win
 
 **Keep Linux Orbix running.** A confirmed task runs even after the phone disconnects. Permissions are checked again at execution. Closing the host marks unfinished jobs failed. If Linux sleeps past a deadline by more than a minute, Orbix skips that action. Verify the laptop state before retrying an interrupted command. History is available while connected. For non-private tasks Orbix stores task text, targets, timestamps and results in tasks.json in the private Linux configuration directory. Each phone has its own history, with up to 24 pending jobs and approximately 100 recent results. Unpairing removes that phone's history and pending tasks.
 
-**Provider privacy.** Offline planning stays local. Cloud planning sends your request, the enabled tool descriptions, conditions, event types and names of available readings. A provider may request one snapshot of selected review-time values for volume, mute, brightness, battery level, plugged-in status and counts of playing or paused players. A malformed JSON response can get one correction attempt. Including the first request, planning takes at most three calls. The provider cannot run actions directly. Review any proposed values, especially for delayed tasks. Provider billing and data policies apply even if you cancel the preview. Orbix keeps the key in Android activity memory. Choose Offline to clear the selection or re-enter it after restarting the app. Keys are never part of the Linux protocol. Do not include secrets in task descriptions. The planner receives no automatic clipboard, app list, task history or browsing data.
+**Provider privacy.** Offline planning stays local. Cloud planning sends your request, the enabled tool descriptions, conditions, event types and names of available readings. A provider may request one snapshot of selected review-time values for volume, mute, brightness, battery level, plugged-in status RAM, disk usage, player counts, position, duration, seek support and speed range. An invalid or empty response can get one correction attempt. Including the first request, planning takes at most three calls. The provider cannot run actions directly. Review any proposed values, especially for delayed tasks. Provider billing and data policies apply even if you cancel the preview. Orbix keeps the key in Android activity memory. Choose Offline to clear the selection or re-enter it after restarting the app. Keys are never part of the Linux protocol. Do not include secrets in task descriptions. The planner receives no automatic clipboard, app list, task history or browsing data.
 
 ## Apps
 
@@ -199,6 +207,8 @@ Paste normally in the destination app. Image paste requires an app that accepts 
 Clipboard sync uses a separate TLS connection with the same paired credentials. The Android app checks for laptop changes about every 850 ms when active. The desktop uses wl-clipboard on Wayland or xclip on X11. Only enable sharing with trusted phones. Copied text may include secrets. Sensitive flags are honored where recognized, but apps may omit them. Android retains up to three recent received PNGs in private cache for pasting. System clipboard managers can retain copies independently. Disable sharing before copying passwords or codes.
 
 ## Media
+
+**Playback speed** appears for players reporting an adjustable MPRIS rate. Choose a preset within the player range (Orbix supports 0.25x to 4x). Choose 1x to reset. Linux checks the rate after writing it. Some players, including browser sessions, may report a fixed rate or reject changes. System keys cannot set speed.
 
 **No media playing** appears when there is no active session. Paused tracks with metadata remain available. A playing track without a name shows **Title unavailable**.
 

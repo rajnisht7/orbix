@@ -11,6 +11,7 @@ from urllib.parse import quote_plus
 import agent as tools
 import events
 import browse
+import continuity
 import pages
 import radios
 import workflow
@@ -21,7 +22,7 @@ from media import COMMANDS
 from monitor import Monitor
 
 RADIOS = {"wifi_on", "wifi_off", "wifi_switch", "bluetooth_on", "bluetooth_off", "bluetooth_connect"}
-APPS = {"close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
+APPS = {"ensure_app", "open_link", "close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
 TEXT = {"wifi_switch", "bluetooth_connect"} | (APPS - {"youtube_check"})
 LEVELS = tools.LEVELS
 ACTIONS = tools.ACTIONS | RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
@@ -41,13 +42,24 @@ def plan(msg):
     value = value.strip()
     if action == "key" and value not in events.KEYS:
         raise ValueError("Unsupported navigation key")
+    if action == "open_link":
+        continuity.link(value)
     if action == "browse":
         browse.parse(value)
     if action in ("site", "close_site") and value not in workflow.SITES:
         raise ValueError("Unsupported site")
     if action == "shortcut" and value not in workflow.SHORTCUTS:
         raise ValueError("Unsupported browser shortcut")
-    if action in tools.DELTAS:
+    if action == "speed":
+        if not re.fullmatch(r"[0-4](?:[.][0-9]{1,3})?", value) or not .25 <= float(value) <= 4:
+            raise ValueError("Use a speed between 0.25 and 4")
+    elif action == "match_level":
+        if not re.fullmatch(r"(volume|brightness)[|](volume|brightness|battery)", value):
+            raise ValueError("Check the level names")
+    elif action in ("wait", "seek_seconds"):
+        if not re.fullmatch("[0-9]{1,5}", value) or not (1 <= int(value) <= 300 if action == "wait" else int(value) <= 86400):
+            raise ValueError("Check the number of seconds")
+    elif action in tools.DELTAS:
         if not re.fullmatch(r"[+-]?(100|[1-9][0-9]?)", value):
             raise ValueError("Use a change of 1 to 100 percentage points")
     elif action == "seek_percent":
@@ -191,6 +203,18 @@ class Tasks:
         if battery is not None:
             readings.update(battery=round(battery.percent), plugged=battery.power_plugged)
         readings.update(playing=len(playing), paused=len(paused))
+        if dynamic:
+            stats = await asyncio.to_thread(Monitor().sample)
+            readings.update({k: stats[k] for k in ("ram", "disk") if k in stats})
+            active = playing or paused
+            if len(active) == 1:
+                readings.update(active[0].speed())
+                readings.pop("speedId", None)
+                now = active[0].timeline()
+                for field in ("positionMs", "durationMs", "canSeek"):
+                    if field in now:
+                        readings[field] = now[field]
+            self.check(owner, "system_status", True)
         actions = []
         for action in sorted(ACTIONS if dynamic else ACTIONS - tools.ACTIONS):
             try:
@@ -227,20 +251,26 @@ class Tasks:
         if event and delay:
             raise ValueError("Choose an event or a timer")
         agent = msg.get("op") != "radio"
+        if action == "wait":
+            raise ValueError("Use a timer or put wait between steps")
         if not agent and (action not in RADIOS or delay or event):
             raise ValueError("Invalid connection action")
         if msg.get("confirmed") is not True:
             raise ValueError("Confirm this action on your phone")
         self.check(owner, action, agent)
         private = action == "browse" and browse.parse(value)[1] == "private"
+        steps = workflow.steps(value, plan) if action == "workflow" else [dict(action=action, value=value)]
         if action == "workflow":
-            for step in workflow.steps(value, plan):
+            for step in steps:
                 if step["action"] == "browse" and browse.parse(step["value"])[1] == "private":
                     private = True
                 self.check_step(owner, step)
         text = msg.get("text", "")
-        if not isinstance(text, str) or len(text) > 240:
+        if not isinstance(text, str) or len(text) > 480:
             raise ValueError("Shorten the task description")
+        for step in steps:
+            if step["action"] == "open_link" and step["value"] not in text.split():
+                raise ValueError("Include the exact web link in your request")
         old = None
         if msg.get("op") == "edit":
             old = self.pending(owner, msg)
@@ -314,17 +344,18 @@ class Tasks:
             reason = reason + " " + job["reason"]
         job.pop("progress", None)
         job.pop("stopping", None)
-        job.update(state=state, ended=time.time(), reason=reason[:700])
+        job.update(state=state, ended=time.time(), reason=reason[:1400])
         if job.get("private"):
             job.update(self.record(job))
         self.save()
 
     async def run(self, job):
         try:
-            key_task = job["action"] == "key" or (job["action"] == "workflow" and any(
-                step["action"] == "key" for step in workflow.steps(job["value"], plan)))
+            steps = workflow.steps(job["value"], plan) if job["action"] == "workflow" else []
+            key_task = job["action"] == "key" or any(s["action"] == "key" for s in steps)
+            waits = any(s["action"] in ("wait", "wait_until") for s in steps)
             anchor = None
-            if key_task and (job.get("trigger") or job["due"] > job["created"]):
+            if key_task and (waits or job.get("trigger") or job["due"] > job["created"]):
                 anchor = await events.active_window()
             if job.get("trigger"):
                 try:
@@ -340,7 +371,14 @@ class Tasks:
             self.check_job(job)
             job["state"] = "running"
             self.save()
-            result = await asyncio.wait_for(self.execute({**job, "_anchor": anchor, "_live": job}), 90)
+            budget = 90
+            if job["action"] == "workflow":
+                for step in workflow.steps(job["value"], plan):
+                    if step["action"] == "wait":
+                        budget += int(step["value"])
+                    elif step["action"] == "wait_until":
+                        budget += 60
+            result = await asyncio.wait_for(self.execute({**job, "_anchor": anchor, "_live": job}), budget)
             self.finish(job, "completed", result)
         except PlanStopped:
             self.finish(job, "cancelled", "Stopped. Earlier actions may have run.")
@@ -392,10 +430,14 @@ class Tasks:
                         run = await workflow.applies(h, step, can_inspect)
                         result = f"{name.replace('_', ' ')} {match}".strip() + (" · yes" if run else " · no")
                         previous = None
-                    elif step["action"] == "require":
+                    elif step["action"] in ("require", "wait_until"):
                         # Scanning browser tabs can change focus. Do it once.
                         attempts = 1 if name.startswith("tab_") else 6
+                        if step["action"] == "wait_until":
+                            attempts = 120
+                            live["progress"] += f" · Waiting for {name.replace('_', ' ')}"
                         for attempt in range(attempts):
+                            can_inspect()
                             if await workflow.applies(h, step, can_inspect):
                                 break
                             if attempt == attempts - 1:
@@ -425,6 +467,34 @@ class Tasks:
                 if not live.get("private"):
                     live["reason"] = " / ".join(results)
             return " / ".join(results)
+        if action == "wait":
+            for remaining in range(int(value), 0, -1):
+                allowed()
+                live["progress"] = f"Waiting · {remaining} s left"
+                await asyncio.sleep(1)
+            allowed()
+            return f"Waited {value} s"
+        if action == "open_link":
+            return await asyncio.to_thread(browse.start, ["xdg-open", continuity.link(value)], allowed)
+        if action == "ensure_app":
+            condition = dict(when="app_open", match=value)
+            if not await workflow.applies(h, condition, allowed):
+                await self.execute({**job, "action": "launch"})
+                for _ in range(20):
+                    await asyncio.sleep(.25)
+                    if await workflow.applies(h, condition, allowed):
+                        break
+                else:
+                    raise ValueError("Launch requested but window did not appear")
+            allowed()
+            await browser(h, "focus", value, allowed)
+            for _ in range(8):
+                allowed()
+                if any(front and (workflow.matches(app, value) or workflow.matches(title, value))
+                       for title, app, _, front in await workflow.windows()):
+                    return "Window focused"
+                await asyncio.sleep(.15)
+            raise ValueError("Could not verify window focus")
         if action == "key":
             async with h.focus_lock:
                 await asyncio.to_thread(h.keyboard.open)
@@ -464,6 +534,13 @@ class Tasks:
             return await browser(h, action, value, allowed)
         async with h.lock:
             allowed()
+            if action == "match_level":
+                field, source = value.split("|")
+                state = (await asyncio.to_thread(Monitor().sample) if source == "battery"
+                         else await tools.read_controls(h))
+                if source not in state:
+                    raise ValueError(f"Cannot read {source}")
+                return await tools.adjust(h, field, str(min(100, max(int(field == "brightness"), state[source]))), allowed)
             if action in tools.MEDIA:
                 return await tools.playback(h, action, value, allowed)
             if action in LEVELS | tools.DELTAS | {"mute_on", "mute_off"}:

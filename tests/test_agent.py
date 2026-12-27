@@ -52,6 +52,58 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job["state"], expected, job["reason"])
         return job["reason"]
 
+    async def test_match_uses_updated_level_and_clamps(self):
+        await self.finish(self.submit(step("volume", "0"), step("match_level", "brightness|volume")))
+        self.assertEqual(self.levels["brightness"], 1)
+        self.levels["volume"] = 125
+        await self.finish(self.submit(step("match_level", "brightness|volume")))
+        self.assertEqual(self.levels["brightness"], 100)
+        del self.levels["volume"]
+        await self.finish(self.submit(step("match_level", "brightness|volume")), "failed")
+        self.assertEqual(self.controls.apply.call_count, 3)
+
+    async def test_stop_wait(self):
+        job = self.submit(step("wait_until", when="muted"), step("volume", "15"))
+        for _ in range(100):
+            if "Waiting" in job.get("progress", ""):
+                break
+            await asyncio.sleep(.01)
+        self.assertIn("Waiting", job["progress"])
+        self.tasks.cancel("a", job)
+        await self.finish(job, "cancelled")
+        self.controls.apply.assert_not_called()
+
+    async def test_focus_existing(self):
+        rows = [("Editor", "Code", "id", True)]
+        with patch("workflow.windows", return_value=rows), patch("tasks.browser") as focus, patch("tasks.launch") as launch:
+            await self.finish(self.submit(step("ensure_app", "Code")))
+            focus.assert_awaited_once()
+            launch.assert_not_called()
+
+    async def test_link_must_be_supplied(self):
+        url = "https://example.org/path?q=1"
+        with patch("browse.start", return_value="Opened") as start:
+            with self.assertRaises(ValueError):
+                self.submit(step("open_link", url))
+            self.tasks.submit("a", dict(op="add", action="open_link", value=url, confirmed=True, text="Open " + url))
+            await self.finish(self.tasks.jobs[0])
+            start.assert_called_once()
+            self.assertEqual(start.call_args.args[0], ["xdg-open", url])
+
+    async def test_preflight_all_steps(self):
+        for bad in [step("wait", "301"), step("match_level", "brightness|cpu"),
+                    step("open_link", "file:///etc"), step("wait_until", when="tab_open", match="work"),
+                    step("seek_seconds", "-1"), step("speed", "0")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.submit(step("volume", "15"), bad, step("mute_on"))
+        self.assertFalse(self.tasks.jobs)
+        self.controls.apply.assert_not_called()
+
+    async def test_wait_checks_focus_before_key(self):
+        with patch("events.active_window", side_effect=[("A", 1), ("B", 2)]):
+            await self.finish(self.submit(step("wait_until", when="unmuted"), step("key", "DOWN")), "failed")
+            self.host.keyboard.press.assert_not_called()
+
     async def test_filtered_catalog(self):
         with patch("events.battery_status", return_value=None):
             info = await self.tasks.capabilities("b")

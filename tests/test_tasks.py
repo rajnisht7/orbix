@@ -269,7 +269,7 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 self.workflow(first, invalid)
         with self.assertRaises(ValueError):
-            self.workflow(*([first] * 6))
+            self.workflow(*([first] * 11))
         self.assertFalse(self.tasks.jobs)
 
     async def test_window_condition_and_sequence(self):

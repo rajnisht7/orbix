@@ -63,9 +63,10 @@ Enable **Agent** on Linux. Type or dictate a task, review the proposed action an
 - “Check if YouTube is open. If missing, open it.”
 - “Check if YouTube is open in any browser, if yes close it, open it in incognito in Brave and search tmkoc.”
 - “If volume is above 50%, decrease volume by 15 then check muted.”
+- “Pause then seek to 1:23 then set playback speed to 1.75x then resume.”
 - “Launch Firefox then require app Firefox open then focus Firefox.”
 
-At review, the phone discovers the controls enabled for it. Combine up to five steps offline with **then**, or use OpenAI, Claude, Groq or Gemini for natural language. Linux checks conditions as each step runs. See [dynamic plans](docs/GUIDE.md#dynamic-plans) for examples and provider data sharing. The Linux host enforces your permissions and waits for scheduled events even if the phone disconnects.
+At review, the phone discovers the controls enabled for it. Combine up to ten steps offline with **then**, or use OpenAI, Claude, Groq or Gemini for natural language. Linux checks conditions as each step runs. See [dynamic plans](docs/GUIDE.md#dynamic-plans) for examples and provider data sharing. The Linux host enforces your permissions and waits for scheduled events even if the phone disconnects.
 
 <br clear="right">
 
