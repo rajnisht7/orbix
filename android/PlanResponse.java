@@ -28,7 +28,7 @@ final class PlanResponse {
         JSONTokener tokens = new JSONTokener(text);
         JSONObject plan = new JSONObject(tokens);
         if (tokens.nextClean() != 0) throw new JSONException("Expected one plan");
-        if (plan.has("inspect") || plan.length() == 0) return plan;
+        if (plan.has("inspect") || plan.has("observe") || plan.length() == 0) return plan;
         if (!plan.has("delay")) plan.put("delay", 0);
         if (plan.opt("delay") instanceof String && plan.getString("delay").matches("[0-9]{1,6}"))
             plan.put("delay", Integer.parseInt(plan.getString("delay")));

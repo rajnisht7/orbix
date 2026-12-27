@@ -462,10 +462,16 @@ final class Planner {
     }
 
     static JSONObject request(int provider, String model, String key, String input, JSONObject catalog) throws Exception {
+        return request(provider, model, key, input, catalog, null, "");
+    }
+
+    static JSONObject request(int provider, String model, String key, String input, JSONObject catalog,
+                              LiveTools live, String context) throws Exception {
+        if (catalog == null || !catalog.has("observations")) live = null;
         input = Spoken.clean(input);
         if (input.matches("(?i).*\\b(?:mat|nahi|nhi|don't|never|do not) (?:khol\\w*|kar\\w*|open|launch|close|shutdown|lock|restart|search|turn|press)\\b.*"))
             throw new IllegalArgumentException("Specify the action you want to run without a negation.");
-        JSONObject plan = generate(provider, model, key, input, catalog);
+        JSONObject plan = generate(provider, model, key, input, catalog, live, context);
         checkSchedule(input, plan);
         if (catalog != null) {
             checkCatalog(plan, catalog);
@@ -483,7 +489,12 @@ final class Planner {
             throw new IllegalArgumentException("The planner missed the end-of-media condition. Try again.");
     }
 
-    private static JSONObject generate(int provider, String model, String key, String input, JSONObject catalog) throws Exception {
+    private static JSONObject generate(int provider, String model, String key, String input, JSONObject catalog,
+                                       LiveTools live, String context) throws Exception {
+        if (!context.isEmpty()) {
+            if (provider == 0 || live == null) throw new IllegalArgumentException("Select a provider and update Linux first.");
+            return modelPlan(provider, model, key, input, catalog, live, context);
+        }
         boolean dynamic = catalog != null && catalog.has("tools");
         if (provider == 0 || reopen(TIMER.matcher(input).replaceFirst("")) != null)
             return checkPrivacy(input, local(input));
@@ -502,6 +513,15 @@ final class Planner {
         if (direct != null) return checkPrivacy(input, direct);
         JSONObject known = siteRequest(input);
         if (known != null) return known;
+        if (live != null && !key.isEmpty()) {
+            if (input.contains("://") || input.matches("(?i)(volume|brightness) [0-9]{1,3}|pause|play|mute|status|battery")
+                    || KEY.matcher(input).matches())
+                return checkPrivacy(input, local(input));
+            JSONObject simple = AgentPlan.simple(input);
+            if (simple != null && simple.optString("action").matches("speed|seek_seconds|match_level"))
+                return checkPrivacy(input, local(input));
+            return modelPlan(provider, model, key, input, catalog, live, "");
+        }
         if (dynamic && (BROWSER.matcher(input).find() || !Spoken.command(input).equals(input)
                 || input.matches("(?is).*\\b(?:then|phir|fir|aur|otherwise|wait until|speed|seek to|focus or launch)\\b.*")
                 || input.contains("://"))) {
@@ -514,18 +534,33 @@ final class Planner {
                 if (input.contains("://")) throw unsupported;
             }
         }
+        return modelPlan(provider, model, key, input, catalog, live, "");
+    }
+
+    private static JSONObject modelPlan(int provider, String model, String key, String input, JSONObject catalog,
+                                        LiveTools live, String context) throws Exception {
+        boolean dynamic = catalog != null && catalog.has("tools");
         if (!key.matches("[!-~]{8,512}") || model.isEmpty()) throw new IllegalArgumentException("Set an API key and model first.");
-        String feedback = "";
+        String feedback = live == null ? "" : LiveTools.instructions(catalog) + context;
         boolean inspected = false, corrected = false;
-        for (int round = 0; round < 3; round++) {
+        int limit = live == null ? 3 : 5;
+        for (int round = 0; round < limit; round++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            if (round == limit - 1 && live != null) feedback += " Final call. Return a plan or {}.";
             JSONObject response = post(provider, key, payload(provider, model, input, catalog, feedback));
             JSONObject candidate;
             try {
                 candidate = PlanResponse.read(provider, response);
+                if (candidate.has("observe")) {
+                    if (live == null || round == limit - 1) throw new IllegalArgumentException("Live check unavailable.");
+                    feedback += live.observe(candidate, catalog, input);
+                    continue;
+                }
                 if (candidate.has("inspect")) {
                     if (!dynamic || inspected) throw new IllegalArgumentException("Invalid state request.");
-                    JSONObject snapshot = AgentPlan.inspect(candidate, catalog);
-                    feedback += " Requested readings: " + snapshot + ". Return the plan now. No more inspection.";
+                    JSONObject snapshot = live == null ? AgentPlan.inspect(candidate, catalog)
+                            : live.readings(candidate, catalog);
+                    feedback += " Requested readings: " + snapshot + ". Do not request readings again.";
                     inspected = true;
                     continue;
                 }
@@ -541,6 +576,7 @@ final class Planner {
                         checkCatalog(candidate, catalog);
                         AgentPlan.checkIntent(input, candidate);
                         checkPrivacy(input, candidate);
+                        if (live != null) live.preflight(candidate, catalog, input);
                     }
                 }
             } catch (org.json.JSONException | IllegalArgumentException bad) {

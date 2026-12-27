@@ -294,7 +294,7 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(job["state"], "completed")
             self.assertEqual(self.host.keyboard.press.call_args.args[:2], ("T", 1))
 
-    async def test_launch_else_focus_observes_window_once(self):
+    async def test_launch_else_focus_uses_one_guard_and_verifies_focus(self):
         rows = [("A song title", "Spotify", "player", True)]
         missing = dict(when="app_missing", match="Spotify", action="launch", value="Spotify")
         present = dict(when="app_open", match="Spotify", action="focus", value="Spotify")
@@ -306,7 +306,7 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
                 job = self.workflow(missing, present)
                 await self.wait(job)
                 self.assertEqual(job["state"], "completed", job["reason"])
-                inspect.assert_awaited_once()
+                self.assertEqual(inspect.await_count, 2 if running else 1)
                 if running:
                     launch.assert_not_called()
                     windows.assert_awaited_with("player")

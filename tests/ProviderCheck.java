@@ -39,6 +39,71 @@ public class ProviderCheck {
         return new JSONObject().put("choices", new JSONArray().put(message)).toString();
     }
 
+    private static String responseFor(int provider, String json) throws Exception {
+        JSONArray parts = new JSONArray().put(new JSONObject().put("text", json));
+        if (provider == 2) return new JSONObject().put("content", parts).toString();
+        if (provider == 1) return new JSONObject().put("output", new JSONArray().put(
+                new JSONObject().put("type", "message").put("content", parts))).toString();
+        return answer(json);
+    }
+
+    private static void observe(String token) throws Exception {
+        JSONObject tools = new JSONObject().put("focus", "window").put("ensure_app", "app")
+                .put("volume", "percentage").put("browse", "browser|mode|kind|target");
+        JSONObject catalog = new JSONObject().put("tools", tools).put("actions", tools.names())
+                .put("conditions", new JSONArray().put("always")).put("maxSteps", 10)
+                .put("readings", new JSONObject().put("volume", 29)).put("triggers", new JSONArray())
+                .put("observations", new JSONArray().put("app").put("tab").put("browser"));
+        String app = "{\"observe\":{\"tool\":\"app\",\"target\":\"Firefox\"}}";
+        String tab = "{\"observe\":{\"tool\":\"tab\",\"target\":\"YouTube\"}}";
+        String plan = "{\"action\":\"ensure_app\",\"value\":\"Firefox\"}";
+        for (int provider = 1; provider <= 4; provider++) {
+            payloads.clear();
+            java.util.List<String> queries = new java.util.ArrayList<>();
+            LiveTools live = new LiveTools((tool, target) -> {
+                queries.add(tool);
+                return new JSONObject().put("volume", 46).put("installed", true).put("running", false)
+                        .put("title", "do-not-export").put("found", false);
+            });
+            for (String reply : new String[]{app, tab, "{\"inspect\":[\"volume\"]}",
+                    "{\"action\":\"focus\",\"value\":\"Firefox\"}", plan})
+                replies.add(responseFor(provider, reply));
+            String input = "Get Firefox ready for YouTube, starting it if necessary";
+            JSONObject result = Planner.request(provider, Planner.MODELS[provider], token, input, catalog, live, "");
+            assert result.getString("action").equals("ensure_app");
+            assert queries.equals(java.util.Arrays.asList("app", "tab", "readings"));
+            assert payloads.size() == 5 && replies.isEmpty();
+            assert payloads.get(4).contains("46") && payloads.get(4).contains("App not running");
+            for (String payload : payloads) assert !payload.contains("do-not-export") && !payload.contains(token);
+        }
+        LiveTools denied = new LiveTools((tool, target) -> { throw new AssertionError(tool); });
+        payloads.clear();
+        JSONObject local = Planner.request(3, Planner.MODELS[3], token, "volume 30", catalog, denied, "");
+        assert local.getString("value").equals("30") && payloads.isEmpty();
+        for (String invalid : new String[]{app, tab, "{\"observe\":{\"tool\":\"wifi\",\"target\":\"\"}}",
+                "{\"observe\":{\"tool\":\"shell\",\"target\":\"Firefox\"}}",
+                "{\"observe\":{\"tool\":\"tab\",\"target\":\"YouTube\"},\"action\":\"focus\"}"}) {
+            try {
+                denied.observe(new JSONObject(invalid), catalog, "Open YouTube private");
+                throw new AssertionError("Unexpected observation");
+            } catch (IllegalArgumentException expected) {}
+        }
+        LiveTools limited = new LiveTools((tool, target) -> new JSONObject().put("running", true));
+        for (String name : new String[]{"One", "Two", "Three", "Four", "One"}) {
+            try {
+                limited.observe(new JSONObject(app.replace("Firefox", name)), catalog, "One Two Three Four");
+                assert !name.equals("Four");
+            } catch (IllegalArgumentException expected) {
+                assert name.equals("One") || name.equals("Four");
+            }
+        }
+        payloads.clear();
+        replies.add(answer("{\"action\":\"volume\",\"value\":42}"));
+        JSONObject follow = Planner.request(3, Planner.MODELS[3], token, "Make it 42", catalog, denied,
+                " Previous successful action: volume 35");
+        assert follow.getString("value").equals("42") && payloads.get(0).contains("volume 35");
+    }
+
     private static void dynamic(String token) throws Exception {
         JSONObject readings = new JSONObject().put("volume", 37).put("brightness", 64).put("secret", "private-data");
         JSONObject tools = new JSONObject().put("brightness", "1..100").put("volume", "0..100")
@@ -252,6 +317,7 @@ public class ProviderCheck {
             }
         }
         dynamic(token);
+        observe(token);
         System.out.println("Provider endpoints, authentication, payloads, redirects and failures passed");
     }
 }

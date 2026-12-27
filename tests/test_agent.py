@@ -52,6 +52,31 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job["state"], expected, job["reason"])
         return job["reason"]
 
+    async def test_observations_follow_permissions(self):
+        self.assertEqual((await self.tasks.capabilities("b"))["observations"], [])
+        self.assertEqual(set((await self.tasks.capabilities("a"))["observations"]),
+                         {"app", "browser", "tab", "wifi", "bluetooth"})
+
+    async def test_recovery_only_before_dispatch(self):
+        with patch("tasks.installed", return_value=[]) as apps, patch("tasks.launch") as launch:
+            def submit():
+                self.tasks.submit("a", dict(op="add", confirmed=True, action="launch", value="Missing"))
+                return self.tasks.jobs[0]
+
+            job = submit()
+            await self.finish(job, "failed")
+            self.assertEqual(job["missing"], "app")
+            launch.assert_not_called()
+            job = self.submit(step("volume", "23"), step("launch", "Missing"))
+            await self.finish(job, "failed")
+            self.assertNotIn("missing", job)
+            apps.return_value = [("Missing", "id", "path")]
+            launch.side_effect = ValueError("Launch failed")
+            job = submit()
+            await self.finish(job, "failed")
+            self.assertNotIn("missing", job)
+            launch.assert_called_once()
+
     async def test_match_uses_updated_level_and_clamps(self):
         await self.finish(self.submit(step("volume", "0"), step("match_level", "brightness|volume")))
         self.assertEqual(self.levels["brightness"], 1)
@@ -77,7 +102,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         rows = [("Editor", "Code", "id", True)]
         with patch("workflow.windows", return_value=rows), patch("tasks.browser") as focus, patch("tasks.launch") as launch:
             await self.finish(self.submit(step("ensure_app", "Code")))
-            focus.assert_awaited_once()
+            focus.assert_not_awaited()
             launch.assert_not_called()
 
     async def test_link_must_be_supplied(self):

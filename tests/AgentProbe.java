@@ -69,7 +69,21 @@ public class AgentProbe implements Link.Listener {
     private void browser(Link link) throws Exception {
         link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
         JSONObject catalog = reply("capabilities").getJSONObject("catalog");
+        assert catalog.getJSONArray("observations").toString().contains("browser");
+        LiveTools live = new LiveTools((tool, target) -> {
+            link.send(new JSONObject().put("type", "automation").put("op", "observe")
+                    .put("serial", 71).put("tool", tool).put("target", target).toString());
+            JSONObject msg = reply("observe");
+            assert msg.getInt("serial") == 71;
+            return msg.getJSONObject("facts");
+        });
+        JSONObject call = new JSONObject().put("tool", "browser").put("target", "Brave");
         String request = "bhai brave me youtube kholna";
+        String evidence = live.observe(new JSONObject().put("observe", call), catalog, request);
+        assert evidence.contains("\"installed\":true") && !evidence.contains("/usr/bin");
+        JSONObject inspect = new JSONObject().put("inspect", new JSONArray().put("volume"));
+        JSONObject snapshot = live.readings(inspect, catalog);
+        assert snapshot.length() == 1 && snapshot.getInt("volume") == 45;
         JSONObject open = null;
         for (int provider = 0; provider < Planner.PROVIDERS.length; provider++) {
             open = Planner.request(provider, Planner.MODELS[provider], "", request, catalog);

@@ -10,6 +10,8 @@ import org.json.*;
 import java.util.*;
 import java.text.DateFormat;
 import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 final class Automation {
     private final Activity app;
@@ -27,6 +29,12 @@ final class Automation {
     private Dictation voice;
     private String page, editing = "", model = "", key = "";
     private String watching = "";
+    private CheckBox follow;
+    private Button alternative;
+    private String previous = "", pending = "", requestText = "", recovery = "";
+    private Thread planner;
+    private CompletableFuture<JSONObject> observation;
+    private int observationId;
     private int provider, generation, requestNumber;
     private boolean waiting;
     private int catalogRequest;
@@ -41,6 +49,9 @@ final class Automation {
 
     private void planning(boolean busy) {
         submit.setEnabled(!busy);
+        follow.setEnabled(!busy);
+        alternative.setEnabled(!busy);
+        input.setEnabled(!busy);
         mic.setEnabled(!busy);
         providerButton.setEnabled(!busy);
         historyButton.setEnabled(!busy);
@@ -144,6 +155,17 @@ final class Automation {
         mic = Ui.button(app, "", () -> voice.toggle());
         field.addView(mic, dp(48), dp(48));
         composer.addView(field);
+        follow = new CheckBox(app);
+        follow.setTextColor(Ui.MUTED);
+        follow.setSaveEnabled(false);
+        follow.setVisibility(View.GONE);
+        composer.addView(follow);
+        alternative = button(composer, "Find another way", () -> {
+            input.setText(requestText);
+            follow.setChecked(false);
+            review(recovery);
+        });
+        alternative.setVisibility(View.GONE);
         cancelEdit = button(composer, "Cancel edit", () -> edit(null));
         cancelEdit.setVisibility(View.GONE);
         submit = button(composer, "Review task", this::review);
@@ -210,6 +232,11 @@ final class Automation {
 
     void close() {
         generation++;
+        if (planner != null) planner.interrupt();
+        planner = null;
+        if (observation != null) observation.cancel(false);
+        observation = null;
+        previous = pending = requestText = recovery = "";
         watching = "";
         main.removeCallbacks(catalogTimeout);
         draft = null;
@@ -261,7 +288,9 @@ final class Automation {
     private void settings(int index) {
         LinearLayout box = column();
         label(box, "Your task and enabled controls go to " + Planner.PROVIDERS[index]
-                + ". It can request device levels, RAM, disk usage and playback status. Up to three calls per plan. Test sends one sample request. Calls may be billed. Your key stays in memory.", Ui.MUTED);
+                + ". It can check device readings and the status of named apps, regular tabs and connections. "
+                + "Up to five calls per plan. Follow-up shares the displayed action. Test sends one sample request. "
+                + "Calls may be billed. Your key stays in memory.", Ui.MUTED);
         EditText name = new EditText(app), secret = new EditText(app);
         name.setSingleLine();
         name.setText(index == provider ? model : Planner.MODELS[index]);
@@ -311,6 +340,12 @@ final class Automation {
     }
 
     private void setProvider(int index, String name, String secret) {
+        previous = pending = recovery = "";
+        catalogRequest = 0;
+        watching = "";
+        follow.setChecked(false);
+        follow.setVisibility(View.GONE);
+        alternative.setVisibility(View.GONE);
         provider = index;
         model = name;
         key = secret;
@@ -326,6 +361,8 @@ final class Automation {
 
     private void edit(JSONObject job) {
         historyMode(false);
+        alternative.setVisibility(View.GONE);
+        follow.setChecked(false);
         editing = job == null ? "" : job.optString("id");
         cancelEdit.setVisibility(job == null ? View.GONE : View.VISIBLE);
         input.setText(job == null ? "" : job.optString("text"));
@@ -334,8 +371,35 @@ final class Automation {
         if (job != null) status.setText("Edit the request. Delay starts again when confirmed.");
     }
 
+    private JSONObject observe(int session, String tool, String target) throws Exception {
+        CompletableFuture<JSONObject> reply = new CompletableFuture<>();
+        main.post(() -> {
+            if (session != generation || reply.isDone()) return;
+            observation = reply;
+            observationId = ++requestNumber;
+            status.setText("Checking " + tool + " on laptop…");
+            send.accept(",\"op\":\"observe\",\"serial\":" + observationId
+                    + ",\"tool\":" + JSONObject.quote(tool) + ",\"target\":" + JSONObject.quote(target));
+        });
+        try {
+            JSONObject message = reply.get(8, TimeUnit.SECONDS);
+            if (message.has("error")) throw new IllegalStateException("Laptop refused the check.");
+            return message.getJSONObject("facts");
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            throw new IllegalStateException("Laptop check timed out.");
+        } finally {
+            reply.cancel(false);
+        }
+    }
+
     private void review() {
+        review("");
+    }
+
+    private void review(String issue) {
         watching = "";
+        recovery = issue;
+        alternative.setVisibility(View.GONE);
         String text = input.getText().toString().trim();
         if (text.isEmpty() || text.length() > 480) {
             status.setText("Enter a task up to 480 characters.");
@@ -364,10 +428,16 @@ final class Automation {
         String target = editing, name = model, secret = key;
         String trackId = catalog.optString("trackId");
         catalog.remove("trackId");
+        String context = recovery.isEmpty() ? "" : " Previous attempt could not find a " + recovery
+                + ". No action ran. Check the target first, then propose a different route to the same goal.";
+        if (follow.isChecked() && !previous.isEmpty())
+            context += " Previous successful action (context only, do not repeat): " + JSONObject.quote(previous);
+        String background = context;
+        LiveTools live = new LiveTools((tool, arg) -> observe(session, tool, arg));
         status.setText("Planning…");
-        new Thread(() -> {
+        planner = new Thread(() -> {
             try {
-                JSONObject plan = Planner.request(selected, name, secret, text, catalog);
+                JSONObject plan = Planner.request(selected, name, secret, text, catalog, live, background);
                 main.post(() -> {
                     if (session != generation) return;
                     planning(false);
@@ -375,7 +445,7 @@ final class Automation {
                         status.setText("Request changed. Review again.");
                         return;
                     }
-                    status.setText("Check the action before confirming.");
+                    status.setText(live.summary().isEmpty() ? "Check the action before confirming." : live.summary());
                     confirm(target.isEmpty() ? "add" : "edit", target, text, plan.optString("action"),
                             plan.optString("value"), plan.optInt("delay"), plan.optString("trigger"), trackId);
                 });
@@ -383,13 +453,15 @@ final class Automation {
                 main.post(() -> {
                     if (session != generation) return;
                     planning(false);
-                    if (e instanceof java.net.SocketTimeoutException) status.setText("Provider timed out. No task was added.");
+                    if (e instanceof IllegalStateException) status.setText("Laptop check failed. Check permissions and reconnect.");
+                    else if (e instanceof java.net.SocketTimeoutException) status.setText("Provider timed out. No task was added.");
                     else if (e instanceof java.io.IOException) status.setText("Cannot reach the provider. Check your connection.");
                     else if (e instanceof org.json.JSONException) status.setText("Incomplete plan from the provider. Review again or change model.");
                     else status.setText(e instanceof IllegalArgumentException ? e.getMessage() : "Could not prepare this plan.");
                 });
             }
-        }, "Orbix planner").start();
+        }, "Orbix planner");
+        planner.start();
     }
 
     private void confirm(String op, String id, String text, String action, String value, int delay) {
@@ -422,8 +494,17 @@ final class Automation {
         child = new AlertDialog.Builder(app).setTitle("Confirm laptop action").setMessage(summary)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(radio ? "Apply" : id.isEmpty() ? "Add task" : "Update task", (d, w) -> {
+                    if (!radio) {
+                        requestText = text;
+                        pending = "";
+                        if (delay == 0 && trigger.isEmpty() && !value.contains("|private|")
+                                && action.matches("volume|brightness|speed|ensure_app|focus|launch|site|play|pause|mute_on|mute_off|browse")
+                                && (!action.equals("browse") || value.matches("[a-z]+[|]normal[|]site[|][a-z]+")))
+                            pending = Planner.describe(action, value);
+                    }
                     status.setText("Sending…");
                     send.accept(",\"op\":" + JSONObject.quote(op) + ",\"id\":" + JSONObject.quote(id)
+                            + ",\"serial\":" + catalogRequest
                             + ",\"action\":" + JSONObject.quote(action) + ",\"value\":" + JSONObject.quote(value)
                             + ",\"trigger\":" + JSONObject.quote(trigger)
                             + (trigger.equals("media_end") ? ",\"trackId\":" + JSONObject.quote(trackId) : "")
@@ -501,10 +582,19 @@ final class Automation {
     void receive(JSONObject msg) {
         if (dialog == null) return;
         String op = msg.optString("op");
+        if (op.equals("observe")) {
+            if (observation != null && msg.optInt("serial") == observationId) {
+                observation.complete(msg);
+                observation = null;
+                status.setText("Planning…");
+            }
+            return;
+        }
         if (op.equals("capabilities")) {
             prepare(msg);
             return;
         }
+        if ((op.equals("add") || op.equals("edit")) && msg.optInt("serial") != catalogRequest) return;
         boolean read = op.equals("history") || op.equals("wifi") || op.equals("bluetooth");
         if (read && msg.optInt("serial") != requestNumber) return;
         if (read && !msg.optBoolean("more")) waiting = false;
@@ -533,6 +623,16 @@ final class Automation {
                     checkResult(watching);
                 } else {
                     watching = "";
+                    previous = state.equals("completed") && provider != 0 ? pending : "";
+                    follow.setChecked(false);
+                    follow.setText("Follow up · " + previous);
+                    follow.setVisibility(previous.isEmpty() ? View.GONE : View.VISIBLE);
+                    String issue = msg.optString("missing");
+                    if (provider != 0 && state.equals("failed") && recovery.isEmpty()
+                            && issue.matches("window|app") && !requestText.isEmpty()) {
+                        recovery = issue;
+                        alternative.setVisibility(View.VISIBLE);
+                    }
                     status.setText(state.equals("pending") ? "Scheduled · See History for updates"
                             : state + " · " + msg.optString("reason"));
                 }

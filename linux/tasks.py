@@ -13,6 +13,7 @@ import events
 import browse
 import continuity
 import pages
+import observations
 import radios
 import workflow
 from controls import POWER
@@ -73,9 +74,15 @@ def plan(msg):
     return action, value, delay
 
 
+class MissingTarget(ValueError):
+    pass
+
+
 def choose(rows, name):
     exact = [r for r in rows if r[1].casefold() == name.casefold()]
     found = exact or [r for r in rows if name.casefold() in r[1].casefold()]
+    if not found:
+        raise MissingTarget("No unique match. Target not found.")
     if len(found) != 1:
         raise ValueError("No unique match. Check the app, tab or window name.")
     return found[0][0]
@@ -95,8 +102,15 @@ async def browser(host, action, value, allowed):
         # Some players show only the song title.
         apps = [row for row in rows if workflow.matches(row[2].removesuffix(" · Active"), value)]
         key = apps[0][0] if len(apps) == 1 else choose(rows, value)
+        uid, app = desktop.targets["windows"][key]
+        allowed()
         await request("focus", key)
-        return "Window selected"
+        for _ in range(8):
+            allowed()
+            if any(front and wid == uid and kind == app for _, kind, wid, front in await workflow.windows()):
+                return "Window selected"
+            await asyncio.sleep(.1)
+        raise ValueError("Could not verify window focus")
     if action in ("tab", "youtube_check", "youtube_if_open"):
         found = False
         incomplete = False
@@ -227,6 +241,7 @@ class Tasks:
                        playing=len(playing), timeline=bool(timeline), trackId=timeline.get("trackId", ""))
         if dynamic:
             catalog.update(tools.describe(actions, workflow.SITES, workflow.SHORTCUTS, battery is not None))
+            catalog["observations"] = observations.available(actions)
             catalog["readings"] = readings
         return catalog
 
@@ -380,6 +395,10 @@ class Tasks:
                         budget += 60
             result = await asyncio.wait_for(self.execute({**job, "_anchor": anchor, "_live": job}), budget)
             self.finish(job, "completed", result)
+        except MissingTarget as error:
+            if job["action"] in ("focus", "launch") and not job.get("trigger") and job["created"] == job["due"]:
+                job["missing"] = "window" if job["action"] == "focus" else "app"
+            self.finish(job, "failed", str(error))
         except PlanStopped:
             self.finish(job, "cancelled", "Stopped. Earlier actions may have run.")
         except ValueError as error:
@@ -487,14 +506,10 @@ class Tasks:
                 else:
                     raise ValueError("Launch requested but window did not appear")
             allowed()
-            await browser(h, "focus", value, allowed)
-            for _ in range(8):
-                allowed()
-                if any(front and (workflow.matches(app, value) or workflow.matches(title, value))
-                       for title, app, _, front in await workflow.windows()):
-                    return "Window focused"
-                await asyncio.sleep(.15)
-            raise ValueError("Could not verify window focus")
+            if any(front and workflow.matches(app, value)
+                   for _, app, _, front in await workflow.windows()):
+                return "Verified app already focused"
+            return await browser(h, "focus", value, allowed)
         if action == "key":
             async with h.focus_lock:
                 await asyncio.to_thread(h.keyboard.open)
@@ -506,7 +521,7 @@ class Tasks:
         if action == "close_site":
             return await pages.close_site(h, workflow.SITES[value], allowed)
         if action == "browse":
-            return await asyncio.to_thread(browse.launch, value, allowed)
+            return await pages.visit(value, allowed)
         if action == "site":
             await asyncio.to_thread(open_site, value)
             return "Sent " + value + " to browser"

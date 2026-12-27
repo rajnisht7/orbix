@@ -1,10 +1,12 @@
 """Resolve a browser selection against the live desktop."""
 import asyncio
 import re
+import subprocess
 from urllib.parse import urlsplit
 
+import browse
 import tabs
-from desktop import Desktop
+from desktop import BROWSER, Desktop
 from windows import windows
 
 
@@ -80,3 +82,43 @@ async def close_site(host, site, allowed):
                        for name, kind, uid, _ in rows):
                 return "Close requested and page changed"
     raise ValueError("Could not confirm tab change. No retry")
+
+
+async def current_page(browser, address, allowed):
+    async def check():
+        allowed()
+        rows = await windows()
+        expected = {"edge": r"msedge|microsoft-edge", "chrome": r"chrome"}.get(browser, browser)
+        for title, app, uid, front in rows:
+            if not front or not BROWSER.search(app) or not re.search(expected, app, re.I):
+                continue
+            if tabs.PRIVATE.search(title) or sum(row[0] == title for row in rows) != 1:
+                return False
+            if await tabs.query(title, "url", allowed) != address:
+                return False
+            allowed()
+            return await caption((uid, app, None)) == title
+        return False
+
+    try:
+        return await asyncio.wait_for(check(), .4)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        allowed()
+        return False
+
+
+async def visit(value, allowed):
+    browser, mode, address = browse.parse(value)
+    if mode == "private":
+        return await asyncio.to_thread(browse.launch, value, allowed)
+    if address != "about:blank" and await current_page(browser, address, allowed):
+        return "Verified page already active"
+    allowed()
+    result = await asyncio.to_thread(browse.launch, value, allowed)
+    if address != "about:blank":
+        for delay in (.08, .25, .45):
+            await asyncio.sleep(delay)
+            allowed()
+            if await current_page(browser, address, allowed):
+                return "Verified active page"
+    return result + ". Page not verified"

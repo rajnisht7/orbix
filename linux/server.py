@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import continuity
+import observations
 from clipboard_sync import Clipboard
 from controls import POWER
 from tasks import Tasks
@@ -343,6 +344,14 @@ class Host:
                 return
             if op == "capabilities":
                 reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
+            elif op == "observe":
+                tool = msg.get("tool")
+                if tool == "readings":
+                    reply["facts"] = (await self.tasks.capabilities(digest))["readings"]
+                else:
+                    reply["facts"] = await observations.observe(self.tasks, digest, tool, msg.get("target"), writer)
+                if writer.is_closing():
+                    return
             elif op in ("wifi", "bluetooth"):
                 if digest not in self.network:
                     raise ValueError("Enable Connections for this phone on Linux")
@@ -354,6 +363,8 @@ class Host:
                 item = next((j for j in self.tasks.history(digest) if j["id"] == msg.get("id")), None)
                 if not item:
                     raise ValueError("Task unavailable")
+                if item.get("missing"):
+                    reply["missing"] = item["missing"]
                 reply.update(id=item["id"], state=item["state"], reason=item["reason"],
                              progress=item.get("progress", ""))
             elif op == "history":
