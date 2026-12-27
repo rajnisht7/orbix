@@ -58,6 +58,8 @@ Use the chat menu to start, reopen or delete conversations. Type or dictate foll
 
 Enable **Agent** on Linux. Choose a tool-capable model on Android for chat, or keep **On device** for offline commands. Routine actions run directly by default. Turn off **Run routine actions directly** for a preview every time. Power, network changes and scheduled tasks always require confirmation. Use **History** to edit pending tasks and check results.
 
+Try “Open a Brave incognito window”, then “Close it” in the same chat. A managed private window stays linked to that chat even when another app has focus. With **Apps & keyboard** enabled, chat can also propose window actions, keyboard shortcuts and relative mouse input. Review the target before confirming. See the [agent guide](docs/GUIDE.md#agent) for permissions and browser support.
+
 - “Lock screen after 15 minutes.”
 - “When the song ends press Down.”
 - “Check if YouTube is open. If missing, open it.”

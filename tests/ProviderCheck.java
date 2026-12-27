@@ -62,6 +62,51 @@ public class ProviderCheck {
                 .put("type", "text").put("text", text))).toString();
     }
 
+    private static void controls(String token) throws Exception {
+        for (Object value : new Object[]{"brave|private|home", "brave|incognito|home|",
+                new JSONObject("{browser:'brave',mode:'private',kind:'home'}")})
+            assert PlanResponse.browserValue(value).equals("brave|private|home|-");
+        JSONObject catalog = new JSONObject("{tools:{private_window:['close','focus','back','forward','reload'],"
+                + "hotkey:'shortcut',scroll:'ticks',click:['left','right'],close_window:'app',move_pointer:'x,y',"
+                + "clipboard_sync:['on','off'],volume:'percent',lock:'none'},phone:['keyboard','screen_mirror'],"
+                + "conditions:['always'],observations:[],readings:{},maxSteps:10}");
+        catalog.put("actions", catalog.getJSONObject("tools").names());
+        LiveTools live = new LiveTools((name, target) -> {throw new AssertionError(name);});
+        for (int p = 1; p <= 4; p++) {
+            AgentChat chat = new AgentChat();
+            chat.bind("brave|private");
+            payloads.clear();
+            for (String call : new String[]{tool(p, "private_window", "{operation:'close'}"),
+                    tool(p, "run", "{steps:[{action:'close_window',value:'active'}]}"),
+                    tool(p, "run", "{steps:[{action:'hotkey',value:'alt+f4'}]}")}) {
+                replies.add(call);
+                JSONObject plan = chat.send(p, "test", token, "uko close karo", catalog, live);
+                assert plan.getString("action").equals("private_window") && plan.getString("value").equals("close");
+                assert !AgentChat.routine(plan);
+            }
+            assert payloads.get(0).contains("private_window") && payloads.get(0).contains("brave|private");
+            replies.add(tool(p, "run", "{steps:[{action:'click',value:'left'}]}"));
+            replies.add(say(p, "Cannot target safely"));
+            assert chat.send(p, "test", token, "click", catalog, live).has("reply");
+            chat.clear();
+            replies.add(tool(p, "phone", "{control:'screen_mirror'}"));
+            assert chat.send(p, "test", token, "mirror the laptop", catalog, live).getString("phone").equals("screen_mirror");
+            replies.add(tool(p, "phone", "{control:'start_phone_webcam'}"));
+            replies.add(say(p, "Unavailable"));
+            assert chat.send(p, "test", token, "start webcam", catalog, live).has("reply");
+            replies.add(tool(p, "run", "{steps:[{action:'volume',value:32}],recheck:true}"));
+            assert chat.send(p, "test", token, "set volume and check", catalog, live).getBoolean("recheck");
+            replies.add(tool(p, "run", "{steps:[{action:'volume',value:32},{action:'lock'}],recheck:true}"));
+            replies.add(say(p, "Stopped"));
+            assert chat.send(p, "test", token, "adjust volume then lock", catalog, live).has("reply");
+            assert payloads.get(payloads.size() - 1).contains("last stage");
+            replies.add(tool(p, "run", "{steps:[{action:'move_pointer',value:'80,-20'},"
+                    + "{action:'click',value:'left'},{action:'hotkey',value:'CTRL+S'},{action:'scroll',value:'-2'}]}"));
+            JSONObject plan = chat.send(p, "test", token, "Move, click, save and scroll", catalog, live);
+            assert plan.getString("action").equals("workflow") && !AgentChat.routine(plan);
+        }
+    }
+
     private static void chat(String token) throws Exception {
         JSONObject catalog = new JSONObject("{tools:{volume:'percent',browse:'browser',focus:'name',tab:'title'},"
                 + "actions:['volume','browse','focus','tab'],conditions:['always','app_open','app_missing'],"
@@ -441,6 +486,7 @@ public class ProviderCheck {
         dynamic(token);
         observe(token);
         chat(token);
+        controls(token);
         System.out.println("Provider endpoints, authentication, payloads, redirects and failures passed");
     }
 }

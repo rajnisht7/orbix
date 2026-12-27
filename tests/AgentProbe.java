@@ -119,6 +119,24 @@ public class AgentProbe implements Link.Listener {
         throw new AssertionError("Browser task timed out");
     }
 
+    private void privateWindow(Link link) throws Exception {
+        String thread = "a".repeat(32);
+        JSONObject request = new JSONObject().put("type", "automation").put("op", "capabilities").put("chat", true);
+        link.send(request.put("thread", "b".repeat(32)).toString());
+        assert !reply("capabilities").getJSONObject("catalog").getJSONObject("tools").has("private_window");
+        link.send(request.put("thread", thread).toString());
+        JSONObject catalog = reply("capabilities").getJSONObject("catalog");
+        assert catalog.getJSONObject("tools").has("private_window");
+        JSONObject args = new JSONObject("{steps:[{action:'hotkey',value:'Alt + F4'}]}");
+        JSONObject close = AgentChat.continueIn("brave|private", args, catalog, "uko close karo");
+        assert close.getString("action").equals("private_window");
+        link.send(close.put("type", "automation").put("op", "add").put("text", "uko close karo")
+                .put("confirmed", true).put("thread", thread).put("resume", true).toString());
+        awaitBrowser(link, reply("add").getString("id"));
+        link.send(request.toString());
+        assert !reply("capabilities").getJSONObject("catalog").getJSONObject("tools").has("private_window");
+    }
+
     private void playback(Link link) throws Exception {
         link.send(new JSONObject().put("type", "media").put("key", "info").toString());
         JSONObject info = messages.poll(5, TimeUnit.SECONDS);
@@ -156,6 +174,7 @@ public class AgentProbe implements Link.Listener {
             probe.exercise(link);
             probe.handoff(link);
             probe.browser(link);
+            probe.privateWindow(link);
             probe.playback(link);
         } finally {
             link.shutdown();

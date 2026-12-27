@@ -357,6 +357,10 @@ class Host:
                     reply["catalog"] = dict(catalog, permissions=permissions)
                     if permissions["agent"] and permissions["appsAndKeyboard"]:
                         reply["catalog"]["privateTabs"] = True
+                        thread = msg.get("thread")
+                        if isinstance(thread, str) and self.tasks.private_tabs.available(digest, thread):
+                            catalog["actions"].append("private_window")
+                            catalog["tools"]["private_window"] = ["close", "focus", "reload", "back", "forward"]
                 else:
                     reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
             elif op == "endChat":

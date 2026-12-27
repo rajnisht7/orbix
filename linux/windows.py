@@ -91,6 +91,9 @@ def properties(*args):
 def xprop_rows(active):
     listing = properties("-root", "_NET_CLIENT_LIST")
     if "#" not in listing:
+        # Xfwm removes the list after its last window closes.
+        if active == 0 and re.search(r"\b_NET_CLIENT_LIST\b", properties("-root", "_NET_SUPPORTED")):
+            return []
         raise OSError("Window manager has no client list")
     rows = []
     for uid in re.findall(r"0x[0-9a-fA-F]+", listing.partition("#")[2]):
@@ -121,8 +124,10 @@ def x11(target=""):
     active = None
     try:
         value = subprocess.check_output(["xprop", "-root", "_NET_ACTIVE_WINDOW"], text=True, timeout=1)
-        active = int(value.split()[-1], 16)
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        match = re.search(r"0x[0-9a-fA-F]+", value)
+        if match:
+            active = int(match[0], 16)
+    except (OSError, subprocess.SubprocessError):
         pass
     rows = []
     for line in output.splitlines():

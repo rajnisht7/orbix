@@ -85,6 +85,24 @@ final class Streams {
         else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
+    void addControls(java.util.Map<String, Runnable> actions) {
+        if (address == null || pending >= 0) return;
+        String[] names = {"laptop_audio", "phone_microphone", "phone_webcam"};
+        for (int i = 0; i < names.length; i++) {
+            int slot = i;
+            boolean running = active(slot);
+            actions.put((running ? "stop_" : "start_") + names[slot], () -> {
+                if (address == null || pending >= 0) return;
+                show();
+                if (active(slot) == running) toggle(slot);
+            });
+        }
+    }
+
+    private boolean active(int slot) {
+        return slot == 0 ? LaptopAudio.status() != null : active[slot] != null;
+    }
+
     private void toggle(int slot) {
         if (slot == 0) {
             if (LaptopAudio.status() != null) LaptopAudio.stop(activity);

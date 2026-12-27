@@ -15,7 +15,7 @@ final class Planner {
     private static final String[] ENDPOINTS = {"", "https://api.openai.com/v1/responses",
             "https://api.anthropic.com/v1/messages", "https://api.groq.com/openai/v1/chat/completions",
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"};
-    private static final String ACTIONS = "lock suspend shutdown restart wifi_on wifi_off wifi_switch "
+    private static final String ACTIONS = "private_window close_window hotkey move_pointer click scroll clipboard_sync lock suspend shutdown restart wifi_on wifi_off wifi_switch "
             + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
             + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing close_site site shortcut browse key "
             + "volume_by brightness_by mute_on mute_off play pause seek_percent speed seek_seconds match_level wait ensure_app open_link";
@@ -194,7 +194,7 @@ final class Planner {
                 String[] parts = browserParts(step.getString("value"));
                 if (!parts[1].equals("private") || (!browser.isEmpty() && !browser.equals(parts[0]))) break;
                 found = true;
-            } else if (contains("site ensure_app open_link launch focus tab web_search youtube_search youtube_if_open youtube_check shortcut", action)) {
+            } else if (contains("site ensure_app open_link launch focus tab web_search youtube_search youtube_if_open youtube_check shortcut hotkey close_window move_pointer click scroll key", action)) {
                 throw new IllegalArgumentException("Private window required. Name one browser and your search.");
             }
             if (i == items.length() - 1 && found) return plan;
@@ -249,6 +249,8 @@ final class Planner {
     }
 
     static String describe(String action, String value) {
+        if (action.equals("private_window")) return "Private window · " + value;
+        if (action.equals("hotkey")) return "Press " + value;
         if (action.equals("browse")) return browserLabel(value);
         if (action.equals("speed")) return "Playback speed " + value + "×";
         if (action.equals("seek_seconds")) return "Seek to " + Timeline.label(Long.parseLong(value) * 1000);
@@ -359,7 +361,16 @@ final class Planner {
         }
         if (action.equals("seek_percent") && !v.matches("[1-9]?[0-9]"))
             throw new IllegalArgumentException("Seek from 0 to 99 percent.");
-        boolean target = Arrays.asList("speed", "match_level", "open_link", "ensure_app", "wait", "seek_seconds", "volume_by", "brightness_by", "seek_percent", "key", "browse", "close_site", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
+        if (action.equals("hotkey")) {
+            v = v.toUpperCase(Locale.ROOT).replace(" ", "");
+            if (!v.matches("(?:(?:CTRL|SHIFT|META|ALT)[+]){0,4}[A-Z0-9]{1,16}"))
+                throw new IllegalArgumentException("Use a keyboard shortcut like CTRL+SHIFT+T.");
+        }
+        if (action.equals("move_pointer") && !v.matches("-?[0-9]{1,4},-?[0-9]{1,4}"))
+            throw new IllegalArgumentException("Use relative x,y movement.");
+        if (action.equals("scroll") && !v.matches("[+-]?(?:10|[1-9])"))
+            throw new IllegalArgumentException("Choose one to ten wheel ticks.");
+        boolean target = Arrays.asList("private_window", "close_window", "hotkey", "move_pointer", "click", "scroll", "clipboard_sync", "speed", "match_level", "open_link", "ensure_app", "wait", "seek_seconds", "volume_by", "brightness_by", "seek_percent", "key", "browse", "close_site", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
                 "youtube_if_open", "web_search", "volume", "brightness").contains(action);
         if (target == v.isEmpty() || v.length() > 160 || v.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
             throw new IllegalArgumentException("Check the task target.");

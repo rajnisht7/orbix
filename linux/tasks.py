@@ -12,6 +12,7 @@ import agent as tools
 import events
 import browse
 import continuity
+import desktop_actions
 import observations
 import pages
 import private_tab
@@ -24,10 +25,10 @@ from media import COMMANDS
 from monitor import Monitor
 
 RADIOS = {"wifi_on", "wifi_off", "wifi_switch", "bluetooth_on", "bluetooth_off", "bluetooth_connect"}
-APPS = {"ensure_app", "open_link", "close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
-TEXT = {"wifi_switch", "bluetooth_connect"} | (APPS - {"youtube_check"})
+APPS = set(desktop_actions.INPUTS) | {"private_window", "ensure_app", "open_link", "close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
+TEXT = {"clipboard_sync", "wifi_switch", "bluetooth_connect"} | (APPS - {"youtube_check"})
 LEVELS = tools.LEVELS
-ACTIONS = tools.ACTIONS | RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
+ACTIONS = {"clipboard_sync"} | tools.ACTIONS | RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
 
 
 def plan(msg):
@@ -44,6 +45,12 @@ def plan(msg):
     value = value.strip()
     if action == "key" and value not in events.KEYS:
         raise ValueError("Unsupported navigation key")
+    if action in desktop_actions.INPUTS:
+        desktop_actions.validate(action, value)
+    if action == "private_window" and value not in ("close", "focus", "reload", "back", "forward"):
+        raise ValueError("Unknown private window control")
+    if action == "clipboard_sync" and value not in ("on", "off"):
+        raise ValueError("Choose on or off")
     if action == "open_link":
         continuity.link(value)
     if action == "browse":
@@ -206,6 +213,8 @@ class Tasks:
             raise ValueError("Enable Connections on Linux")
         if action in POWER and owner not in h.power:
             raise ValueError("Enable Power controls on Linux")
+        if action == "clipboard_sync" and owner not in getattr(h, "sharing", ()):
+            raise ValueError("Enable Clipboard on Linux")
         if action in APPS and owner not in h.apps:
             raise ValueError("Enable Apps & keyboard on Linux")
 
@@ -238,6 +247,8 @@ class Tasks:
             self.check(owner, "system_status", True)
         actions = []
         for action in sorted(ACTIONS if dynamic else ACTIONS - tools.ACTIONS):
+            if action == "private_window":
+                continue
             try:
                 self.check(owner, action, True)
             except ValueError:
@@ -287,6 +298,10 @@ class Tasks:
                 if step["action"] == "browse" and browse.parse(step["value"])[1] == "private":
                     private = True
                 self.check_step(owner, step)
+        if any(s["action"] == "private_window" for s in steps):
+            if action != "private_window" or msg.get("resume") is not True or "thread" not in msg:
+                raise ValueError("Use one private window action for this chat")
+            private = True
         text = msg.get("text", "")
         if not isinstance(text, str) or len(text) > 480:
             raise ValueError("Shorten the task description")
@@ -312,7 +327,7 @@ class Tasks:
             thread = msg.get("thread")
             if (not isinstance(thread, str) or not re.fullmatch("[0-9a-f]{32}", thread)
                     or type(msg.get("resume")) is not bool or not private or delay or event
-                    or sum(s["action"] == "browse" for s in steps) != 1):
+                    or sum(s["action"] in ("browse", "private_window") for s in steps) != 1):
                 raise ValueError("Invalid private conversation")
             job.update(thread=thread, resume=msg["resume"])
         if private:
@@ -526,6 +541,15 @@ class Tasks:
                    for _, app, _, front in await workflow.windows()):
                 return "Verified app already focused"
             return await browser(h, "focus", value, allowed)
+        if action == "private_window":
+            return await self.private_tabs.control(owner, job["thread"], value, allowed)
+        if action in desktop_actions.INPUTS:
+            return await desktop_actions.execute(h, action, value, allowed)
+        if action == "clipboard_sync":
+            h.set_sync(owner, value == "on")
+            if (owner in h.syncing) != (value == "on"):
+                raise ValueError("Could not verify clipboard sync")
+            return "Clipboard sync " + value
         if action == "key":
             async with h.focus_lock:
                 await asyncio.to_thread(h.keyboard.open)

@@ -64,6 +64,8 @@ final class PlanResponse {
         if (raw instanceof JSONObject) {
             JSONObject args = (JSONObject)raw;
             String[] fields = {"browser", "mode", "kind", "target"};
+            if (!args.has("target") && "home".equalsIgnoreCase(args.optString("kind")))
+                args = new JSONObject(args.toString()).put("target", "-");
             if (args.length() != fields.length) throw new JSONException("Unexpected browser fields");
             parts = new String[4];
             for (int i = 0; i < fields.length; i++) {
@@ -75,12 +77,15 @@ final class PlanResponse {
         } else {
             if (!(raw instanceof String)) throw new JSONException("Invalid browser request");
             parts = raw.toString().split("\\|", 4);
+            if (parts.length == 3 && parts[2].trim().equalsIgnoreCase("home"))
+                parts = new String[]{parts[0], parts[1], "home", "-"};
             if (parts.length != 4) throw new IllegalArgumentException("The model missed a browser field. Specify browser, window mode and destination.");
         }
         for (int i = 0; i < 3; i++) parts[i] = parts[i].trim().toLowerCase(Locale.ROOT);
         if (parts[1].matches("incognito|inprivate")) parts[1] = "private";
         if (parts[1].equals("regular")) parts[1] = "normal";
         parts[3] = parts[3].trim();
+        if (parts[2].equals("home") && parts[3].isEmpty()) parts[3] = "-";
         if (parts[2].equals("site")) {
             String name = BrowserIntent.site(parts[3]);
             if (name != null) parts[3] = name;

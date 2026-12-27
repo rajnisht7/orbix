@@ -10,6 +10,10 @@ Android stores regular conversations in app-private preferences, separated by la
 
 Cloud chat shares messages, up to six recent exchanges, the enabled tool catalog and permission flags with your chosen provider. The model can request selected readings and status flags for named targets. Full app and tab lists stay local. Treat model output as fallible. Turn off **Run routine actions directly** to require review for every task. Linux checks permissions independently. Speech recognition may use a network service. Use typed offline commands to avoid these services. Rotate credentials exposed in chat, logs or Git history.
 
+With Agent and Apps & keyboard enabled, a model can propose shortcuts, mouse input and closing windows. Check the full preview and active window before confirming. Focus and pointer position can change after verification. A shortcut or click can change data. Screen pixels stay outside the chat. Closing a managed private window closes the dedicated browser process for that phone and conversation, including any extra tabs there.
+
+Approved follow-up stages can share summaries of completed actions and fresh readings with the provider. Starting a stream from chat still requires phone confirmation and the usual system permissions and Linux approvals. Clipboard sync requires Clipboard access.
+
 ## Saved approvals
 
 Auto-approval is off by default. A Linux user can trust a paired phone for reconnect, laptop audio, phone microphone, phone webcam and screen sharing. The choices in approvals.json persist across restarts and apply in the background. A holder of that phone credential can start approved sessions without a new prompt. Mirror control is a separate choice. Reopen Orbix to see sessions and stop them. Unpair a lost phone on Linux.

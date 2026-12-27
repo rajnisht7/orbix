@@ -19,7 +19,8 @@ final class Automation {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<JSONObject> jobs = new ArrayList<>();
     private final List<JSONArray> devices = new ArrayList<>();
-    private AlertDialog dialog, child;
+    private Dialog dialog;
+    private AlertDialog child;
     private LinearLayout list;
     private TextView status, heading;
     private EditText input;
@@ -34,9 +35,10 @@ final class Automation {
     private LinearLayout bubbles;
     private CheckBox direct;
     private ChatBook book;
-    private Button menu;
+    private Button menu, privateControls;
     private Dialog drawer;
-    private boolean privateTabs;
+    private boolean privateTabs, closingPrivate, recheck;
+    private final List<String> stages = new ArrayList<>();
     private String requestText = "", pending = "";
     private boolean sending;
     private final Runnable sendTimeout = () -> {
@@ -160,6 +162,7 @@ final class Automation {
 
     private void restore() {
         chat.clear();
+        privateControls = null;
         bubbles.removeAllViews();
         input.setText("");
         editing = "";
@@ -357,15 +360,26 @@ final class Automation {
         scroll.addView(list);
         if (agent) body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         else body.addView(scroll);
-        AlertDialog.Builder builder = new AlertDialog.Builder(app).setView(body);
-        if (!agent) builder.setTitle("Connections").setNegativeButton("Close", null);
-        dialog = builder.show();
         if (agent) {
+            dialog = new Dialog(app, android.R.style.Theme_Material_NoActionBar);
             Window window = dialog.getWindow();
-            window.setBackgroundDrawableResource(android.R.color.transparent);
-            body.setBackgroundColor(Ui.BG);
-            window.setLayout(-1, -1);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            body.setBackgroundColor(Ui.BG);
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                body.setOnApplyWindowInsetsListener((view, insets) -> {
+                    android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                            | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
+                    view.setPadding(dp(16) + safe.left, dp(8) + safe.top, dp(16) + safe.right, dp(8) + safe.bottom);
+                    return insets;
+                });
+            }
+            dialog.setContentView(body, new ViewGroup.LayoutParams(-1, -1));
+            dialog.show();
+            window.setLayout(-1, -1);
+        } else {
+            dialog = new AlertDialog.Builder(app).setTitle("Connections").setView(body)
+                    .setNegativeButton("Close", null).show();
         }
         dialog.setOnDismissListener(d -> { if (dialog == d) close(); });
         if (agent) {
@@ -392,7 +406,7 @@ final class Automation {
         voice = null;
         showHistory = false;
         main.removeCallbacks(refresh);
-        AlertDialog old = dialog;
+        Dialog old = dialog;
         dialog = null;
         if (transcript != null) transcript.removeCallbacks(scrollEnd);
         if (drawer != null) drawer.dismiss();
@@ -440,7 +454,7 @@ final class Automation {
         LinearLayout box = column();
         label(box, Planner.PROVIDERS[index] + " receives your message, up to six recent turns, enabled tools, "
                 + "permission flags and requested device checks. Use a model with tool calling. Routine actions "
-                + "run directly unless disabled. Up to five calls per message. The test makes one call. "
+                + "run directly unless disabled. Up to three stages with five calls each. The test makes one call. "
                 + "Charges may apply. Keys stay in memory.", Ui.MUTED);
         EditText name = new EditText(app), secret = new EditText(app);
         name.setSingleLine();
@@ -541,7 +555,58 @@ final class Automation {
         }
     }
 
+    private Map<String, Runnable> phoneActions(JSONObject permissions) {
+        Map<String, Runnable> actions = new LinkedHashMap<>();
+        if (!(app instanceof Remote) || permissions == null || !permissions.optBoolean("agent")) return actions;
+        Remote remote = (Remote) app;
+        remote.addControls(actions, permissions);
+        actions.put("task_history", () -> historyMode(true));
+        return actions;
+    }
+
+    private void phoneRequest(String name, String text, Runnable action) {
+        if (action == null || !editing.isEmpty()) {
+            status.setText("Use an available phone action outside task editing.");
+            return;
+        }
+        String label = name.replace('_', ' ');
+        child = new AlertDialog.Builder(app).setTitle("Confirm phone action").setMessage(label)
+                .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, w) -> {
+                    book.remember(text, "Requested " + label, "Requested " + label);
+                    input.setText("");
+                    if (!name.equals("task_history")) close();
+                    action.run();
+                }).show();
+    }
+
+    private void offerPrivateControls(JSONObject catalog) {
+        if (book.route.isEmpty() || !editing.isEmpty()) return;
+        JSONObject tools = catalog.optJSONObject("tools");
+        JSONArray options = tools == null ? null : tools.optJSONArray("private_window");
+        if (options == null || options.length() == 0) return;
+        String[] choices = new String[options.length()];
+        for (int i = 0; i < choices.length; i++) choices[i] = options.optString(i);
+        String thread = book.id;
+        privateControls = button(bubbles, "Private window controls", () -> {
+            if (!submit.isEnabled() || !watching.isEmpty() || !thread.equals(book.id) || book.route.isEmpty()) return;
+            if (input.length() != 0 || !editing.isEmpty()) {
+                status.setText("Finish your draft first.");
+                return;
+            }
+            child = new AlertDialog.Builder(app).setTitle("This chat's private window")
+                    .setItems(choices, (dialog, index) -> confirm("add", "", "Private window",
+                            "private_window", choices[index], 0)).setNegativeButton("Cancel", null).show();
+        });
+        Ui.tint(privateControls, Ui.PANEL, Ui.MINT);
+    }
+
     private void review() {
+        stages.clear();
+        nextStage();
+    }
+
+    private void nextStage() {
+        recheck = false;
         main.removeCallbacks(sendTimeout);
         watching = "";
         String text = input.getText().toString().trim();
@@ -549,13 +614,18 @@ final class Automation {
             status.setText("Enter a task up to 480 characters.");
             return;
         }
+        if (privateControls != null) {
+            bubbles.removeView(privateControls);
+            privateControls = null;
+        }
         planning(true);
         draft = text;
-        if (provider != 0) bubble(text, true);
+        if (provider != 0 && stages.isEmpty()) bubble(text, true);
         catalogRequest = ++requestNumber;
         status.setText("Checking laptop…");
         main.postDelayed(catalogTimeout, 10000);
-        send.accept(",\"op\":\"capabilities\",\"dynamic\":true,\"chat\":" + (provider != 0) + ",\"serial\":" + catalogRequest);
+        send.accept(",\"op\":\"capabilities\",\"dynamic\":true,\"chat\":" + (provider != 0)
+                + (provider == 0 ? "" : ",\"thread\":" + JSONObject.quote(book.id)) + ",\"serial\":" + catalogRequest);
     }
 
     private void prepare(JSONObject msg) {
@@ -571,6 +641,7 @@ final class Automation {
         }
         int session = generation, selected = provider;
         String target = editing, name = model, secret = key;
+        Map<String, Runnable> phone = phoneActions(catalog.optJSONObject("permissions"));
         privateTabs = catalog.optBoolean("privateTabs");
         String trackId = catalog.optString("trackId");
         catalog.remove("trackId");
@@ -580,6 +651,8 @@ final class Automation {
                 permissions.put(permission, app.checkSelfPermission("android.permission." + permission) == 0);
             try {
                 catalog.put("android", new JSONObject(permissions));
+                if (!phone.isEmpty() && target.isEmpty()) catalog.put("phone", new JSONArray(phone.keySet()));
+                if (!stages.isEmpty()) catalog.put("progress", new JSONArray(stages));
             } catch (JSONException error) {
                 planning(false);
                 status.setText("Cannot read permissions.");
@@ -600,9 +673,15 @@ final class Automation {
                         return;
                     }
                     status.setText(live.summary());
+                    if (plan.has("phone")) {
+                        String control = plan.optString("phone");
+                        phoneRequest(control, text, phone.get(control));
+                        return;
+                    }
                     if (plan.has("reply")) {
                         String reply = plan.optString("reply");
                         bubble(reply, false);
+                        offerPrivateControls(catalog);
                         status.setText(live.summary().isEmpty() ? "Chat reply · No task sent" : live.summary() + " · No task sent");
                         book.remember(text, reply, reply);
                         if (book.route.isEmpty()) chat.remember(text, reply);
@@ -612,7 +691,17 @@ final class Automation {
                     String action = plan.optString("action"), value = plan.optString("value");
                     int delay = plan.optInt("delay");
                     String trigger = plan.optString("trigger");
-                    if (selected != 0 && target.isEmpty() && direct.isChecked() && AgentChat.routine(plan)) {
+                    if (stages.contains(Planner.describe(action, value))) {
+                        status.setText("Already completed this stage. Stopped to avoid duplicates.");
+                        return;
+                    }
+                    recheck = plan.optBoolean("recheck") && target.isEmpty();
+                    if (recheck && stages.size() >= 2) {
+                        status.setText("Too many stages. Check the completed steps before continuing.");
+                        return;
+                    }
+                    if (selected != 0 && target.isEmpty() && direct.isChecked() && stages.isEmpty()
+                            && !recheck && AgentChat.routine(plan)) {
                         dispatch("add", "", text, action, value, delay, trigger, trackId);
                     } else confirm(target.isEmpty() ? "add" : "edit", target, text, action, value, delay, trigger, trackId);
                 });
@@ -640,6 +729,12 @@ final class Automation {
         boolean radio = op.equals("radio");
         String summary = (radio ? text : Planner.describe(action, value))
                 + (!trigger.isEmpty() ? "\n" + Planner.eventName(trigger) + " · once" : delay == 0 ? "\nRun now" : "\nAfter " + delay + " seconds · " + date(System.currentTimeMillis()/1000 + delay));
+        if (recheck) summary += "\n\nAfter this stage, the provider can check updated state and propose the next step for review.";
+        if (action.equals("private_window") && value.equals("close"))
+            summary += "\n\nClose this chat's private browser, including other tabs in its separate window. Save work first.";
+        if (action.matches("hotkey|click|move_pointer|scroll|close_window") || action.equals("workflow")
+                && value.matches("(?s).*\"(hotkey|click|move_pointer|scroll|close_window)\".*"))
+            summary += "\n\nCheck the focused app and pointer location. Desktop input can change data or close a window.";
         if (action.equals("key") || value.contains("\"key\""))
             summary += "\n\nKey presses go to the active window. For a timer or event, keep the same window in focus.";
         if (!trigger.isEmpty()) summary += "\nKeep Orbix running on Linux. The wait expires in 24 hours.";
@@ -673,6 +768,9 @@ final class Automation {
                           String trigger, String trackId) {
         String extra = "";
         if (!op.equals("radio")) {
+            boolean managed = action.equals("private_window");
+            closingPrivate = managed && value.equals("close");
+            if (managed) extra = ",\"thread\":" + JSONObject.quote(book.id) + ",\"resume\":true";
             String route = AgentChat.destination(action, value);
             if (provider != 0 && !route.isEmpty()) {
                 boolean resume = !book.route.isEmpty();
@@ -688,7 +786,7 @@ final class Automation {
                 chat.bind(route);
             }
             requestText = text;
-            pending = value.contains("|private|") ? "" : Planner.describe(action, value);
+            pending = managed || value.contains("|private|") ? "" : Planner.describe(action, value);
             if (provider != 0) bubble("Sending · " + Planner.describe(action, value), false);
             sending = true;
             planning(true);
@@ -818,6 +916,7 @@ final class Automation {
             String state = msg.optString("state");
             if (input != null) {
                 if (state.equals("running")) {
+                    if (recheck) planning(true);
                     main.postDelayed(sendTimeout, 15000);
                     String progress = msg.optString("progress");
                     status.setText(progress.isEmpty() ? "Running…" : progress);
@@ -829,6 +928,13 @@ final class Automation {
                     if (provider != 0) {
                         if (pending.isEmpty() && state.equals("completed"))
                             label = "Private browser request accepted";
+                        if (closingPrivate && state.equals("completed")) {
+                            if (privateControls != null) privateControls.setVisibility(View.GONE);
+                            book.bind("");
+                            chat.clear();
+                            label = "Private window closed";
+                        }
+                        closingPrivate = false;
                         bubble(label, false);
                         if (!pending.isEmpty()) {
                             String missing = msg.optString("missing");
@@ -838,6 +944,12 @@ final class Automation {
                             if (book.route.isEmpty()) chat.remember(requestText, context);
                         }
                         status.setText("");
+                        if (recheck && state.equals("completed") && !pending.isEmpty()
+                                && !msg.optString("reason").contains("Skipped") && input.length() == 0) {
+                            stages.add(pending);
+                            input.setText(requestText);
+                            nextStage();
+                        }
                     } else status.setText(label);
                 }
                 return;

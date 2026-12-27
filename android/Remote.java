@@ -338,6 +338,21 @@ public final class Remote extends Activity implements Link.Listener {
         clips.offerLink(continuity);
     }
 
+    void addControls(java.util.Map<String, Runnable> actions, JSONObject permissions) {
+        actions.put("touchpad", () -> expand(true));
+        actions.put("media_panel", this::showPlayer);
+        actions.put("system_monitor", this::showSystem);
+        actions.put("screen_mirror", mirror::performClick);
+        if (permissions.optBoolean("appsAndKeyboard")) {
+            actions.put("keyboard", keys::performClick);
+            actions.put("apps_windows_tabs", apps::performClick);
+        }
+        if (permissions.optBoolean("connections")) actions.put("network_panel", connections::performClick);
+        if (permissions.optBoolean("clipboard")) actions.put("clipboard_panel", clipButton::performClick);
+        if (permissions.optBoolean("continuity")) actions.put("continuity_panel", () -> continuity.show(""));
+        streams.addControls(actions);
+    }
+
     private void playback(String key) {
         mediaRequest(key, "");
     }

@@ -81,12 +81,15 @@ class PrivateTab:
                     raise ValueError(LOST)
                 return reply["result"]
 
-    async def navigate(self, url, allowed):
-        allowed()
+    async def verify(self):
         current = (await self.call("Target.getTargetInfo", targetId=self.target))["targetInfo"]
         if (current.get("type") != "page" or current.get("targetId") != self.target
                 or current.get("browserContextId") != self.context):
             raise ValueError(LOST)
+
+    async def navigate(self, url, allowed):
+        allowed()
+        await self.verify()
         session = (await self.call("Target.attachToTarget", targetId=self.target, flatten=True))["sessionId"]
         allowed()
         result = await self.call("Page.navigate", session, url=url)
@@ -100,6 +103,55 @@ class PrivateTab:
 class Sessions:
     def __init__(self):
         self.tabs = {}
+
+    def available(self, owner, thread):
+        tab = self.tabs.get((owner, thread))
+        return bool(tab and tab.target and tab.process and tab.process.returncode is None)
+
+    async def control(self, owner, thread, operation, allowed):
+        key = owner, thread
+        tab = self.tabs.get(key)
+        if not self.available(owner, thread):
+            raise ValueError(LOST)
+        try:
+            async with tab.lock, asyncio.timeout(8):
+                allowed()
+                if self.tabs.get(key) is not tab:
+                    raise ValueError(LOST)
+                if operation == "close":
+                    # This process belongs exclusively to this phone and chat.
+                    try:
+                        await tab.call("Browser.close")
+                    except (EOFError, BrokenPipeError):
+                        pass
+                    await tab.process.wait()
+                    if self.tabs.get(key) is tab:
+                        self.tabs.pop(key)
+                    return "Private window closed"
+                await tab.verify()
+                allowed()
+                await tab.call("Target.activateTarget", targetId=tab.target)
+                if operation == "focus":
+                    return "Private tab activated"
+                session = (await tab.call("Target.attachToTarget", targetId=tab.target, flatten=True))["sessionId"]
+                try:
+                    allowed()
+                    if operation == "reload":
+                        await tab.call("Page.reload", session)
+                    elif operation in ("back", "forward"):
+                        history = await tab.call("Page.getNavigationHistory", session)
+                        index = history["currentIndex"] + (-1 if operation == "back" else 1)
+                        if not 0 <= index < len(history["entries"]):
+                            raise ValueError("No page in that direction")
+                        allowed()
+                        await tab.call("Page.navigateToHistoryEntry", session, entryId=history["entries"][index]["id"])
+                    else:
+                        raise ValueError("Unknown private operation")
+                finally:
+                    await tab.call("Target.detachFromTarget", sessionId=session)
+                return "Private navigation requested"
+        except (OSError, EOFError, KeyError, asyncio.LimitOverrunError) as error:
+            raise ValueError(LOST) from error
 
     def clear(self, owner=None, thread=None):
         for key in list(self.tabs):

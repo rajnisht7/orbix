@@ -60,6 +60,10 @@ async def test(folder):
     host.set_agent(key, True)
     mixer.enable = lambda: host.set_apps(key, True)
     host.continuity.enabled.add(key)
+    private = Mock(lock=asyncio.Lock(), target="tab", call=AsyncMock())
+    private.process.returncode = None
+    private.process.wait = AsyncMock(return_value=0)
+    host.tasks.private_tabs.tabs[key, "a" * 32] = private
     host.keyboard = Mock()
     rows = [("Video - YouTube", "Firefox", "1", True)]
     host.keyboard.press.side_effect = lambda *args: rows.clear()
@@ -89,6 +93,9 @@ async def test(folder):
                 assert launch.call_args.args[0] == ["/usr/bin/brave", "--incognito",
                                                    "https://www.youtube.com/results?search_query=tmkoc"]
                 assert host.keyboard.press.call_count == 1 and host.keyboard.press.call_args.args[:2] == ("W", 1)
+                private.call.assert_awaited_once_with("Browser.close")
+                private.process.wait.assert_awaited_once()
+                assert "uko close karo" not in host.tasks.path.read_text()
                 assert "tmkoc" not in host.tasks.path.read_text()
                 assert host.continuity.get(key)["saved"] == ["https://example.org/?a=2&b=3"]
             assert proc.returncode == 0

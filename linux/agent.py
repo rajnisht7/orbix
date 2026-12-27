@@ -2,6 +2,7 @@
 import asyncio
 import subprocess
 
+import desktop_actions
 import events
 import radios
 from monitor import Monitor
@@ -12,6 +13,7 @@ DELTAS = {"volume_by", "brightness_by"}
 MEDIA = {"play", "pause", "seek_percent", "seek_seconds", "speed"}
 ACTIONS = DELTAS | MEDIA | {"wait", "match_level", "mute_on", "mute_off"}
 INPUTS = {
+    **desktop_actions.INPUTS, "clipboard_sync": ["on", "off"],
     "volume": "0..100", "brightness": "1..100",
     "volume_by": "signed percentage points", "brightness_by": "signed percentage points",
     "speed": "playback multiplier 0.25..4, subject to player support",

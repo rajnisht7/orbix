@@ -79,6 +79,12 @@ On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils.
 
 **Run routine actions directly** starts enabled. A model can make a mistake. Turn it off to review every task before sending it to Linux. The setting persists on your phone. Routine actions include media, volume, brightness, app launch, window and tab selection, named sites and status checks. Other operations including power, network changes, key presses, searches, private browsing, closing tabs, edits and schedules require confirmation. A task can contain up to ten steps. Changes already made stay applied.
 
+For a decision that depends on a result, the provider can ask to continue after a successful immediate task. Keep chat open. Orbix requests fresh capabilities and shares a summary of the completed actions. Review each stage before it runs. A message can have up to three stages. Cancelling a preview leaves earlier results in place.
+
+**Desktop input.** Enable **Apps & keyboard** for shortcuts, relative pointer movement, clicks, scrolling and closing windows. Try “Close the calculator window” or “Press Ctrl+Shift+T”. For a regular window close, Orbix checks for a single target and verifies focus before sending Alt+F4 once. Check the laptop if a save prompt appears. Pointer input acts at the desktop cursor. The model cannot see screen pixels. Confirm the target first.
+
+**Phone controls.** Ask to open the keyboard, touchpad, apps, screen mirror, system monitor, media, connections, clipboard, continuity or task history. You can also request laptop audio, phone microphone or webcam changes. Approve the request on Android. Device permissions and Linux approvals still apply. To change clipboard sync, enable Clipboard on Linux first.
+
 | Offline example | Effect |
 | --- | --- |
 | lock screen after 15 minutes | Ask Linux to lock the session |
@@ -179,7 +185,7 @@ Browser checks use the same tab discovery as the Apps panel. Orbix may cycle win
 
 **Keep Linux Orbix running.** A confirmed task runs even after the phone disconnects. Permissions are checked again at execution. Closing the host marks unfinished jobs failed. If Linux sleeps past a deadline by more than a minute, Orbix skips that action. Verify the laptop state before retrying an interrupted command. History is available while connected. For non-private tasks Orbix stores task text, targets, timestamps and results in tasks.json in the private Linux configuration directory. Each phone has its own history, with up to 24 pending jobs and approximately 100 recent results. Unpairing removes that phone's history and pending tasks.
 
-**Live checks.** The model can ask for named app, tab, browser or radio checks and selected device readings. Inaccessible tabs give an unknown result. Linux checks conditions and permissions again at execution. The agent can explain manual features like mirroring and webcam setup. Only operations in the current tool catalog are callable.
+**Live checks.** The model can ask for named app, tab, browser or radio checks and selected device readings. Inaccessible tabs give an unknown result. Linux checks conditions and permissions again at execution. Only operations in the current tool catalog are callable.
 
 **Verification and recovery.** Orbix checks window focus and can reuse an active regular page with the exact requested URL. Launching a browser does not guarantee a loaded page. Private sessions do not scan existing windows or tab lists. If a task fails, check History before asking for another approach. Orbix never automatically repeats a partially executed workflow.
 
@@ -187,11 +193,13 @@ Browser checks use the same tab discovery as the Apps panel. Orbix may cycle win
 
 **Private follow-ups.** Try “Open YouTube in Brave incognito mode”, then “Now search tmkoc in YouTube”. Confirm both previews. For immediate private chat actions, native Brave, Chromium, Chrome and Edge can open a separate temporary profile. Orbix directs follow-ups to the original tab by ID, even after a chat switch. This window does not share your regular profile, extensions or logins. Navigation acceptance does not guarantee the page loaded.
 
-The phone saves a private session marker with the browser and destination category. It omits private messages and searches from saved conversation text. Messages still go to the provider when sent. Start a new chat for regular browsing. If the tab disappears, start a new private chat. Firefox and Flatpak launches use the browser's private flag only. Same-tab continuation is unavailable there.
+Try “Open Brave incognito window”, then “uko close karo”. In a managed session you can close, focus, reload, go back or go forward. Closing affects the entire dedicated browser process, including any tabs you added there. Orbix waits for it to exit. If the provider only replies in text, tap **Private window controls** to choose an action while the window is available.
+
+The phone saves a private session marker with the browser and destination category. It omits private messages and searches from saved conversation text. Messages still go to the provider when sent. Start a new chat for regular browsing. If the tab disappears, start a new private chat. Firefox and Flatpak launches use the browser's private flag only. Same-tab continuation and managed window controls are unavailable there.
 
 Keep the Linux host running. Each phone can have four managed windows. Deleting the chat while connected, revoking Apps or Agent access, unpairing, or stopping the Linux host ends the corresponding managed sessions. Closing a managed session can also close other tabs opened in that window. Save any work first.
 
-**Provider privacy.** Offline commands stay local. Cloud chat sends the message, recent context, available tools, conditions, triggers, Linux permission settings and Android camera and microphone permission flags. Selected device readings and checks about names from the message may also be sent. Full window lists, clipboard contents, camera frames and microphone streams are excluded. A message can use up to five provider calls and three distinct checks including one readings snapshot. Charges can apply even if you cancel. The key stays in activity memory and never goes to Linux. Choose Offline to clear it. Do not include secrets.
+**Provider privacy.** Offline commands stay local. Cloud chat sends the message, recent context, available tools, conditions, triggers, Linux permission settings and Android camera and microphone permission flags. Selected device readings and checks about names from the message may also be sent. Full window lists, clipboard contents, camera frames and microphone streams are excluded. Each stage can use up to five provider calls and three distinct checks including one readings snapshot. A three-stage request can use up to 15 calls. Charges can apply even if you cancel. The key stays in activity memory and never goes to Linux. Choose Offline to clear it. Do not include secrets.
 
 ## Apps
 
