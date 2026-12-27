@@ -29,9 +29,19 @@ final class Automation {
     private Dictation voice;
     private String page, editing = "", model = "", key = "";
     private String watching = "";
-    private CheckBox follow;
-    private Button alternative;
-    private String previous = "", pending = "", requestText = "", recovery = "";
+    private final AgentChat chat = new AgentChat();
+    private ScrollView transcript;
+    private LinearLayout bubbles;
+    private CheckBox direct;
+    private String requestText = "", pending = "";
+    private boolean sending;
+    private final Runnable sendTimeout = () -> {
+        sending = false;
+        planning(false);
+        watching = "";
+        catalogRequest = 0;
+        status.setText("No result yet. Check History before retrying.");
+    };
     private Thread planner;
     private CompletableFuture<JSONObject> observation;
     private int observationId;
@@ -49,8 +59,7 @@ final class Automation {
 
     private void planning(boolean busy) {
         submit.setEnabled(!busy);
-        follow.setEnabled(!busy);
-        alternative.setEnabled(!busy);
+        direct.setEnabled(!busy);
         input.setEnabled(!busy);
         mic.setEnabled(!busy);
         providerButton.setEnabled(!busy);
@@ -125,6 +134,32 @@ final class Automation {
         return (provider == 0 ? "On device" : Planner.PROVIDERS[provider]) + "  ▾";
     }
 
+    private void bubble(String text, boolean user) {
+        TextView item = new TextView(app);
+        item.setText(text);
+        item.setTextSize(16);
+        item.setTextColor(Ui.TEXT);
+        item.setTextIsSelectable(true);
+        item.setBackground(Ui.tile(app, user ? 0xff154840 : Ui.CARD, 17));
+        item.setPadding(dp(14), dp(11), dp(14), dp(11));
+        LinearLayout.LayoutParams box = new LinearLayout.LayoutParams(-2, -2);
+        box.gravity = user ? Gravity.END : Gravity.START;
+        box.setMargins(user ? dp(28) : 0, dp(5), user ? 0 : dp(28), dp(5));
+        bubbles.addView(item, box);
+        if (bubbles.getChildCount() > 60) bubbles.removeViewAt(0);
+        ScrollView view = transcript;
+        view.post(() -> view.scrollTo(0, view.getChildAt(0).getHeight()));
+    }
+
+    private void resetChat() {
+        chat.clear();
+        bubbles.removeAllViews();
+        bubble(provider == 0 ? "Offline controls · Choose a provider above to chat."
+                : "Ask a question or tell me what to do on your laptop.", false);
+        direct.setVisibility(provider == 0 ? View.GONE : View.VISIBLE);
+        submit.setText(provider == 0 ? "Review task" : "Send");
+    }
+
     private void compose(LinearLayout body) {
         providerButton = Ui.button(app, plannerName(), this::providers);
         providerButton.setContentDescription("Choose planner");
@@ -134,7 +169,20 @@ final class Automation {
         composer = new LinearLayout(app);
         composer.setOrientation(LinearLayout.VERTICAL);
         composer.setPadding(0, dp(12), 0, 0);
-        body.addView(composer);
+        body.addView(composer, new LinearLayout.LayoutParams(-1, 0, 1));
+        transcript = new ScrollView(app);
+        bubbles = new LinearLayout(app);
+        bubbles.setOrientation(LinearLayout.VERTICAL);
+        transcript.addView(bubbles);
+        composer.addView(transcript, new LinearLayout.LayoutParams(-1, 0, 1));
+        direct = new CheckBox(app);
+        direct.setText("Run routine actions directly");
+        direct.setChecked(app.getPreferences(0).getBoolean("directActions", true));
+        direct.setOnCheckedChangeListener((box, enabled) ->
+                app.getPreferences(0).edit().putBoolean("directActions", enabled).apply());
+        direct.setTextColor(Ui.MUTED);
+        direct.setSaveEnabled(false);
+        composer.addView(direct);
         LinearLayout field = new LinearLayout(app);
         field.setGravity(Gravity.CENTER_VERTICAL);
         field.setBackground(Ui.tile(app, Ui.BG, 18));
@@ -145,7 +193,7 @@ final class Automation {
         input.setHintTextColor(Ui.MUTED);
         input.setTextSize(16);
         input.setHint("What should I do?");
-        input.setMinLines(2);
+        input.setMinLines(1);
         input.setMaxLines(4);
         input.setSaveEnabled(false);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -155,17 +203,6 @@ final class Automation {
         mic = Ui.button(app, "", () -> voice.toggle());
         field.addView(mic, dp(48), dp(48));
         composer.addView(field);
-        follow = new CheckBox(app);
-        follow.setTextColor(Ui.MUTED);
-        follow.setSaveEnabled(false);
-        follow.setVisibility(View.GONE);
-        composer.addView(follow);
-        alternative = button(composer, "Find another way", () -> {
-            input.setText(requestText);
-            follow.setChecked(false);
-            review(recovery);
-        });
-        alternative.setVisibility(View.GONE);
         cancelEdit = button(composer, "Cancel edit", () -> edit(null));
         cancelEdit.setVisibility(View.GONE);
         submit = button(composer, "Review task", this::review);
@@ -177,17 +214,19 @@ final class Automation {
             input.setSelection(input.length());
         }, this::microphone);
         microphone(false);
+        resetChat();
     }
 
     private void historyMode(boolean show) {
         voice.cancel();
         status.setText("");
+        main.removeCallbacks(sendTimeout);
         watching = "";
         showHistory = show;
         composer.setVisibility(show ? View.GONE : View.VISIBLE);
-        list.setVisibility(show ? View.VISIBLE : View.GONE);
+        ((View)list.getParent()).setVisibility(show ? View.VISIBLE : View.GONE);
         heading.setVisibility(show ? View.VISIBLE : View.GONE);
-        historyButton.setText(show ? "Command" : "History");
+        historyButton.setText(show ? "Chat" : "History");
         if (show) {
             android.view.inputmethod.InputMethodManager keyboard =
                     app.getSystemService(android.view.inputmethod.InputMethodManager.class);
@@ -218,11 +257,17 @@ final class Automation {
         heading = label(body, "", Ui.TEXT);
         list = new LinearLayout(app);
         list.setOrientation(LinearLayout.VERTICAL);
-        body.addView(list);
         ScrollView scroll = new ScrollView(app);
-        scroll.addView(body);
-        dialog = new AlertDialog.Builder(app).setTitle(agent ? "Agent" : "Connections")
-                .setView(scroll).setNegativeButton("Close", null).show();
+        scroll.addView(list);
+        if (agent) body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        else body.addView(scroll);
+        dialog = new AlertDialog.Builder(app).setTitle(agent ? "Orbix" : "Connections")
+                .setView(body).setNegativeButton("Close", null).show();
+        if (agent) {
+            Window window = dialog.getWindow();
+            window.setLayout(-1, -1);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dialog.setOnDismissListener(d -> { if (dialog == d) close(); });
         if (agent) {
             page = "history";
@@ -236,7 +281,11 @@ final class Automation {
         planner = null;
         if (observation != null) observation.cancel(false);
         observation = null;
-        previous = pending = requestText = recovery = "";
+        chat.clear();
+        main.removeCallbacks(sendTimeout);
+        sending = false;
+        catalogRequest = 0;
+        pending = requestText = "";
         watching = "";
         main.removeCallbacks(catalogTimeout);
         draft = null;
@@ -278,7 +327,7 @@ final class Automation {
     }
 
     private void providers() {
-        child = new AlertDialog.Builder(app).setTitle("Choose a planner")
+        child = new AlertDialog.Builder(app).setTitle("Choose a provider")
                 .setItems(Planner.PROVIDERS, (d, index) -> {
                     if (index == 0) setProvider(0, "", "");
                     else settings(index);
@@ -287,10 +336,10 @@ final class Automation {
 
     private void settings(int index) {
         LinearLayout box = column();
-        label(box, "Your task and enabled controls go to " + Planner.PROVIDERS[index]
-                + ". It can check device readings and the status of named apps, regular tabs and connections. "
-                + "Up to five calls per plan. Follow-up shares the displayed action. Test sends one sample request. "
-                + "Calls may be billed. Your key stays in memory.", Ui.MUTED);
+        label(box, Planner.PROVIDERS[index] + " receives your message, up to six recent turns, enabled tools, "
+                + "permission flags and requested device checks. Use a model with tool calling. Routine actions "
+                + "run directly unless disabled. Up to five calls per message. The test makes one call. "
+                + "Charges may apply. Keys stay in memory.", Ui.MUTED);
         EditText name = new EditText(app), secret = new EditText(app);
         name.setSingleLine();
         name.setText(index == provider ? model : Planner.MODELS[index]);
@@ -323,7 +372,7 @@ final class Automation {
             new Thread(() -> {
                 String result;
                 try {
-                    Planner.probe(index, selected, credential);
+                    AgentChat.probe(index, selected, credential);
                     result = "Model and key verified. No laptop action ran.";
                 } catch (Exception e) {
                     result = e instanceof IllegalArgumentException ? e.getMessage() : "Model test failed. Check connection and JSON support.";
@@ -340,16 +389,14 @@ final class Automation {
     }
 
     private void setProvider(int index, String name, String secret) {
-        previous = pending = recovery = "";
+        pending = requestText = "";
         catalogRequest = 0;
         watching = "";
-        follow.setChecked(false);
-        follow.setVisibility(View.GONE);
-        alternative.setVisibility(View.GONE);
         provider = index;
         model = name;
         key = secret;
         providerButton.setText(plannerName());
+        resetChat();
     }
 
     private void checkResult(String id) {
@@ -361,12 +408,10 @@ final class Automation {
 
     private void edit(JSONObject job) {
         historyMode(false);
-        alternative.setVisibility(View.GONE);
-        follow.setChecked(false);
         editing = job == null ? "" : job.optString("id");
         cancelEdit.setVisibility(job == null ? View.GONE : View.VISIBLE);
         input.setText(job == null ? "" : job.optString("text"));
-        submit.setText(job == null ? "Review task" : "Review changes");
+        submit.setText(job == null ? (provider == 0 ? "Review task" : "Send") : "Review changes");
         input.requestFocus();
         if (job != null) status.setText("Edit the request. Delay starts again when confirmed.");
     }
@@ -393,13 +438,8 @@ final class Automation {
     }
 
     private void review() {
-        review("");
-    }
-
-    private void review(String issue) {
+        main.removeCallbacks(sendTimeout);
         watching = "";
-        recovery = issue;
-        alternative.setVisibility(View.GONE);
         String text = input.getText().toString().trim();
         if (text.isEmpty() || text.length() > 480) {
             status.setText("Enter a task up to 480 characters.");
@@ -407,10 +447,11 @@ final class Automation {
         }
         planning(true);
         draft = text;
+        if (provider != 0) bubble(text, true);
         catalogRequest = ++requestNumber;
         status.setText("Checking laptop…");
         main.postDelayed(catalogTimeout, 10000);
-        send.accept(",\"op\":\"capabilities\",\"dynamic\":true,\"serial\":" + catalogRequest);
+        send.accept(",\"op\":\"capabilities\",\"dynamic\":true,\"chat\":" + (provider != 0) + ",\"serial\":" + catalogRequest);
     }
 
     private void prepare(JSONObject msg) {
@@ -428,16 +469,24 @@ final class Automation {
         String target = editing, name = model, secret = key;
         String trackId = catalog.optString("trackId");
         catalog.remove("trackId");
-        String context = recovery.isEmpty() ? "" : " Previous attempt could not find a " + recovery
-                + ". No action ran. Check the target first, then propose a different route to the same goal.";
-        if (follow.isChecked() && !previous.isEmpty())
-            context += " Previous successful action (context only, do not repeat): " + JSONObject.quote(previous);
-        String background = context;
+        if (selected != 0) {
+            Map<String, Boolean> permissions = new HashMap<>();
+            for (String permission : new String[]{"CAMERA", "RECORD_AUDIO"})
+                permissions.put(permission, app.checkSelfPermission("android.permission." + permission) == 0);
+            try {
+                catalog.put("android", new JSONObject(permissions));
+            } catch (JSONException error) {
+                planning(false);
+                status.setText("Cannot read permissions.");
+                return;
+            }
+        }
         LiveTools live = new LiveTools((tool, arg) -> observe(session, tool, arg));
-        status.setText("Planning…");
+        status.setText("Thinking…");
         planner = new Thread(() -> {
             try {
-                JSONObject plan = Planner.request(selected, name, secret, text, catalog, live, background);
+                JSONObject plan = selected == 0 ? Planner.request(0, "", "", text, catalog)
+                        : chat.send(selected, name, secret, text, catalog, live);
                 main.post(() -> {
                     if (session != generation) return;
                     planning(false);
@@ -445,9 +494,21 @@ final class Automation {
                         status.setText("Request changed. Review again.");
                         return;
                     }
-                    status.setText(live.summary().isEmpty() ? "Check the action before confirming." : live.summary());
-                    confirm(target.isEmpty() ? "add" : "edit", target, text, plan.optString("action"),
-                            plan.optString("value"), plan.optInt("delay"), plan.optString("trigger"), trackId);
+                    status.setText(live.summary());
+                    if (plan.has("reply")) {
+                        String reply = plan.optString("reply");
+                        bubble(reply, false);
+                        status.setText(live.summary().isEmpty() ? "Chat reply · No task sent" : live.summary() + " · No task sent");
+                        chat.remember(text, reply);
+                        input.setText("");
+                        return;
+                    }
+                    String action = plan.optString("action"), value = plan.optString("value");
+                    int delay = plan.optInt("delay");
+                    String trigger = plan.optString("trigger");
+                    if (selected != 0 && target.isEmpty() && direct.isChecked() && AgentChat.routine(plan)) {
+                        dispatch("add", "", text, action, value, delay, trigger, trackId);
+                    } else confirm(target.isEmpty() ? "add" : "edit", target, text, action, value, delay, trigger, trackId);
                 });
             } catch (Exception e) {
                 main.post(() -> {
@@ -493,23 +554,27 @@ final class Automation {
         if (action.equals("youtube_if_open")) summary += "\nSearch only if a YouTube tab title is found.";
         child = new AlertDialog.Builder(app).setTitle("Confirm laptop action").setMessage(summary)
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton(radio ? "Apply" : id.isEmpty() ? "Add task" : "Update task", (d, w) -> {
-                    if (!radio) {
-                        requestText = text;
-                        pending = "";
-                        if (delay == 0 && trigger.isEmpty() && !value.contains("|private|")
-                                && action.matches("volume|brightness|speed|ensure_app|focus|launch|site|play|pause|mute_on|mute_off|browse")
-                                && (!action.equals("browse") || value.matches("[a-z]+[|]normal[|]site[|][a-z]+")))
-                            pending = Planner.describe(action, value);
-                    }
-                    status.setText("Sending…");
-                    send.accept(",\"op\":" + JSONObject.quote(op) + ",\"id\":" + JSONObject.quote(id)
-                            + ",\"serial\":" + catalogRequest
-                            + ",\"action\":" + JSONObject.quote(action) + ",\"value\":" + JSONObject.quote(value)
-                            + ",\"trigger\":" + JSONObject.quote(trigger)
-                            + (trigger.equals("media_end") ? ",\"trackId\":" + JSONObject.quote(trackId) : "")
-                            + ",\"delay\":" + delay + ",\"confirmed\":true,\"text\":" + JSONObject.quote(text));
-                }).show();
+                .setPositiveButton(radio ? "Apply" : id.isEmpty() ? "Add task" : "Update task",
+                        (d, w) -> dispatch(op, id, text, action, value, delay, trigger, trackId)).show();
+    }
+
+    private void dispatch(String op, String id, String text, String action, String value, int delay,
+                          String trigger, String trackId) {
+        if (!op.equals("radio")) {
+            requestText = text;
+            pending = value.contains("|private|") ? "" : Planner.describe(action, value);
+            if (provider != 0) bubble("Sending · " + Planner.describe(action, value), false);
+            sending = true;
+            planning(true);
+            main.postDelayed(sendTimeout, 15000);
+        }
+        status.setText("Sending…");
+        send.accept(",\"op\":" + JSONObject.quote(op) + ",\"id\":" + JSONObject.quote(id)
+                + ",\"serial\":" + catalogRequest
+                + ",\"action\":" + JSONObject.quote(action) + ",\"value\":" + JSONObject.quote(value)
+                + ",\"trigger\":" + JSONObject.quote(trigger)
+                + (trigger.equals("media_end") ? ",\"trackId\":" + JSONObject.quote(trackId) : "")
+                + ",\"delay\":" + delay + ",\"confirmed\":true,\"text\":" + JSONObject.quote(text));
     }
 
     private String date(long seconds) {
@@ -586,7 +651,7 @@ final class Automation {
             if (observation != null && msg.optInt("serial") == observationId) {
                 observation.complete(msg);
                 observation = null;
-                status.setText("Planning…");
+                status.setText("Thinking…");
             }
             return;
         }
@@ -594,7 +659,17 @@ final class Automation {
             prepare(msg);
             return;
         }
-        if ((op.equals("add") || op.equals("edit")) && msg.optInt("serial") != catalogRequest) return;
+        if (op.equals("add") || op.equals("edit")) {
+            if (input == null || !sending || msg.optInt("serial") != catalogRequest) return;
+            sending = false;
+            main.removeCallbacks(sendTimeout);
+            planning(false);
+        }
+        if (op.equals("result") && input != null) {
+            if (watching.isEmpty() || !watching.equals(msg.optString("id"))) return;
+            main.removeCallbacks(sendTimeout);
+            planning(false);
+        }
         boolean read = op.equals("history") || op.equals("wifi") || op.equals("bluetooth");
         if (read && msg.optInt("serial") != requestNumber) return;
         if (read && !msg.optBoolean("more")) waiting = false;
@@ -616,25 +691,24 @@ final class Automation {
         if (op.equals("result")) {
             String state = msg.optString("state");
             if (input != null) {
-                if (watching.isEmpty() || !watching.equals(msg.optString("id"))) return;
                 if (state.equals("running")) {
+                    main.postDelayed(sendTimeout, 15000);
                     String progress = msg.optString("progress");
                     status.setText(progress.isEmpty() ? "Running…" : progress);
                     checkResult(watching);
                 } else {
                     watching = "";
-                    previous = state.equals("completed") && provider != 0 ? pending : "";
-                    follow.setChecked(false);
-                    follow.setText("Follow up · " + previous);
-                    follow.setVisibility(previous.isEmpty() ? View.GONE : View.VISIBLE);
-                    String issue = msg.optString("missing");
-                    if (provider != 0 && state.equals("failed") && recovery.isEmpty()
-                            && issue.matches("window|app") && !requestText.isEmpty()) {
-                        recovery = issue;
-                        alternative.setVisibility(View.VISIBLE);
-                    }
-                    status.setText(state.equals("pending") ? "Scheduled · See History for updates"
-                            : state + " · " + msg.optString("reason"));
+                    String label = state.equals("pending") ? "Scheduled · See History for updates"
+                            : state + " · " + msg.optString("reason");
+                    if (provider != 0) {
+                        bubble(label, false);
+                        if (!pending.isEmpty()) {
+                            String missing = msg.optString("missing");
+                            String outcome = missing.matches("window|app") ? "missing " + missing + ", no action ran" : state;
+                            chat.remember(requestText, pending + " (" + outcome + ")");
+                        }
+                        status.setText("");
+                    } else status.setText(label);
                 }
                 return;
             }
@@ -649,7 +723,11 @@ final class Automation {
             if (input != null && (op.equals("add") || op.equals("edit"))) {
                 edit(null);
                 watching = msg.optString("id");
-                if (!watching.isEmpty()) checkResult(watching);
+                if (!watching.isEmpty()) {
+                    planning(true);
+                    main.postDelayed(sendTimeout, 15000);
+                    checkResult(watching);
+                }
             }
             if (op.equals("delete") && editing.equals(msg.optString("id")) && input != null) edit(null);
             main.removeCallbacks(refresh);

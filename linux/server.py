@@ -343,7 +343,18 @@ class Host:
             if digest not in self.devices or writer.is_closing():
                 return
             if op == "capabilities":
-                reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
+                if msg.get("chat") is True:
+                    permissions = {
+                        "agent": digest in self.agents, "appsAndKeyboard": digest in self.apps,
+                        "power": digest in self.power, "connections": digest in self.network,
+                        "clipboard": digest in self.sharing, "clipboardSync": digest in self.syncing,
+                        "continuity": digest in self.continuity.enabled,
+                        "autoApproved": sorted(self.approvals.get(digest, ())),
+                    }
+                    catalog = await self.tasks.capabilities(digest) if permissions["agent"] else {}
+                    reply["catalog"] = dict(catalog, permissions=permissions)
+                else:
+                    reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
             elif op == "observe":
                 tool = msg.get("tool")
                 if tool == "readings":

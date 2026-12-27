@@ -28,6 +28,10 @@ final class PlanResponse {
         JSONTokener tokens = new JSONTokener(text);
         JSONObject plan = new JSONObject(tokens);
         if (tokens.nextClean() != 0) throw new JSONException("Expected one plan");
+        return normalizePlan(plan);
+    }
+
+    static JSONObject normalizePlan(JSONObject plan) throws Exception {
         if (plan.has("inspect") || plan.has("observe") || plan.length() == 0) return plan;
         if (!plan.has("delay")) plan.put("delay", 0);
         if (plan.opt("delay") instanceof String && plan.getString("delay").matches("[0-9]{1,6}"))

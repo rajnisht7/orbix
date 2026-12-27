@@ -47,6 +47,103 @@ public class ProviderCheck {
         return answer(json);
     }
 
+    private static String tool(int provider, String name, String args) throws Exception {
+        JSONObject call = new JSONObject().put("id", "call1");
+        if (provider == 2) return new JSONObject().put("content", new JSONArray().put(call.put("type","tool_use")
+                .put("name", name).put("input", new JSONObject(args)))).toString();
+        call.put("type", "function").put("function", new JSONObject().put("name", name).put("arguments", args));
+        JSONObject reply = new JSONObject().put("tool_calls", new JSONArray().put(call));
+        return new JSONObject().put("choices", new JSONArray().put(new JSONObject().put("message", reply))).toString();
+    }
+
+    private static String say(int provider, String text) throws Exception {
+        if (provider != 2) return answer(text);
+        return new JSONObject().put("content", new JSONArray().put(new JSONObject()
+                .put("type", "text").put("text", text))).toString();
+    }
+
+    private static void chat(String token) throws Exception {
+        JSONObject catalog = new JSONObject("{tools:{volume:'percent',browse:'browser',focus:'name',tab:'title'},"
+                + "actions:['volume','browse','focus','tab'],conditions:['always','app_open','app_missing'],"
+                + "observations:['app'],permissions:{power:false},android:{CAMERA:false},"
+                + "readings:{volume:98,secret:'hidden-reading'},maxSteps:10}");
+        for (int p = 1; p <= 4; p++) {
+            final int provider = p;
+            payloads.clear();
+            AgentChat chat = new AgentChat();
+            LiveTools live = new LiveTools((kind, name) -> new JSONObject().put("running", true)
+                    .put("title", "hidden-window").put("volume", 35));
+            String input = "bhai brave me youtube kholna";
+            replies.add(tool(p, "run", "{steps:[{action:'browse',value:'brave|normal|site|youtube'}]}"));
+            JSONObject plan = chat.send(p, Planner.MODELS[p], token, input, catalog, live);
+            assert AgentChat.routine(plan) && plan.getString("action").equals("browse");
+            assert payloads.size() == 1 && payloads.get(0).contains(input);
+            assert payloads.get(0).contains("CAMERA") && !payloads.get(0).contains("response_format");
+            if (provider == 1) assert last.getURL().getPath().endsWith("/chat/completions");
+            chat.remember(input, "Opened YouTube in Brave");
+            replies.add(say(p, "Which episode?"));
+            assert chat.send(p, Planner.MODELS[p], token, "Can I watch a show there?", catalog, live)
+                    .getString("reply").equals("Which episode?");
+            assert payloads.get(1).contains("Opened YouTube in Brave");
+            chat.remember("incognito private-query", "private-reply");
+            replies.add(tool(p, "observe", "{tool:'app',target:'Firefox'}"));
+            replies.add(tool(p, "inspect", "{fields:['volume']}"));
+            replies.add(tool(p, "run", "{steps:[{when:'app_open',match:'Firefox',action:'volume',value:31},"
+                    + "{when:'app_missing',match:'Firefox',action:'volume',value:22}]}"));
+            plan = chat.send(p, Planner.MODELS[p], token, "Firefox khula hai to volume 31 warna 22", catalog, live);
+            assert plan.getString("action").equals("workflow") && AgentChat.routine(plan);
+            assert payloads.get(4).contains("35") && payloads.get(4).contains("running");
+            for (String payload : payloads) {
+                assert !payload.contains("hidden-reading") && !payload.contains("hidden-window");
+                assert !payload.contains("private-query") && !payload.contains("private-reply") && !payload.contains(token);
+            }
+            chat.clear();
+            replies.add(tool(p, "run", "{steps:[{action:'shutdown'}]}"));
+            replies.add(say(p, "Power permission required."));
+            JSONObject denied = chat.send(p, Planner.MODELS[p], token, "shutdown", catalog, live);
+            assert denied.has("reply") && !payloads.get(6).contains(input);
+            assert payloads.get(6).contains("Power controls");
+            replies.add(say(p, "Enable Agent."));
+            assert chat.send(p, Planner.MODELS[p], token, "Help", new JSONObject(), live).has("reply");
+            assert !new JSONObject(payloads.get(7)).has("tools");
+            replies.add(tool(p, "run", "{steps:[{action:'volume',value:31}]}"));
+            AgentChat.probe(p, Planner.MODELS[p], token);
+            assert replies.isEmpty();
+        }
+        AgentChat chat = new AgentChat();
+        LiveTools denied = new LiveTools((kind, name) -> { throw new AssertionError("Unexpected read"); });
+        for (int i = 0; i < 8; i++) chat.remember("question-" + i, "answer-" + i);
+        payloads.clear();
+        replies.add(answer("Ready"));
+        chat.send(3, "test", token, "volume 30", catalog, denied);
+        JSONObject request = new JSONObject(payloads.get(0));
+        assert request.getJSONArray("messages").length() == 14;
+        assert payloads.get(0).contains("question-2") && !payloads.get(0).contains("question-1");
+        assert payloads.get(0).contains("volume 30");
+        String[] invalid = {"{steps:[{action:'volume',value:150}]}", "{steps:[{action:'shell'}]}",
+                "{steps:[{action:'browse',value:'chrome|normal|site|youtube'}]}",
+                "{steps:[{action:'volume',value:30}]} {}", "{steps:[{action:'volume',value:30,extra:true}]}"};
+        for (String args : invalid) {
+            replies.add(tool(3, "run", args));
+            replies.add(answer("Please clarify"));
+            assert chat.send(3, "test", token, "YouTube in Brave", catalog, denied).has("reply");
+            assert replies.isEmpty();
+        }
+        payloads.clear();
+        for (int i = 0; i < 5; i++) replies.add(tool(3, "observe", "{tool:'app',target:'Undisclosed'}"));
+        try {
+            chat.send(3, "test", token, "Can you help?", catalog, denied);
+            throw new AssertionError("Unbounded loop");
+        } catch (IllegalArgumentException expected) {
+            assert payloads.size() == 5 && replies.isEmpty();
+        }
+        for (String action : new String[]{"key","shutdown","open_link","shortcut","close_site","wifi_off","bluetooth_connect"})
+            assert !AgentChat.routine(new JSONObject().put("action", action));
+        assert !AgentChat.routine(new JSONObject("{action:'volume',delay:100}"));
+        assert !AgentChat.routine(new JSONObject("{action:'browse',value:'brave|private|site|youtube'}"));
+        assert !AgentChat.routine(new JSONObject().put("action","workflow").put("value","[{action:'volume'},{action:'restart'}]"));
+    }
+
     private static void observe(String token) throws Exception {
         JSONObject tools = new JSONObject().put("focus", "window").put("ensure_app", "app")
                 .put("volume", "percentage").put("browse", "browser|mode|kind|target");
@@ -318,6 +415,7 @@ public class ProviderCheck {
         }
         dynamic(token);
         observe(token);
+        chat(token);
         System.out.println("Provider endpoints, authentication, payloads, redirects and failures passed");
     }
 }

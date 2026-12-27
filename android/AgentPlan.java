@@ -15,7 +15,7 @@ final class AgentPlan {
     private static final Pattern LEVEL = Pattern.compile("(?i)^(?:set )?(volume|brightness|seek) (?:to )?([0-9]{1,3})%?$");
     private static final List<String> FLAGS = Arrays.asList("muted", "unmuted", "charging", "unplugged",
             "media_playing", "media_paused", "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off");
-    private static final List<String> READINGS = Arrays.asList("volume", "brightness", "battery", "muted",
+    static final List<String> READINGS = Arrays.asList("volume", "brightness", "battery", "muted",
             "plugged", "playing", "paused", "ram", "disk", "positionMs", "durationMs", "canSeek",
             "speed", "minSpeed", "maxSpeed");
 

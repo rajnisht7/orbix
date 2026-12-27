@@ -11,7 +11,7 @@ public class AgentProbe implements Link.Listener {
         if ("automation".equals(message.optString("type")) || "continuity".equals(message.optString("type"))) messages.add(message);
         if ("media".equals(message.optString("type"))) messages.add(message);
         if ("ready".equals(message.optString("type")))
-            link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
+            link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("chat", true).put("dynamic", true).toString());
     }
 
     public void disconnected(Link link) {}
@@ -28,6 +28,7 @@ public class AgentProbe implements Link.Listener {
         JSONObject catalog = reply("capabilities").getJSONObject("catalog");
         assert catalog.getJSONObject("readings").getInt("volume") == 60;
         assert !catalog.getJSONObject("tools").has("launch");
+        assert !catalog.getJSONObject("permissions").getBoolean("appsAndKeyboard");
         String text = "If volume is above 50%, decrease volume by 15 then require volume below 50 then mute then check muted";
         JSONObject plan = Planner.request(0, "", "", text, catalog);
         assert plan.getString("action").equals("workflow");
@@ -67,8 +68,9 @@ public class AgentProbe implements Link.Listener {
     }
 
     private void browser(Link link) throws Exception {
-        link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
+        link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("chat", true).put("dynamic", true).toString());
         JSONObject catalog = reply("capabilities").getJSONObject("catalog");
+        assert catalog.getJSONObject("permissions").getBoolean("appsAndKeyboard");
         assert catalog.getJSONArray("observations").toString().contains("browser");
         LiveTools live = new LiveTools((tool, target) -> {
             link.send(new JSONObject().put("type", "automation").put("op", "observe")
@@ -124,7 +126,7 @@ public class AgentProbe implements Link.Listener {
         link.send(new JSONObject().put("type", "media").put("key", "speed")
                 .put("speed", 1.25).put("speedId", info.getString("speedId")).toString());
         assert messages.poll(5, TimeUnit.SECONDS).getDouble("speed") == 1.25;
-        link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
+        link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("chat", true).put("dynamic", true).toString());
         JSONObject catalog = reply("capabilities").getJSONObject("catalog");
         assert catalog.getJSONObject("readings").getDouble("speed") == 1.25;
         String text = "if media is playing, pause then wait until media paused then seek to 1:23 then "

@@ -46,6 +46,32 @@ class Approvals(IsolatedAsyncioTestCase):
         await send(writer, dict(token=self.tokens[phone], **hello))
         return await asyncio.wait_for(read(reader), 3)
 
+    async def test_chat_catalog_is_per_phone(self):
+        host = self.host
+        host.set_apps(self.key, True)
+        host.set_sharing(self.key, True)
+        host.set_approvals(self.key, {"mirror"})
+        writer = SimpleNamespace(is_closing=lambda: False)
+        with patch("server.send", new_callable=AsyncMock) as sent, patch.object(host.tasks, "capabilities") as read_catalog:
+            for owner in (self.key, self.other):
+                await host.automation(owner, dict(op="capabilities", chat=True), writer)
+                catalog = sent.await_args.args[1]["catalog"]
+                self.assertEqual(set(catalog), {"permissions"})
+                grants = catalog["permissions"]
+                self.assertFalse(grants["agent"])
+                self.assertEqual(grants["appsAndKeyboard"], owner == self.key)
+                self.assertEqual(grants["clipboard"], owner == self.key)
+                self.assertEqual(grants["autoApproved"], ["mirror"] if owner == self.key else [])
+            read_catalog.assert_not_awaited()
+            host.set_agent(self.key, True)
+            read_catalog.return_value = {"tools": {"volume": "0..100"}}
+            await host.automation(self.key, dict(op="capabilities", chat=True), writer)
+            self.assertIn("volume", sent.await_args.args[1]["catalog"]["tools"])
+            host.set_agent(self.key, False)
+            await host.automation(self.key, dict(op="add", action="volume", value="25", confirmed=True), writer)
+            self.assertIn("Enable Agent", sent.await_args.args[1]["error"])
+            self.assertFalse(host.tasks.jobs)
+
     async def test_restart_and_unpair(self):
         h = self.host
         h.set_approvals(self.key, REQUESTS | {"control"})

@@ -603,8 +603,9 @@ final class Planner {
             throw new IllegalArgumentException("Connected, but the model returned a different action. Try another model.");
     }
 
-    private static JSONObject post(int provider, String key, JSONObject body) throws Exception {
-        HttpsURLConnection c = (HttpsURLConnection) URI.create(ENDPOINTS[provider]).toURL().openConnection();
+    static JSONObject post(int provider, String key, JSONObject body) throws Exception {
+        String endpoint = provider == 1 && body.has("messages") ? "https://api.openai.com/v1/chat/completions" : ENDPOINTS[provider];
+        HttpsURLConnection c = (HttpsURLConnection) URI.create(endpoint).toURL().openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(35000);
         c.setInstanceFollowRedirects(false);
@@ -623,7 +624,7 @@ final class Planner {
             if (code == 401 || code == 403)
                 throw new IllegalArgumentException("HTTP " + code + ". Check the API key and model access for " + PROVIDERS[provider] + ".");
             if (code == 400 || code == 404)
-                throw new IllegalArgumentException("HTTP " + code + ". Check the model ID and JSON support. No action ran.");
+                throw new IllegalArgumentException("HTTP " + code + ". Check the model ID and tool support. No action ran.");
             if (code == 429) throw new IllegalArgumentException("Provider rate limit reached (HTTP 429). Wait before retrying. No task was created.");
             if (code != 200) throw new IllegalArgumentException("Provider returned HTTP " + code + ". Check key, model and quota.");
             try (InputStream in = c.getInputStream()) {

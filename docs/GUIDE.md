@@ -73,9 +73,11 @@ On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils.
 ## Agent
 
 1. Enable **Agent** for your phone on Linux. Enable **Power controls** for lock, suspend, shutdown or restart, **Connections** for radios, and **Apps & keyboard** for apps, windows, browser tabs and searches.
-2. On Android open **Agent**. The default Offline planner understands the examples below. For natural language, tap **On device**, choose OpenAI, Claude, Groq or Gemini and enter an API key for that provider. You can change the model ID. OpenAI uses the Responses API, Claude uses Messages and Groq and Gemini use Chat Completions. For Gemini, enter a Google AI Studio API key. The default model is gemini-3.1-flash-lite. Choose a text model compatible with that endpoint. Groq defaults to openai/gpt-oss-120b.
-3. Enter one request, tap **Review task**, check the exact action, target and time, then confirm. The delay starts when Linux accepts the task. Cancel the preview to discard it. Only a laptop acknowledgement produces **Task added**.
-4. Open **Agent** to review creation, due and finish times, results and failure reasons. **Edit** replaces a pending request and restarts its delay after confirmation. **Delete** removes a pending task. Running actions cannot be recalled.
+2. On Android open **Agent**. Use **On device** for offline commands or choose OpenAI, Claude, Groq or Gemini. Enter your provider key and a model with tool calling. Claude uses Messages. The other providers use Chat Completions. For Gemini, use a Google AI Studio key.
+3. In chat, tap **Send** to ask a question or request an action. The selected provider receives your message directly. It can reply, ask for clarification, check the laptop or call a tool. A chat reply alone never creates a task. Look for the separate Linux result. Offline mode uses **Review task**.
+4. Open **History** to see tasks and results. **Edit** replaces a pending request and restarts its delay after confirmation. **Delete** removes a pending task. Use **Stop remaining steps** to stop a running workflow between steps.
+
+**Run routine actions directly** starts enabled. A model can make a mistake. Turn it off to review every task before sending it to Linux. The setting persists on your phone. Routine actions include media, volume, brightness, app launch, window and tab selection, named sites and status checks. Other operations including power, network changes, key presses, searches, private browsing, closing tabs, edits and schedules require confirmation. A task can contain up to ten steps. Changes already made stay applied.
 
 | Offline example | Effect |
 | --- | --- |
@@ -100,7 +102,7 @@ On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils.
 
 Update Linux and Android together. Enable **Agent** and **Apps & keyboard** for the paired phone. Start one video or song and leave the intended window focused. Try **Media is playing press down arrow button as soon as media ends**. The offline planner also understands **When the song ends press Down**. Check that the preview says **When the current track ends** and confirm.
 
-At review, Linux reports which operations this phone can use. A provider can combine actions with one event, such as “When the movie ends set volume to 30 and lock the screen” or “When the battery drops below 20 percent set brightness to 35”. Supported events include current track completion, playback active or paused, plugged in or unplugged, and battery above or below a percentage. State conditions already satisfied run immediately. Navigation keys include arrows, Page Up and Down, Home, End, Tab, Space, Esc and Enter. The API key only authorizes planning. Check the preview, especially the condition and target, before confirming.
+At review, Linux reports which operations this phone can use. A provider can combine actions with one event, such as “When the movie ends set volume to 30 and lock the screen” or “When the battery drops below 20 percent set brightness to 35”. Supported events include current track completion, playback active or paused, plugged in or unplugged, and battery above or below a percentage. State conditions already satisfied run immediately. Navigation keys include arrows, Page Up and Down, Home, End, Tab, Space, Esc and Enter. Check scheduled conditions and targets before confirming.
 
 Linux waits up to 24 hours after accepting an event. The phone can disconnect. Keep the Linux process running. Use History to edit or delete a pending task. Delayed key presses require Plasma window detection or X11 with wmctrl and xprop. Orbix checks that the window active when the wait started is still active before sending a key. This does not identify a particular tab within the window.
 
@@ -108,9 +110,9 @@ End detection needs one active MPRIS player with duration and position. Orbix co
 
 ### Voice commands and history
 
-Tap the microphone in **Agent** and grant microphone access when asked. Speak in the phone speech service's configured language. Tap the listening button again to cancel. Orbix appends the transcript to your draft. Edit the text, tap **Review task** and check the destination before confirming. Dictation never starts a task by itself. If recognition is unavailable, type instead.
+Tap the microphone in **Agent** and grant microphone access when asked. Speak in the phone speech service's configured language. Tap the listening button again to cancel. Orbix appends the transcript to your draft. Edit the text before tapping **Send** or **Review task**. Dictation never starts a task by itself. If recognition is unavailable, type instead.
 
-Voice recognition uses the device speech service, with on-device recognition preferred on Android 12 and later when available. The system recognizer may use network processing. Orbix does not save microphone audio. The selected planner receives text only when cloud planning is needed.
+Voice recognition uses the device speech service, with on-device recognition preferred on Android 12 and later when available. The system recognizer may use network processing. Orbix does not save microphone audio. In cloud chat, the provider receives the transcript when you send it.
 
 **History** opens the task list. Tap a row for the action, timestamps and outcome. Choose **Command** to return to the draft. Pending private searches can be deleted. To change one, delete it and submit a fresh command.
 
@@ -131,13 +133,13 @@ Enable **Agent** and **Apps & keyboard** on Linux. Orbix supports Brave, Firefox
 | open Gmail in Firefox private mode | Gmail in Firefox private browsing |
 | open GitHub in Edge | GitHub in a regular Edge window |
 
-A phrase opens search results. Orbix does not choose or play a video automatically. The direct commands above work locally even with a cloud planner selected. Complex requests can still go to your provider. Private searches are hidden from Orbix history, including the full task when one step uses private browsing. The laptop holds the target in memory until execution. The browser receives the URL as a process argument and the destination receives the search query. Do not include secrets in commands.
+A phrase opens search results. Orbix does not choose or play a video automatically. Choose Offline to keep the request local. Private searches are hidden from Orbix history, including the full task when one step uses private browsing. The laptop holds the target in memory until execution. The browser receives the URL as a process argument and the destination receives the search query. Do not include secrets in commands.
 
 ### Dynamic plans
 
-Update both apps. Enable **Agent** and the permissions needed for the task on Linux. **Review task** asks Linux for the controls and conditions available to this phone. The catalog describes supported operations and arguments. Hardware, permissions or a player can change after review, so Linux validates the plan again before running it.
+Update both apps. Enable **Agent** and the permissions needed for the task on Linux. Each message asks Linux for the controls and conditions available to this phone. The catalog describes supported operations and arguments. Hardware, permissions or a player can change after review, so Linux validates the plan again before running it.
 
-Use **Test** in provider settings to check the model with a sample volume request. The test makes one billable provider request and runs nothing on Linux. Some recognized requests are handled locally even with a provider selected.
+Use **Test** in provider settings to check a sample volume tool call. It makes one billable request and does not send a task to Linux.
 
 The offline planner understands these examples. Use **then** to join up to ten steps. In an **if** step, separate the condition and action with a comma.
 
@@ -165,7 +167,7 @@ Volume and brightness are read back after changes. Relative adjustments use the 
 
 ### Conditional plans
 
-Try **Check if any browser have YouTube tab open if not then open it**. Orbix recognizes this pattern locally, even with a provider selected. It checks non-private browser windows at execution time and leaves an existing match alone. If no matching tab is found it opens the YouTube homepage in the default browser. Incomplete scans stop the step to avoid opening a duplicate. Enable Apps & keyboard on Linux. The same pattern supports GitHub, Gmail, Google, Reddit, Wikipedia, Spotify, WhatsApp, Netflix and LinkedIn.
+Try **Check if any browser have YouTube tab open if not then open it**. The offline planner recognizes this pattern locally. It checks non-private browser windows at execution time and leaves an existing match alone. If no matching tab is found it opens the YouTube homepage in the default browser. Incomplete scans stop the step to avoid opening a duplicate. Enable Apps & keyboard on Linux. The same pattern supports GitHub, Gmail, Google, Reddit, Wikipedia, Spotify, WhatsApp, Netflix and LinkedIn.
 
 A single delay or event applies to the whole plan. For example, ask “If Firefox is missing launch Firefox, then set volume to 30” or “If a YouTube tab is open switch to that tab, then set brightness to 50”. Check the full preview. Each step can test whether a tab or application window is present or absent. Conditions are evaluated in order. Adjacent opposite checks on the same target share one observation, so an if/else pair runs only one branch. Window matching uses titles and app names. Tabs are identified by title, so a misleading title can give a false match. A false condition skips its step. Errors stop later steps. Earlier changes are kept. Lock, restart, shutdown and suspend must be last.
 
@@ -177,13 +179,13 @@ Browser checks use the same tab discovery as the Apps panel. Orbix may cycle win
 
 **Keep Linux Orbix running.** A confirmed task runs even after the phone disconnects. Permissions are checked again at execution. Closing the host marks unfinished jobs failed. If Linux sleeps past a deadline by more than a minute, Orbix skips that action. Verify the laptop state before retrying an interrupted command. History is available while connected. For non-private tasks Orbix stores task text, targets, timestamps and results in tasks.json in the private Linux configuration directory. Each phone has its own history, with up to 24 pending jobs and approximately 100 recent results. Unpairing removes that phone's history and pending tasks.
 
-**Live planning.** On an updated pair, the model can ask Linux questions before proposing a plan. For example, it can check whether Firefox is running, read the volume, then propose a conditional change. Linux evaluates conditions again at execution. An inaccessible tab list gives an unknown result. Review does not activate other windows to inspect them. An immediate single action may get an extra target check before review.
+**Live checks.** The model can ask for named app, tab, browser or radio checks and selected device readings. Inaccessible tabs give an unknown result. Linux checks conditions and permissions again at execution. The agent can explain manual features like mirroring and webcam setup. Only operations in the current tool catalog are callable.
 
-**Verification and recovery.** Orbix checks the window ID after switching focus. For a named browser it can reuse an active regular page if its accessible URL matches exactly. If it cannot verify the URL after launch, it reports the handoff. A successful handoff does not guarantee a loaded page. Private launches skip URL checks. If an immediate app launch or focus request finds no target before dispatch, **Find another way** asks the provider for a new plan to review. Orbix never automatically repeats a partially executed workflow.
+**Verification and recovery.** Orbix checks window focus and can reuse an active regular page with the exact requested URL. Launching a browser does not guarantee a loaded page. Private launches skip URL checks. If a task fails, check History before asking for another approach. Orbix never automatically repeats a partially executed workflow.
 
-**Follow up.** After a supported simple action completes, select **Follow up** to include the displayed action in your next request. For example, set volume to 35, then ask “Make it 42”. This optional context stays in the current dialog and clears when you change providers. Private searches and multi-step histories are excluded.
+**Conversation.** Try “Set volume to 35”, then “Make it 42”. The next message includes up to six previous exchanges, with replies or action descriptions and status. Orbix omits recognized private browsing requests from this context. Closing chat, disconnecting or changing providers clears the conversation. Linux task history is separate.
 
-**Provider privacy.** Offline planning stays local. Cloud planning sends the request, enabled tool descriptions, conditions, event types and available reading names. The provider may receive status flags about names in the request, radio power and selected volume, brightness, battery, system or playback readings. Orbix does not send full app or tab lists, clipboard contents or automatic task history. Do not include secrets in requests. A review allows up to five provider calls, including one correction, and three distinct live checks including at most one readings snapshot. Provider charges can apply even if you cancel. The key stays in Android activity memory and is never sent to Linux. Choose Offline to clear it.
+**Provider privacy.** Offline commands stay local. Cloud chat sends the message, recent context, available tools, conditions, triggers, Linux permission settings and Android camera and microphone permission flags. Selected device readings and checks about names from the message may also be sent. Full window lists, clipboard contents, camera frames and microphone streams are excluded. A message can use up to five provider calls and three distinct checks including one readings snapshot. Charges can apply even if you cancel. The key stays in activity memory and never goes to Linux. Choose Offline to clear it. Do not include secrets.
 
 ## Apps
 
