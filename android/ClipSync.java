@@ -46,6 +46,23 @@ final class ClipSync implements ClipboardManager.OnPrimaryClipChangedListener {
     private LinearLayout history;
     private Button receive, sendPhone;
     private Intent share;
+
+    void offerLink(Continuity continuity) {
+        if (share == null || !"text/plain".equals(share.getType())) return;
+        CharSequence text = share.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text == null || text.length() > 4096) return;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("(?i)https?://\\S+").matcher(text);
+        if (!match.find()) return;
+        String url = match.group();
+        if (match.find() || !ReadingList.valid(url)) return;
+        Intent original = share;
+        share = null;
+        new AlertDialog.Builder(app).setTitle("Share with Orbix")
+                .setItems(new String[]{"Continuity", "Clipboard"}, (dialog, choice) -> {
+                    if (choice == 0) continuity.show(url);
+                    else { share = original; show(); }
+                }).show();
+    }
     private final Runnable poll = () -> sync(0);
 
     ClipSync(Activity app, SharedPreferences prefs, Button button, Consumer<Boolean> setSync) {

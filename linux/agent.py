@@ -32,7 +32,7 @@ OPPOSITE.update({v: k for k, v in OPPOSITE.items()})
 
 
 def describe(actions, sites, shortcuts, battery):
-    choices = {"site": sorted(sites), "shortcut": sorted(shortcuts), "key": events.KEYS}
+    choices = {"close_site": sorted(sites), "site": sorted(sites), "shortcut": sorted(shortcuts), "key": events.KEYS}
     checks = LEVEL_CHECKS | FLAGS | {"always"}
     if "tab" in actions:
         checks |= DESKTOP

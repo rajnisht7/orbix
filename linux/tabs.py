@@ -77,10 +77,38 @@ class Strip:
                     pending.append(child)
         return []
 
+    async def location(self, frame):
+        pending, seen = [frame], set()
+        urls = set()
+        while pending and len(seen) < 400:
+            parent = pending.pop(0)
+            if tuple(parent) in seen:
+                continue
+            seen.add(tuple(parent))
+            children = (await self.get(parent, "GetChildren", []))[:256]
+            roles = await asyncio.gather(*(self.get(child, "GetRole") for child in children))
+            for node, role in zip(children, roles):
+                if role in (82, 95):
+                    if not await self.state(node, 1 << 25):  # Showing
+                        continue
+                    attrs = await call(self.bus, node, "GetDocumentAttributes", "org.a11y.atspi.Document")
+                    url = attrs.get("DocURL") or attrs.get("URI") or attrs.get("URL")
+                    if not url:
+                        url = await call(self.bus, node, "GetAttributeValue", "org.a11y.atspi.Document",
+                                         "s", ["DocURL"])
+                    urls.add(url)
+                elif role is not None and role not in SKIP and role not in (TAB, STRIP):
+                    pending.append(node)
+        if not pending and len(urls) == 1:
+            return urls.pop()
+        return None
+
     async def run(self, title, target, allowed):
         if not title or PRIVATE.search(title):
             return []
         frame = await self.frame(title)
+        if target == "url":
+            return await self.location(frame) if allowed() else None
         items = await self.find(frame)
         if target is None:
             async def describe(item):

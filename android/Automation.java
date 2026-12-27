@@ -371,6 +371,8 @@ final class Automation {
         if (action.equals("key") || value.contains("\"key\""))
             summary += "\n\nKey presses go to the active window. For a timer or event, keep the same window in focus.";
         if (!trigger.isEmpty()) summary += "\nKeep Orbix running on Linux. The wait expires in 24 hours.";
+        if (action.equals("close_site") || value.contains("\"close_site\""))
+            summary += "\n\nCloses one matching regular tab if found. Save any edits first.";
         if (value.contains("|private|")) summary += "\n\nPrivate query hidden from Orbix history. The search service still receives it.";
         if (action.equals("workflow")) {
             summary += "\n\nLinux checks each step when it runs. A false condition skips that step. A failed requirement stops the plan. Browser checks may switch tabs. Earlier changes stay applied.";

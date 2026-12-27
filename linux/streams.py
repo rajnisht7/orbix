@@ -9,11 +9,12 @@ import time
 
 from PIL import Image, ImageOps
 
+import audio
 from webcam import webcam_device
 
 
 TITLES = {"listen": "Laptop audio", "mic": "Phone microphone", "camera": "Phone webcam"}
-PCM = ("--raw", "--format=s16le", "--rate=48000", "--latency-msec=40", "--client-name=Orbix")
+PCM = ("--raw", "--format=s16le", "--rate=48000", "--client-name=Orbix")
 
 
 def pixels(data, rotation):
@@ -66,19 +67,20 @@ class Device:
             sink = await pactl("get-default-sink")
             if not sink or sink.startswith("orbix_"):
                 raise RuntimeError("Choose a laptop audio output first")
-            command = ("parec", *PCM, "--channels=2", "--device=" + sink + ".monitor")
+            command = ("parec", *PCM, "--latency-msec=20", "--process-time-msec=10",
+                        "--channels=2", "--device=" + sink + ".monitor")
         else:
             sink = "orbix_" + secrets.token_hex(6)
             await self.module("module-null-sink", "sink_name=" + sink, "rate=48000",
                               "channels=1", "channel_map=mono", "sink_properties=device.description=Orbix_Input")
             await self.module("module-remap-source", "master=" + sink + ".monitor",
                               "source_name=" + sink + "_mic", "source_properties=device.description=Orbix_Microphone")
-            command = ("pacat", "--playback", *PCM, "--channels=1", "--device=" + sink)
+            command = ("pacat", "--playback", *PCM, "--latency-msec=40", "--channels=1", "--device=" + sink)
         if not shutil.which(command[0]):
             raise RuntimeError("Install " + command[0] + " on Linux")
         pipe = "stdout" if self.kind == "listen" else "stdin"
         self.proc = await asyncio.create_subprocess_exec(*command, **{pipe: asyncio.subprocess.PIPE})
-        await asyncio.sleep(.12)
+        await asyncio.sleep(.02 if self.kind == "listen" else .12)
         if self.proc.returncode is not None:
             raise RuntimeError("Linux could not start " + TITLES[self.kind])
 
@@ -131,7 +133,7 @@ class Streams:
                 if name not in self.closing and not task.cancelling():
                     task.cancel()
 
-    async def serve(self, host, digest, kind, reader, writer, send):
+    async def serve(self, host, digest, kind, reader, writer, send, realtime=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -159,20 +161,23 @@ class Streams:
                 await setup
             if closed.done() or main.is_closing() or digest not in host.devices:
                 return
-            if kind != "listen":
+            realtime = realtime and kind == "listen"
+            if kind != "listen" or realtime:
                 closed.cancel()
                 await asyncio.gather(closed, return_exceptions=True)
-            await send(writer, {"ready": True})
+            await send(writer, {"ready": True, "audio": 2 if realtime else 1})
             started = True
-            if kind == "listen":
-                audio = asyncio.create_task(device.run(reader, writer))
+            if realtime:
+                await audio.stream(device.proc.stdout, reader, writer)
+            elif kind == "listen":
+                legacy = asyncio.create_task(device.run(reader, writer))
                 try:
-                    done, _ = await asyncio.wait((audio, closed), return_when=asyncio.FIRST_COMPLETED)
-                    if audio in done:
-                        audio.result()
+                    done, _ = await asyncio.wait((legacy, closed), return_when=asyncio.FIRST_COMPLETED)
+                    if legacy in done:
+                        legacy.result()
                 finally:
-                    audio.cancel()
-                    await asyncio.gather(audio, return_exceptions=True)
+                    legacy.cancel()
+                    await asyncio.gather(legacy, return_exceptions=True)
             else:
                 await device.run(reader, writer)
         except (OSError, EOFError, TimeoutError, RuntimeError, ValueError) as error:

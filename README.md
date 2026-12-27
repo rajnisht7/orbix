@@ -45,6 +45,7 @@ If the pointer or keyboard does nothing, check [virtual input permissions](docs/
 | Input | Point, click, scroll with two fingers, go full screen or use a keyboard with arrow keys. |
 | Desktop | Search installed apps, launch one, switch windows and select browser tabs on supported desktops. |
 | Media | View the current title, adjust volume, mute, pause and seek on players that report a timeline. |
+| [Continuity](docs/GUIDE.md#continuity) | Share links, save pages offline and continue a YouTube video on your phone. |
 | Clipboard | Preview text and images from the other device or enable two-way sync while both apps are active. |
 | System | Adjust panel brightness, check battery and resource usage, lock, suspend, restart or shut down. |
 | Network | Switch saved Wi-Fi networks, toggle radios and connect paired Bluetooth devices. |
@@ -60,6 +61,7 @@ Enable **Agent** on Linux. Type or dictate a task, review the proposed action an
 - “Lock screen after 15 minutes.”
 - “When the song ends press Down.”
 - “Check if YouTube is open. If missing, open it.”
+- “Check if YouTube is open in any browser, if yes close it, open it in incognito in Brave and search tmkoc.”
 - “If volume is above 50%, decrease volume by 15 then check muted.”
 - “Launch Firefox then require app Firefox open then focus Firefox.”
 

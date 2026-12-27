@@ -86,6 +86,14 @@ async def dashboard(folder):
     for switch in ui.switches:
         switch.event_generate("<Button-1>", x=5, y=5)
     assert all("abcdef" in group for group in (host.apps, host.sharing, host.network, host.agents, host.power))
+    ui.links()
+    panel = next(w for w in children(window) if isinstance(w, tk.Toplevel) and "Continuity" in w.title())
+    next(w for w in children(panel) if isinstance(w, ttk.Checkbutton) and "Allow" in w.cget("text")).invoke()
+    assert "abcdef" in host.continuity.enabled
+    next(w for w in children(panel) if isinstance(w, ttk.Entry)).insert(0, "https://example.org/")
+    next(w for w in children(panel) if isinstance(w, ttk.Button) and "Save" in w.cget("text")).invoke()
+    assert host.continuity.get("abcdef")["saved"] == ["https://example.org/"]
+    panel.destroy()
     ui.open_clip.invoke()
     ui.viewer.view.update("text", "नमस्ते".encode())
     ui.update()

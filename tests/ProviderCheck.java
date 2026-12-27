@@ -82,6 +82,11 @@ public class ProviderCheck {
                 throw new AssertionError("Accepted " + bad);
             } catch (IllegalArgumentException expected) {}
         }
+        replies.add(answer("{\"action\":\"volume\",\"value\":\"150\",\"delay\":0}"));
+        replies.add(answer("{\"action\":\"volume\",\"value\":\"50\",\"delay\":0}"));
+        assert Planner.request(3, Planner.MODELS[3], token, "Set volume to 50", catalog).getString("value").equals("50");
+        assert replies.isEmpty();
+        assert Planner.local("set volume to 30 and then mute").getString("value").contains("mute_on");
         JSONObject offline = Planner.request(0, "", "", "If volume above 20, lower volume by 5 then pause", catalog);
         assert Planner.describe("workflow", offline.getString("value")).contains("volume above 20%");
         assert Planner.request(0, "", "", "seek to 40%", catalog).getString("value").equals("40");

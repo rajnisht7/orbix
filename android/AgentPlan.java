@@ -12,7 +12,7 @@ final class AgentPlan {
     private static final Pattern WINDOW = Pattern.compile("(?i)^(app|tab) (.+?) (?:is )?(open|missing)$");
     private static final Pattern CHANGE = Pattern.compile(
             "(?i)^(increase|decrease|raise|lower) (volume|brightness) (?:by )?([0-9]{1,3})%?$");
-    private static final Pattern LEVEL = Pattern.compile("(?i)^(?:set )?(volume|brightness|seek) (?:to )?([0-9]{1,3})%$");
+    private static final Pattern LEVEL = Pattern.compile("(?i)^(?:set )?(volume|brightness|seek) (?:to )?([0-9]{1,3})%?$");
     private static final List<String> FLAGS = Arrays.asList("muted", "unmuted", "charging", "unplugged",
             "media_playing", "media_paused", "wifi_on", "wifi_off", "bluetooth_on", "bluetooth_off");
     private static final List<String> READINGS = Arrays.asList("volume", "brightness", "battery", "muted",
@@ -38,7 +38,7 @@ final class AgentPlan {
             boolean down = change.group(1).matches("lower|decrease");
             return action(change.group(2) + "_by", (down ? "-" : "") + change.group(3));
         }
-        if (level.matches())
+        if (level.matches() && (!level.group(1).equals("seek") || lower.endsWith("%")))
             return action(level.group(1).equals("seek") ? "seek_percent" : level.group(1), level.group(2));
         if (lower.equals("unmute")) return action("mute_off", "");
         if (lower.equals("mute")) return action("mute_on", "");
@@ -69,7 +69,7 @@ final class AgentPlan {
 
     static JSONObject sequence(String text, int delay) throws Exception {
         text = text.trim().replaceFirst("(?i)^if ([^,]+?)\\s+then\\s+", "if $1, ");
-        String[] parts = text.split("(?i)\\s*,?\\s+then\\s+", -1);
+        String[] parts = text.split("(?i)\\s*,?\\s+(?:and )?then\\s+", -1);
         if (parts.length == 1 && !text.matches("(?i)^(if |require |check (?!if |whether )).*")) return null;
         if (parts.length > 5) throw new IllegalArgumentException("Use at most five steps.");
         JSONArray steps = new JSONArray();
@@ -102,12 +102,33 @@ final class AgentPlan {
     static void checkIntent(String input, JSONObject plan) throws Exception {
         String text = input.trim().toLowerCase(Locale.ROOT);
         String action = plan.getString("action");
-        boolean guarded = false;
+        boolean guarded = checkClose(text, plan, action);
         if (action.equals("workflow")) {
             JSONArray steps = new JSONArray(plan.getString("value"));
             for (int i = 0; i < steps.length(); ++i)
                 guarded |= !"always".equals(steps.getJSONObject(i).getString("when"));
         }
+        checkTiming(text, plan, guarded);
+    }
+
+    static boolean checkClose(String text, JSONObject plan, String action) throws Exception {
+        text = text.trim().toLowerCase(Locale.ROOT);
+        JSONArray actions = action.equals("workflow") ? new JSONArray(plan.getString("value")) : new JSONArray().put(plan);
+        boolean closing = false;
+        for (int i = 0; i < actions.length(); ++i) {
+            JSONObject step = actions.getJSONObject(i);
+            if (!step.getString("action").equals("close_site")) continue;
+            if (closing || !text.matches(".*\\bclose\\b.*") || text.matches(".*\\b(?:never|not|don't|avoid)\\b.*")
+                    || !text.matches(".*\\b" + Pattern.quote(step.getString("value")) + "\\b.*"))
+                throw new IllegalArgumentException("Confirm one site to close.");
+            closing = true;
+        }
+        if (!closing && text.matches(".*\\bclose (?:it|that tab)\\b.*"))
+            throw new IllegalArgumentException("The planner missed the close step.");
+        return closing;
+    }
+
+    private static void checkTiming(String text, JSONObject plan, boolean guarded) throws Exception {
         if (text.matches("^(?:if|agar)\\b.*") && !guarded && !plan.has("trigger"))
             throw new IllegalArgumentException("The planner missed your condition. Please rephrase.");
         if (text.matches("^(?:when|once|as soon as|jab)\\b.*") && !plan.has("trigger"))
@@ -151,6 +172,8 @@ final class AgentPlan {
                 + "Use app_missing or tab_missing before opening only if absent. Adjacent opposite conditions mean if/else. "
                 + "Use runtime conditions even if you know current state. Use signed volume_by or brightness_by for changes, "
                 + "mute_on or mute_off for a desired state, play or pause for explicit playback. Never guess or toggle instead. "
+                + "close_site closes one verified regular tab if present. Only use for explicit close requests, with always and empty match. "
+                + "Follow with browse for reopening privately. Use youtube for YouTube searches. "
                 + "Use site for websites. browse requires brave/firefox/chrome/chromium/edge|normal/private|web/youtube/site/home|query or site or -. "
                 + "Private requests require private browse. No arbitrary URLs. Power operations must be last. "
                 + "Delay is seconds 0..604800. For a future event use one top-level trigger from triggers with delay 0. "

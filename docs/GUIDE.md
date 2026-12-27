@@ -265,3 +265,28 @@ On VPNs or multiple interfaces, choose the laptop's Wi-Fi IPv4 address explicitl
 ## Implementation
 
 Python/Tk runs the Linux UI and an asyncio TLS server. The native Java Android app uses ZXing Core for scanning. Each message is a newline-terminated JSON object. The QR carries the IPv4 endpoint, the certificate fingerprint and a one-use random invitation. After approval the app receives a separate reconnect token. Linux stores its digest and a private TLS identity under ~/.config/orbix for new installs or ~/.config/deskpilot when an existing identity is present. Android stores the credential in app-private preferences. Keep the configuration private.
+
+## Continuity
+
+Update both apps. Select the phone on Linux, click **Continuity** and allow access for this session. The shared list works independently of clipboard sync. Enable **Apps & keyboard** as well for browser and player actions.
+
+- **Phone to laptop**. Share a web link to Orbix and choose Continuity, or paste it into the phone panel. Pick the default browser or a named browser. Private mode requires a named browser. The default option checks the foreground page and tabs previously handed to the phone in this connection. Other tabs and browsers without readable URLs may open a duplicate.
+- **Laptop to phone**. Paste a link into the Linux panel and save it. On Android, tap a saved link and choose **Open on phone**. Alternatively, use **Laptop tabs** to select a readable browser tab. Listing tabs can shift focus. Orbix needs AT-SPI document URLs to identify the page. Paste the link if the browser does not expose it.
+- **Continue watching**. Tap **YouTube** on the phone. Choose whether to pause the laptop. Orbix uses the video ID and whole seconds from one readable MPRIS player. The receiving app controls whether playback starts at that time. Live streams, missing metadata and multiple active videos can prevent handoff.
+- **Save for later**. Save up to 50 HTTP or HTTPS links. Android caches the list and queues offline saves for the paired laptop. Tap a pending save to retry or remove it. A full list requires deleting a saved link first.
+- **Recent**. Off by default. If enabled, the last 20 handoffs are stored on the laptop. Turn it off to erase them. Private launches bypass history. Orbix skips windows marked private, but some browsers omit this marker or publish private media metadata. Avoid requesting sensitive pages and disable recent activity on shared devices. Saved URLs may contain tokens. Unpair on Linux to remove the laptop copy and forget the device on Android to clear the phone copy.
+
+### Browser workflows
+
+Enable Agent and Apps. Try “Check if YouTube is open in any browser, if yes close it, open it in incognito in Brave and search tmkoc”. Review both steps. Orbix checks for Brave first. If no title matches, it goes straight to private search. If one matches, it checks the site address and focus before sending Ctrl+W once. Keep the browser focused and save unsaved work. Multiple matches, incomplete scans or unverified addresses stop the workflow. The browser accepting the launch does not guarantee that a website loaded. Private task history hides the query.
+
+### Audio timing
+
+Updated peers negotiate 10 ms audio blocks. Linux caps unacknowledged blocks and keeps only the latest captured audio during congestion. Android reads separately from playback and discards late blocks. Short gaps are possible on poor networks. Bluetooth, audio hardware and the network add delay. Older peers use the original PCM stream.
+
+### Device checks
+
+1. Save a link offline, reconnect after an IP change, and check that the laptop shows one entry. Delete it, reconnect again and confirm it stays deleted.
+2. Test a normal tab, a private window, two matching tabs, missing browser access and a page with an unsaved form. Confirm the review, browser selection and history.
+3. Play one YouTube video, request a timestamp with and without pausing, then try two simultaneous videos.
+4. Compare a filmed flash and click on laptop speakers, phone speakers and Bluetooth separately. Interrupt Wi-Fi briefly and check for accumulating delay after recovery.

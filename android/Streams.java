@@ -141,28 +141,54 @@ final class Streams {
         }, "Orbix " + KINDS[slot]).start();
     }
 
+    private static void receive(StreamWire wire, AudioBuffer buffer) {
+        try {
+            while (!wire.closed) {
+                long captured = wire.realtime ? wire.input.readLong() : 0;
+                byte[] data = new byte[AudioBuffer.BYTES];
+                wire.input.readFully(data);
+                long now = System.nanoTime();
+                buffer.offer(wire.realtime ? captured : now, now, data);
+                if (wire.realtime) wire.output.writeByte('+');
+            }
+        } catch (IOException disconnected) {
+            wire.close();
+        }
+    }
+
     private static void listen(StreamWire wire, Runnable ready) throws Exception {
         int mask = AudioFormat.CHANNEL_OUT_STEREO, pcm = AudioFormat.ENCODING_PCM_16BIT;
         AudioTrack track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000).setEncoding(pcm).setChannelMask(mask).build())
-                .setBufferSizeInBytes(Math.max(11520, AudioTrack.getMinBufferSize(48000, mask, pcm)))
+                .setBufferSizeInBytes(Math.max(9600, AudioTrack.getMinBufferSize(48000, mask, pcm)))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
+        AudioBuffer buffer = new AudioBuffer();
+        Thread receiver = new Thread(() -> receive(wire, buffer), "Orbix audio input");
         try {
-            byte[] block = new byte[3840];
+            track.setBufferSizeInFrames(960);
+            receiver.start();
             track.play();
             ready.run();
+            int underruns = track.getUnderrunCount();
             while (!wire.closed) {
-                wire.input.readFully(block);
+                byte[] block = buffer.take();
+                if (block == null) continue;
                 int offset = 0;
                 while (offset < block.length && !wire.closed) {
                     int written = track.write(block, offset, block.length - offset);
                     if (written <= 0) throw new IOException();
                     offset += written;
                 }
+                if (track.getUnderrunCount() > underruns + 2) {
+                    underruns = track.getUnderrunCount();
+                    track.setBufferSizeInFrames(Math.min(2400, track.getBufferSizeInFrames() + 480));
+                }
             }
         } finally {
+            wire.close();
             track.release();
+            receiver.join(500);
         }
     }
 

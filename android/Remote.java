@@ -52,6 +52,7 @@ public final class Remote extends Activity implements Link.Listener {
     private String mediaTarget = "auto";
     private String[] sources = {"auto", "system"};
     private ClipSync clips;
+    private Continuity continuity;
     private Automation automation;
     private Button connections, agent;
     private TextView summary, details;
@@ -274,6 +275,7 @@ public final class Remote extends Activity implements Link.Listener {
         system = button("System", this::showSystem);
         media = button("Media", this::showPlayer);
         clipButton = button("Clipboard", () -> clips.show());
+        continuity = new Continuity(this, prefs, message -> { if (link != null) link.send(message); });
         clips = new ClipSync(this, prefs, clipButton, enabled -> send("sync", ",\"enabled\":" + enabled));
         automation = new Automation(this, args -> send("automation", args));
         connections = button("Network", () -> automation.show(false));
@@ -327,7 +329,9 @@ public final class Remote extends Activity implements Link.Listener {
         LinearLayout actions = line(page, 54);
         fill(actions, button("Left click", () -> send("left", "")));
         fill(actions, button("Right click", () -> send("right", "")));
+        fill(actions, button("Continuity", () -> continuity.show("")));
         setContentView(page);
+        clips.offerLink(continuity);
     }
 
     private void playback(String key) {
@@ -714,6 +718,7 @@ public final class Remote extends Activity implements Link.Listener {
         sources = new String[]{"auto", "system"};
         media.setEnabled(false);
         clipButton.setEnabled(false);
+        continuity.disconnect();
         clips.connection(false, false, false, "");
         if (dashboard != null) dashboard.dismiss();
         if (confirmation != null) confirmation.dismiss();
@@ -783,6 +788,7 @@ public final class Remote extends Activity implements Link.Listener {
                     apps.setEnabled(true);
                     keys.setEnabled(true);
                     system.setEnabled(true);
+                    continuity.paired();
                     streams.connected(prefs.getString("host", ""));
                     mirror.setEnabled(true);
                     media.setEnabled(true);
@@ -798,7 +804,11 @@ public final class Remote extends Activity implements Link.Listener {
                 case "clipStatus":
                     clipStatus(msg);
                     break;
+                case "continuity":
+                    continuity.receive(msg);
+                    break;
                 case "stats":
+                    continuity.update(msg);
                     appsAllowed = msg.optBoolean("apps");
                     appPanel.permission(appsAllowed);
                     if (!appsAllowed) keyboard.close();

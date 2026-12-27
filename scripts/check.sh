@@ -15,7 +15,7 @@ fi
 echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jar" | sha256sum -c -
 export PROBE_CP="$out:android/build/core.jar:$jar:$ANDROID_HOME/platforms/android-35/android.jar"
 javac --release 17 -encoding UTF-8 -cp "$PROBE_CP" -d "$out" android/*.java tests/*.java
-for test in ProviderCheck Gestures QueueCheck Search TimelineCheck; do
+for test in ProviderCheck LiveCheck Gestures QueueCheck Search TimelineCheck; do
     java -ea -cp "$PROBE_CP" "dev.deskpilot.remote.$test"
 done
 python3 tests/interop.py

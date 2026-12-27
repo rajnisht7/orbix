@@ -8,6 +8,7 @@ import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 
+import continuity
 from clipboard_sync import Clipboard
 from controls import POWER
 from tasks import Tasks
@@ -75,6 +76,7 @@ class Host:
         self.mirror = Mirror()
         self.streams = Streams()
         self.clients = set()
+        self.continuity = continuity.Continuity(folder)
         self.clipboard = Clipboard()
         self.media = Media()
         self.keyboard = Keyboard()
@@ -160,6 +162,7 @@ class Host:
     def revoke(self, digest):
         self.network.discard(digest)
         self.agents.discard(digest)
+        self.continuity.store(digest, None)
         self.tasks.revoke(digest)
         self.apps.discard(digest)
         self.set_sharing(digest, False)
@@ -224,7 +227,7 @@ class Host:
                 return
             digest = hashlib.sha256(token.encode()).hexdigest()
             if hello.get("channel") == "stream":
-                await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send)
+                await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send, hello.get("audio") == 2)
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True)
@@ -330,6 +333,8 @@ class Host:
         def can_use_apps():
             return digest in self.devices and digest in self.apps and not writer.is_closing()
 
+        handoff = continuity.Session(self, digest, can_use_apps)
+
         async def commands():
             while True:
                 msg = await queue.get()
@@ -363,6 +368,8 @@ class Host:
                         elif action == "stats":
                             result = await asyncio.to_thread(monitor.sample)
                             result["apps"] = can_use_apps()
+                            result["continuity"] = digest in self.continuity.enabled
+                            result["revision"] = self.continuity.revision
                             result["power"] = digest in self.power
                             result.update(self.clip_status(digest))
                         elif action in POWER and digest not in self.power:
@@ -379,6 +386,7 @@ class Host:
                 if result:
                     await send(writer, result)
 
+        transfer = None
         worker = asyncio.create_task(commands())
         try:
             while digest in self.devices and not writer.is_closing():
@@ -393,10 +401,19 @@ class Host:
                         self.controls.apply(msg)
                     except (ValueError, OSError, ImportError, subprocess.SubprocessError):
                         await send(writer, {"type": "error", "action": action})
+                elif action == "continuity":
+                    if transfer and not transfer.done():
+                        await send(writer, dict(type=action, serial=msg.get("serial"), error="Handoff busy"))
+                    else:
+                        if transfer:
+                            transfer.result()
+                        transfer = asyncio.create_task(handoff.handle(msg, lambda reply: send(writer, reply)))
                 elif queue.full() or worker.done():
                     break
                 else:
                     queue.put_nowait(msg)
         finally:
-            worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+            jobs = [worker] if transfer is None else [worker, transfer]
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)

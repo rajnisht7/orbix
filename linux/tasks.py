@@ -11,6 +11,7 @@ from urllib.parse import quote_plus
 import agent as tools
 import events
 import browse
+import pages
 import radios
 import workflow
 from controls import POWER
@@ -20,7 +21,7 @@ from media import COMMANDS
 from monitor import Monitor
 
 RADIOS = {"wifi_on", "wifi_off", "wifi_switch", "bluetooth_on", "bluetooth_off", "bluetooth_connect"}
-APPS = {"key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
+APPS = {"close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
 TEXT = {"wifi_switch", "bluetooth_connect"} | (APPS - {"youtube_check"})
 LEVELS = tools.LEVELS
 ACTIONS = tools.ACTIONS | RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
@@ -42,7 +43,7 @@ def plan(msg):
         raise ValueError("Unsupported navigation key")
     if action == "browse":
         browse.parse(value)
-    if action == "site" and value not in workflow.SITES:
+    if action in ("site", "close_site") and value not in workflow.SITES:
         raise ValueError("Unsupported site")
     if action == "shortcut" and value not in workflow.SHORTCUTS:
         raise ValueError("Unsupported browser shortcut")
@@ -142,9 +143,20 @@ class Tasks:
     def record(job):
         if not job.get("private"):
             return job
-        return dict(job, action="private", value="", text="Private browser task",
-                    reason="Private task failed. Check browser and permissions."
-                    if job["state"] == "failed" else "")
+        reason = ""
+        if job["state"] == "failed":
+            reason = "Private task failed. Check browser and permissions."
+            for marker, message in (
+                    ("Multiple matching tabs", "Multiple matching tabs. Choose one before retrying."),
+                    ("Cannot verify page URL", "Cannot verify page URL. Check browser accessibility."),
+                    ("Site does not match", "Site does not match. Nothing closed."),
+                    ("Could not find", "Could not find the requested browser."),
+                    ("Browser list changed", "Browser list changed or incomplete. Refresh and retry."),
+                    ("Could not confirm tab change", "Could not confirm tab change. Check the browser.")):
+                if marker in job.get("reason", ""):
+                    reason = message
+                    break
+        return dict(job, action="private", value="", text="Private browser task", reason=reason)
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -361,6 +373,10 @@ class Tasks:
             results = []
 
             steps = workflow.steps(value, plan)
+            if any(step["action"] == "close_site" for step in steps):
+                for step in steps:
+                    if step["action"] == "browse" and step["when"] == "always":
+                        await asyncio.to_thread(browse.command, step["value"])
             previous = None
             for index, step in enumerate(steps, 1):
                 def can_inspect():
@@ -417,6 +433,8 @@ class Tasks:
                 allowed()
                 await asyncio.to_thread(h.keyboard.press, value, 0, allowed)
             return "Pressed " + value
+        if action == "close_site":
+            return await pages.close_site(h, workflow.SITES[value], allowed)
         if action == "browse":
             return await asyncio.to_thread(browse.launch, value, allowed)
         if action == "site":

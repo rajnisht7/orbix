@@ -36,7 +36,12 @@ def parse(value):
 
 
 def command(value):
-    browser, mode, url = parse(value)
+    return destination(*parse(value))
+
+
+def destination(browser, mode, url):
+    if browser not in BROWSERS or mode not in ("private", "normal"):
+        raise ValueError("Invalid browser selection")
     names, flatpak_id, flag = BROWSERS[browser]
     executable = next((path for name in names if (path := shutil.which(name))), None)
     if executable:
@@ -53,7 +58,10 @@ def command(value):
 
 
 def launch(value, allowed):
-    args = command(value)
+    return start(command(value), allowed)
+
+
+def start(args, allowed):
     if not allowed():
         raise ValueError("Apps access disabled")
     process = subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL,

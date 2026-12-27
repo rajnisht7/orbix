@@ -8,7 +8,7 @@ public class AgentProbe implements Link.Listener {
     private final BlockingQueue<JSONObject> messages = new LinkedBlockingQueue<>();
 
     public void receive(Link link, JSONObject message) {
-        if ("automation".equals(message.optString("type"))) messages.add(message);
+        if ("automation".equals(message.optString("type")) || "continuity".equals(message.optString("type"))) messages.add(message);
         if ("ready".equals(message.optString("type")))
             link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
     }
@@ -47,12 +47,57 @@ public class AgentProbe implements Link.Listener {
         throw new AssertionError("Task did not finish");
     }
 
+    private void handoff(Link link) throws Exception {
+        String url = "https://example.org/?a=2&b=3";
+        ReadingList queue = new ReadingList("");
+        queue.save(url);
+        queue.save(url);
+        queue = new ReadingList(queue.encode());
+        assert queue.pending.length() == 1;
+        queue.acknowledge("wrong");
+        JSONObject save = queue.pending.getJSONObject(0);
+        link.send(save.put("type", "continuity").put("serial", 1).put("op", "save").toString());
+        assert messages.poll(5, TimeUnit.SECONDS).getString("url").equals(url);
+        queue.acknowledge(messages.poll(5, TimeUnit.SECONDS).getString("ticket"));
+        assert queue.pending.length() == 0;
+        link.send(new JSONObject().put("type", "continuity").put("serial", 2).put("op", "list").toString());
+        assert messages.poll(5, TimeUnit.SECONDS).getString("url").equals(url);
+        assert !messages.poll(5, TimeUnit.SECONDS).getBoolean("history");
+    }
+
+    private void browser(Link link) throws Exception {
+        link.send(new JSONObject().put("type", "automation").put("op", "capabilities").put("dynamic", true).toString());
+        JSONObject catalog = reply("capabilities").getJSONObject("catalog");
+        String text = "check if youtube is open in any browser, if yes close it, open it in incognito in brave and search tmkoc";
+        JSONObject plan = null;
+        for (int provider = 0; provider < Planner.PROVIDERS.length; provider++) {
+            plan = Planner.request(provider, "", "", text, catalog);
+            JSONArray steps = new JSONArray(plan.getString("value"));
+            assert steps.length() == 2;
+            assert steps.getJSONObject(0).getString("action").equals("close_site");
+            assert steps.getJSONObject(1).getString("value").equals("brave|private|youtube|tmkoc");
+        }
+        link.send(plan.put("type", "automation").put("op", "add").put("text", text).put("confirmed", true).toString());
+        String id = reply("add").getString("id");
+        for (int i = 0; i < 40; i++) {
+            link.send(new JSONObject().put("type", "automation").put("op", "result").put("id", id).toString());
+            JSONObject job = reply("result");
+            assert !job.toString().contains("tmkoc");
+            if ("completed".equals(job.getString("state"))) return;
+            assert !"failed".equals(job.getString("state")) : job;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Browser task timed out");
+    }
+
     public static void main(String[] args) throws Exception {
         AgentProbe probe = new AgentProbe();
         String address = new BufferedReader(new InputStreamReader(System.in)).readLine();
         Link link = new Link(address, "Test", probe);
         try {
             probe.exercise(link);
+            probe.handoff(link);
+            probe.browser(link);
         } finally {
             link.shutdown();
             link.join(3000);

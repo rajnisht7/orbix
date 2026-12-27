@@ -323,6 +323,14 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Disk 51%", job["reason"])
             self.assertIn("Now playing", job["reason"])
 
+    async def test_missing_browser_before_close(self):
+        with patch("browse.command", side_effect=ValueError("Missing")), patch("pages.close_site") as close:
+            job = self.workflow(dict(action="close_site", value="youtube", when="always", match=""),
+                                dict(action="browse", value="brave|private|youtube|test", when="always", match=""))
+            await self.wait(job)
+            self.assertEqual(job["state"], "failed")
+            close.assert_not_called()
+
     async def test_private_task_redaction(self):
         query = "never store this phrase"
         value = "brave|private|web|" + query

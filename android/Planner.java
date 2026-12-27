@@ -17,7 +17,7 @@ final class Planner {
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"};
     private static final String ACTIONS = "lock suspend shutdown restart wifi_on wifi_off wifi_switch "
             + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
-            + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing site shortcut browse key "
+            + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing close_site site shortcut browse key "
             + "volume_by brightness_by mute_on mute_off play pause seek_percent";
     private static final String SITES = "youtube github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
     private static final String SHORTCUTS = "new_tab next_tab previous_tab reload reopen_tab back forward";
@@ -77,7 +77,7 @@ final class Planner {
             if (!query && !actions.contains(name)) {
                 String group = contains("lock shutdown restart suspend", name) ? "Power controls" :
                         name.startsWith("wifi") || name.startsWith("bluetooth") ? "Connections" :
-                        contains("key browse launch focus tab site shortcut web_search youtube_search youtube_if_open youtube_check", name)
+                        contains("key browse launch focus tab close_site site shortcut web_search youtube_search youtube_if_open youtube_check", name)
                                 ? "Apps & keyboard" : "";
                 if (group.isEmpty()) throw new IllegalArgumentException("Update Orbix on Linux to use " + name);
                 throw new IllegalArgumentException("Enable " + group + " for this phone on Linux.");
@@ -282,12 +282,40 @@ final class Planner {
                     result.append(browserLabel(step.getString("value")));
                     continue;
                 }
+                if (name.equals("close_site")) {
+                    result.append("Close one regular ").append(step.getString("value")).append(" tab if open");
+                    continue;
+                }
                 result.append(name.equals("site") ? "open" : name.replace('_', ' ')).append(" ").append(step.getString("value"));
             }
             return result.toString().trim();
         } catch (Exception e) {
             return "Invalid plan";
         }
+    }
+
+    private static JSONObject reopen(String input) throws Exception {
+        String text = input.trim().replaceAll("\\s+", " ");
+        String site = "(" + SITES.replace(" ", "|") + ")";
+        String browser = "(" + BROWSERS.replace(" ", "|") + ")";
+        String mode = "(incognito|private|inprivate)";
+        Matcher request = Pattern.compile("(?i)^(?:check (?:if|whether) |if )" + site
+                + "(?: tab)? (?:is )?open(?: in any browser)?[,?]? (?:if (?:yes|so)[, ]+)?(?:then )?close (?:it|that tab|\\1)"
+                + "[,.]? (?:and )?(?:then )?(?:re)?open (?:it|\\1) in (?:"
+                + mode + "(?: mode)? (?:in |on )?" + browser + "|" + browser + "(?: in)? " + mode + "(?: mode)?)"
+                + "(?:[, ]+(?:and |then )?search (?:for )?(.+))?$").matcher(text);
+        if (!request.matches()) return null;
+        String name = request.group(1).toLowerCase(Locale.ROOT);
+        String app = request.group(request.group(3) == null ? 4 : 3).toLowerCase(Locale.ROOT);
+        String query = request.group(6);
+        if (query != null && (!name.equals("youtube") || query.matches("(?i).*(?:[,;]| then | and (?:open|close|launch|lock) ).*")))
+            return null;
+        String target = query == null ? "site|" + name : "youtube|" + query;
+        JSONArray steps = new JSONArray();
+        steps.put(new JSONObject().put("action", "close_site").put("value", name).put("when", "always").put("match", ""));
+        steps.put(new JSONObject().put("action", "browse").put("value", app + "|private|" + target)
+                .put("when", "always").put("match", ""));
+        return workflow(new JSONObject().put("steps", steps).put("delay", 0));
     }
 
     private static JSONObject siteRequest(String input) throws Exception {
@@ -316,7 +344,7 @@ final class Planner {
                 || !(value instanceof String) || !(delay instanceof Integer) || (int) delay < 0 || (int) delay > 604800)
             throw new IllegalArgumentException("Unsupported request. Try a supported action or a shorter sequence.");
         String v = ((String) value).trim();
-        if ((action.equals("site") && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
+        if (((action.equals("site") || action.equals("close_site")) && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
             throw new IllegalArgumentException("Unsupported site or browser shortcut.");
         if (action.equals("browse")) browserParts(v);
         if (action.equals("key")) {
@@ -328,7 +356,7 @@ final class Planner {
         }
         if (action.equals("seek_percent") && !v.matches("[1-9]?[0-9]"))
             throw new IllegalArgumentException("Seek from 0 to 99 percent.");
-        boolean target = Arrays.asList("volume_by", "brightness_by", "seek_percent", "key", "browse", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
+        boolean target = Arrays.asList("volume_by", "brightness_by", "seek_percent", "key", "browse", "close_site", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
                 "youtube_if_open", "web_search", "volume", "brightness").contains(action);
         if (target == v.isEmpty() || v.length() > 160 || v.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
             throw new IllegalArgumentException("Check the task target.");
@@ -351,7 +379,8 @@ final class Planner {
             input = input.substring(0, timer.start());
         }
         if (seconds < 0 || seconds > 604800) throw new IllegalArgumentException("Choose a delay up to seven days.");
-        JSONObject conditional = siteRequest(input);
+        JSONObject conditional = reopen(input);
+        if (conditional == null) conditional = siteRequest(input);
         if (conditional != null) return conditional.put("delay", (int) seconds);
         JSONObject sequence = AgentPlan.sequence(input, (int) seconds);
         if (sequence != null) return sequence;
@@ -446,11 +475,15 @@ final class Planner {
             checkCatalog(plan, catalog);
             if (catalog.has("tools")) AgentPlan.checkIntent(input, plan);
         }
+        if (catalog == null || !catalog.has("tools")) {
+            AgentPlan.checkClose(input, plan, plan.getString("action"));
+        }
         return plan;
     }
 
     private static JSONObject generate(int provider, String model, String key, String input, JSONObject catalog) throws Exception {
-        if (provider == 0) return checkPrivacy(input, local(input));
+        if (provider == 0 || reopen(TIMER.matcher(input).replaceFirst("")) != null)
+            return checkPrivacy(input, local(input));
         if (END.matcher(input).find()) {
             try {
                 JSONObject event = localEvent(input);
@@ -482,11 +515,18 @@ final class Planner {
                     inspected = true;
                     continue;
                 }
-                if (candidate.length() > 0) candidate = validate(candidate);
-            } catch (org.json.JSONException bad) {
+                if (candidate.length() > 0) {
+                    candidate = validate(candidate);
+                    if (dynamic) {
+                        checkCatalog(candidate, catalog);
+                        AgentPlan.checkIntent(input, candidate);
+                        checkPrivacy(input, candidate);
+                    }
+                }
+            } catch (org.json.JSONException | IllegalArgumentException bad) {
                 if (!dynamic || corrected) throw bad;
                 corrected = true;
-                feedback += " Invalid JSON. Use the exact schema and original intent, or return {}.";
+                feedback += " Invalid plan. Check each condition, action, target and timing. Use the exact schema and original intent, or return {}.";
                 continue;
             }
             if (candidate.length() == 0)

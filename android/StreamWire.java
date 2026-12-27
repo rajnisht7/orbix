@@ -10,6 +10,7 @@ final class StreamWire implements AutoCloseable {
     DataInputStream input;
     DataOutputStream output;
     volatile boolean closed;
+    boolean realtime;
 
     StreamWire(String address) {
         link = new Link(address, "Stream", null);
@@ -21,6 +22,7 @@ final class StreamWire implements AutoCloseable {
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = new DataOutputStream(socket.getOutputStream());
         JSONObject request = new JSONObject().put("channel", "stream").put("kind", kind).put("token", link.token());
+        if (kind.equals("listen")) request.put("audio", 2);
         output.write((request + "\n").getBytes(StandardCharsets.UTF_8));
         StringBuilder header = new StringBuilder();
         while (header.length() < 1024) {
@@ -28,6 +30,7 @@ final class StreamWire implements AutoCloseable {
             if (b == '\n') {
                 JSONObject reply = new JSONObject(header.toString());
                 if (!reply.optBoolean("ready")) throw new Refused(reply.optString("error", "Stream unavailable"));
+                realtime = reply.optInt("audio") == 2;
                 socket.setSoTimeout(12000);
                 return;
             }

@@ -17,6 +17,8 @@ from server import Host
 from discovery import Discovery
 from streams import TITLES
 from webcam import cameras, create_camera, install_hint
+import browse
+import continuity
 import session
 
 BG, PANEL, TILE, LINE = "#0e121a", "#151b26", "#202a39", "#293342"
@@ -99,6 +101,92 @@ class Switch(tk.Canvas):
         draw.ellipse((x-33, 19, x+33, 85), fill=BG if on else INK)
         self.photo = ImageTk.PhotoImage(image.resize((44, 26), Image.Resampling.LANCZOS))
         self.create_image(22, 13, image=self.photo)
+
+
+class LinksWindow:
+    def __init__(self, root, host, owner):
+        self.host, self.owner, self.book = host, owner, host.continuity
+        self.win = win = tk.Toplevel(root, bg=BG, padx=20, pady=18)
+        win.title("Orbix · Continuity")
+        label(win, host.devices[owner], 17, bold=True).pack(fill="x")
+        self.access = tk.BooleanVar(value=owner in self.book.enabled)
+        ttk.Checkbutton(win, text="Allow Continuity this session", variable=self.access,
+                        command=self.toggle).pack(anchor="w", pady=8)
+        label(win, "Apps access also allows opening links and reading browser tabs and media URLs.",
+              10, MUTED, wraplength=490).pack(fill="x")
+        self.entry = ttk.Entry(win, width=52)
+        self.entry.pack(fill="x", pady=(14, 4))
+        button(win, "Save link for phone", self.save).pack(fill="x")
+        self.history = tk.BooleanVar()
+        ttk.Checkbutton(win, text="Remember recent handoffs", variable=self.history,
+                        command=lambda: self.change("history", self.history.get())).pack(anchor="w", pady=10)
+        self.items = tk.Listbox(win, height=10, bg=PANEL, fg=INK, selectbackground=DIM,
+                                selectforeground=MINT, bd=0, highlightthickness=0, exportselection=False)
+        self.items.pack(fill="both", expand=True)
+        row = tk.Frame(win, bg=BG)
+        row.pack(fill="x", pady=10)
+        button(row, "Open", self.open).pack(side="left")
+        button(row, "Delete", self.remove).pack(side="left")
+        button(row, "Clear recent", lambda: self.change("clear", None)).pack(side="right")
+        self.status = label(win, "Paste a web link to add it to the shared reading list.", 10, MINT)
+        self.status.pack(fill="x")
+        self.rev = -1
+        self.refresh()
+
+    def toggle(self):
+        if self.access.get() and self.owner in self.host.devices:
+            self.book.enabled.add(self.owner)
+        else:
+            self.book.enabled.discard(self.owner)
+
+    def change(self, op, value):
+        if self.owner not in self.host.devices:
+            return False
+        try:
+            self.book.change(self.owner, op, value)
+            self.status.configure(text="Saved locally. Sync requires Continuity on both devices.")
+            return True
+        except (OSError, ValueError) as error:
+            self.status.configure(text=str(error)[:65])
+            return False
+
+    def save(self):
+        if self.change("save", self.entry.get().strip()):
+            self.entry.delete(0, "end")
+
+    def remove(self):
+        if self.items.curselection():
+            self.change("delete", self.urls[self.items.curselection()[0]])
+
+    def open(self):
+        if self.items.curselection():
+            url = self.urls[self.items.curselection()[0]]
+            if messagebox.askyesno("Open link?", url, parent=self.win):
+                asyncio.create_task(self.launch(url))
+
+    async def launch(self, url):
+        try:
+            await asyncio.to_thread(browse.start, ["xdg-open", continuity.link(url)],
+                                    lambda: self.owner in self.host.devices)
+        except (ValueError, OSError):
+            if self.win.winfo_exists():
+                self.status.configure(text="Could not open link")
+
+    def refresh(self):
+        if self.owner not in self.host.devices:
+            self.win.destroy()
+            return
+        self.access.set(self.owner in self.book.enabled)
+        if self.rev != self.book.revision:
+            state = self.book.get(self.owner)
+            self.rev = self.book.revision
+            self.history.set(state["history"])
+            self.urls = state["saved"] + state["recent"]
+            self.items.delete(0, "end")
+            for field in ("saved", "recent"):
+                for url in state[field]:
+                    self.items.insert("end", field.title() + "   " + url)
+        self.win.after(400, self.refresh)
 
 
 class ClipboardWindow:
@@ -285,6 +373,7 @@ class Dashboard:
         actions.pack(fill="x", pady=6)
         self.open_clip = button(actions, "Open clipboard", self.clipboard)
         self.open_clip.pack(side="left")
+        button(actions, "Continuity", self.links).pack(side="left", padx=5)
         button(actions, "Unpair", self.revoke, "Red.TButton").pack(side="right")
         self.update()
 
@@ -352,6 +441,11 @@ class Dashboard:
         if key and messagebox.askyesno("Unpair phone", "Disconnect this phone and remove its access?", parent=self.root):
             self.host.revoke(key)
             self.update()
+
+    def links(self):
+        key = self.selected()
+        if key in self.host.devices:
+            LinksWindow(self.root, self.host, key)
 
     def clipboard(self):
         key = self.selected()

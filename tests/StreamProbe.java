@@ -38,7 +38,12 @@ public class StreamProbe {
             mic.start("mic");
             camera.start("camera");
             byte[] audio = new byte[3840];
-            listen.input.readFully(audio);
+            assert listen.realtime;
+            for (int i = 0; i < 2; i++) {
+                assert listen.input.readLong() > 0;
+                listen.input.readFully(audio, i * 1920, 1920);
+                listen.output.writeByte('+');
+            }
             for (byte sample : audio) assert sample == 23;
             byte[] block = new byte[1920];
             Arrays.fill(block, (byte) 42);
