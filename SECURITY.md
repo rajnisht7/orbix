@@ -2,9 +2,11 @@
 
 Use Orbix on a trusted private network. Do not expose the listening port to the internet. Run the Linux host as a regular desktop user. Access to /dev/uinput lets programs running as that user inject input into the desktop. Grant it only where appropriate.
 
-Pairing uses a short-lived invitation and a pinned TLS certificate. Keep the QR code private. Check the requesting device before approving. Use **Unpair** on Linux to revoke a phone. Forgetting a laptop on the phone only removes its local credential.
+Pairing uses a short-lived invitation and a pinned TLS certificate. Keep the QR code private. Check the requesting device before approving. Use **Unpair** on Linux to revoke a phone. Forgetting a laptop on the phone removes its local credential and chats. Revoke the phone on Linux to end access.
 
 The Linux host stores its TLS identity, device records and task history under ~/.config/orbix or the existing ~/.config/deskpilot directory. Treat these folders as sensitive. Avoid typing private data into task descriptions. Clipboard synchronization is optional. Disable it before copying sensitive information.
+
+Android stores regular conversations in app-private preferences, separated by laptop certificate and provider. A managed private chat retains the browser and destination category without saving private search text. The Linux host starts a dedicated Chromium-family process with a temporary profile and an inherited control pipe. It does not expose a debugging port or attach to the regular browser profile. Only validated destinations are sent to the recorded private target. A crash may leave temporary profile files behind.
 
 Cloud chat shares messages, up to six recent exchanges, the enabled tool catalog and permission flags with your chosen provider. The model can request selected readings and status flags for named targets. Full app and tab lists stay local. Treat model output as fallible. Turn off **Run routine actions directly** to require review for every task. Linux checks permissions independently. Speech recognition may use a network service. Use typed offline commands to avoid these services. Rotate credentials exposed in chat, logs or Git history.
 

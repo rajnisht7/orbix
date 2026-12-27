@@ -59,7 +59,7 @@ final class PlanResponse {
         return text.toString();
     }
 
-    private static String browserValue(Object raw) throws JSONException {
+    static String browserValue(Object raw) throws JSONException {
         String[] parts;
         if (raw instanceof JSONObject) {
             JSONObject args = (JSONObject)raw;

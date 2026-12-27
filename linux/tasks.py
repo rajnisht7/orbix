@@ -12,8 +12,9 @@ import agent as tools
 import events
 import browse
 import continuity
-import pages
 import observations
+import pages
+import private_tab
 import radios
 import workflow
 from controls import POWER
@@ -161,6 +162,7 @@ class Tasks:
         self.jobs = json.loads(self.path.read_text()) if self.path.exists() else []
         self.timers = {}
         self.radio_lock = asyncio.Lock()
+        self.private_tabs = private_tab.Sessions()
         for job in self.jobs:
             if job["state"] in ("running", "pending"):
                 self.finish(job, "failed", "Linux host stopped before completion")
@@ -182,7 +184,12 @@ class Tasks:
                 if marker in job.get("reason", ""):
                     reason = message
                     break
-        return dict(job, action="private", value="", text="Private browser task", reason=reason)
+        if private_tab.LOST in job.get("reason", ""):
+            reason = private_tab.LOST
+        record = dict(job, action="private", value="", text="Private browser task", reason=reason)
+        record.pop("thread", None)
+        record.pop("resume", None)
+        return record
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -301,6 +308,13 @@ class Tasks:
             if not isinstance(msg["trackId"], str) or not re.fullmatch("[a-f0-9]{32}", msg["trackId"]):
                 raise ValueError("Review the current media again")
             job["trackId"] = msg["trackId"]
+        if "thread" in msg or "resume" in msg:
+            thread = msg.get("thread")
+            if (not isinstance(thread, str) or not re.fullmatch("[0-9a-f]{32}", thread)
+                    or type(msg.get("resume")) is not bool or not private or delay or event
+                    or sum(s["action"] == "browse" for s in steps) != 1):
+                raise ValueError("Invalid private conversation")
+            job.update(thread=thread, resume=msg["resume"])
         if private:
             job["private"] = True
         before = self.jobs
@@ -338,6 +352,7 @@ class Tasks:
         raise ValueError("No running plan to stop")
 
     def revoke(self, owner):
+        self.private_tabs.clear(owner)
         for job in self.jobs[:]:
             if job["owner"] == owner:
                 task = self.timers.pop(job["id"], None)
@@ -347,6 +362,7 @@ class Tasks:
         self.save()
 
     def close(self):
+        self.private_tabs.clear()
         for task in self.timers.values():
             task.cancel()
         self.timers.clear()
@@ -521,6 +537,8 @@ class Tasks:
         if action == "close_site":
             return await pages.close_site(h, workflow.SITES[value], allowed)
         if action == "browse":
+            if job.get("thread"):
+                return await self.private_tabs.visit(owner, job["thread"], value, job["resume"], allowed)
             return await pages.visit(value, allowed)
         if action == "site":
             await asyncio.to_thread(open_site, value)

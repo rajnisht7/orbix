@@ -33,6 +33,10 @@ final class Automation {
     private ScrollView transcript;
     private LinearLayout bubbles;
     private CheckBox direct;
+    private ChatBook book;
+    private Button menu;
+    private Dialog drawer;
+    private boolean privateTabs;
     private String requestText = "", pending = "";
     private boolean sending;
     private final Runnable sendTimeout = () -> {
@@ -60,6 +64,7 @@ final class Automation {
     private void planning(boolean busy) {
         submit.setEnabled(!busy);
         direct.setEnabled(!busy);
+        menu.setEnabled(!busy && provider != 0);
         input.setEnabled(!busy);
         mic.setEnabled(!busy);
         providerButton.setEnabled(!busy);
@@ -134,6 +139,8 @@ final class Automation {
         return (provider == 0 ? "On device" : Planner.PROVIDERS[provider]) + "  ▾";
     }
 
+    private final Runnable scrollEnd = () -> transcript.scrollTo(0, bubbles.getHeight());
+
     private void bubble(String text, boolean user) {
         TextView item = new TextView(app);
         item.setText(text);
@@ -146,18 +153,92 @@ final class Automation {
         box.gravity = user ? Gravity.END : Gravity.START;
         box.setMargins(user ? dp(28) : 0, dp(5), user ? 0 : dp(28), dp(5));
         bubbles.addView(item, box);
-        if (bubbles.getChildCount() > 60) bubbles.removeViewAt(0);
-        ScrollView view = transcript;
-        view.post(() -> view.scrollTo(0, view.getChildAt(0).getHeight()));
+
+        transcript.removeCallbacks(scrollEnd);
+        transcript.post(scrollEnd);
     }
 
-    private void resetChat() {
+    private void restore() {
         chat.clear();
         bubbles.removeAllViews();
-        bubble(provider == 0 ? "Offline controls · Choose a provider above to chat."
-                : "Ask a question or tell me what to do on your laptop.", false);
+        input.setText("");
+        editing = "";
+        cancelEdit.setVisibility(View.GONE);
+        if (status != null) status.setText("");
         direct.setVisibility(provider == 0 ? View.GONE : View.VISIBLE);
-        submit.setText(provider == 0 ? "Review task" : "Send");
+        menu.setEnabled(provider != 0);
+        submit.setContentDescription(provider == 0 ? "Review task" : "Send");
+        if (provider == 0) {
+            bubble("Choose a provider to chat, or use offline controls.", false);
+            return;
+        }
+        chat.bind(book.route);
+        if (book.messages.length() == 0 && book.route.isEmpty())
+            bubble("Ask a question or tell me what to do on your laptop.", false);
+        for (int i = 0; i < book.messages.length(); i++) {
+            JSONArray pair = book.messages.optJSONArray(i);
+            bubble(pair.optString(0), true);
+            bubble(pair.optString(1), false);
+            if (i >= book.messages.length() - 6) chat.remember(pair.optString(0), pair.optString(2));
+        }
+        if (!book.route.isEmpty()) bubble("Private chat · " + book.route.split("[|]")[0]
+                + "\nPrivate messages are hidden. Use a new chat for regular browsing.", false);
+    }
+
+    private void sidebar() {
+        pauseVoice();
+        LinearLayout panel = column();
+        panel.setBackgroundColor(Ui.BG);
+        drawer = new Dialog(app);
+        drawer.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        button(panel, "+  New chat", () -> {
+            drawer.dismiss();
+            book.open("");
+            restore();
+        });
+        label(panel, "Recent chats", Ui.MUTED);
+        ScrollView scroll = new ScrollView(app);
+        LinearLayout rows = new LinearLayout(app);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(rows);
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        for (String key : book.chats()) {
+            LinearLayout row = new LinearLayout(app);
+            Button title = Ui.button(app, book.title(key), () -> {
+                drawer.dismiss();
+                book.open(key);
+                restore();
+            });
+            title.setSingleLine();
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            title.setPadding(dp(12), 0, dp(6), 0);
+            if (key.equals(book.id)) Ui.tint(title, 0xff154840, Ui.MINT);
+            row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1));
+            Button remove = Ui.button(app, "×", () -> {
+                drawer.dismiss();
+                child = new AlertDialog.Builder(app).setTitle("Delete chat?")
+                        .setMessage("This removes the conversation from this phone and ends its managed private window. Laptop tasks stay in History.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, w) -> {
+                            boolean current = book.id.equals(key);
+                            book.delete(key);
+                            send.accept(",\"op\":\"endChat\",\"thread\":" + JSONObject.quote(key));
+                            if (current) restore();
+                        }).show();
+            });
+            remove.setContentDescription("Delete chat " + book.title(key));
+            remove.setTextSize(22);
+            row.addView(remove, dp(48), dp(54));
+            rows.addView(row);
+        }
+        if (rows.getChildCount() == 0) label(rows, "No chats yet", Ui.MUTED);
+        drawer.setContentView(panel);
+        drawer.setCanceledOnTouchOutside(true);
+        Window window = drawer.getWindow();
+        window.setGravity(Gravity.START);
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setLayout(Math.min(dp(352), app.getResources().getDisplayMetrics().widthPixels * 85 / 100), -1);
+        drawer.show();
     }
 
     private void compose(LinearLayout body) {
@@ -165,7 +246,18 @@ final class Automation {
         providerButton.setContentDescription("Choose planner");
         Ui.tint(providerButton, Ui.PANEL, Ui.MINT);
         historyButton = Ui.button(app, "History", () -> historyMode(!showHistory));
-        pair(body, providerButton, historyButton);
+        LinearLayout header = new LinearLayout(app);
+        menu = Ui.button(app, "☰", this::sidebar);
+        menu.setContentDescription("Chats");
+        menu.setTextSize(20);
+        Button close = Ui.button(app, "×", this::close);
+        close.setContentDescription("Close chat");
+        close.setTextSize(26);
+        header.addView(menu, dp(48), dp(48));
+        header.addView(providerButton, new LinearLayout.LayoutParams(0, dp(48), 1));
+        header.addView(historyButton, dp(76), dp(48));
+        header.addView(close, dp(48), dp(48));
+        body.addView(header);
         composer = new LinearLayout(app);
         composer.setOrientation(LinearLayout.VERTICAL);
         composer.setPadding(0, dp(12), 0, 0);
@@ -202,11 +294,12 @@ final class Automation {
         field.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
         mic = Ui.button(app, "", () -> voice.toggle());
         field.addView(mic, dp(48), dp(48));
+        submit = Ui.button(app, "↑", this::review);
+        submit.setTextSize(24);
+        field.addView(submit, dp(48), dp(48));
         composer.addView(field);
         cancelEdit = button(composer, "Cancel edit", () -> edit(null));
         cancelEdit.setVisibility(View.GONE);
-        submit = button(composer, "Review task", this::review);
-        ((LinearLayout.LayoutParams) submit.getLayoutParams()).topMargin = dp(10);
         Ui.tint(submit, Ui.MINT, Ui.BG);
         voice = new Dictation(app, text -> status.setText(text), spoken -> {
             String prior = input.getText().toString().trim();
@@ -214,7 +307,8 @@ final class Automation {
             input.setSelection(input.length());
         }, this::microphone);
         microphone(false);
-        resetChat();
+        book = new ChatBook(app, provider);
+        restore();
     }
 
     private void historyMode(boolean show) {
@@ -223,6 +317,7 @@ final class Automation {
         main.removeCallbacks(sendTimeout);
         watching = "";
         showHistory = show;
+        menu.setEnabled(!show && provider != 0);
         composer.setVisibility(show ? View.GONE : View.VISIBLE);
         ((View)list.getParent()).setVisibility(show ? View.VISIBLE : View.GONE);
         heading.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -253,7 +348,8 @@ final class Automation {
         status.setTextColor(Ui.MINT);
         status.setTextSize(13);
         status.setPadding(dp(4), dp(8), dp(4), dp(4));
-        body.addView(status);
+        if (agent) body.addView(status, 1);
+        else body.addView(status);
         heading = label(body, "", Ui.TEXT);
         list = new LinearLayout(app);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -261,10 +357,13 @@ final class Automation {
         scroll.addView(list);
         if (agent) body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         else body.addView(scroll);
-        dialog = new AlertDialog.Builder(app).setTitle(agent ? "Orbix" : "Connections")
-                .setView(body).setNegativeButton("Close", null).show();
+        AlertDialog.Builder builder = new AlertDialog.Builder(app).setView(body);
+        if (!agent) builder.setTitle("Connections").setNegativeButton("Close", null);
+        dialog = builder.show();
         if (agent) {
             Window window = dialog.getWindow();
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            body.setBackgroundColor(Ui.BG);
             window.setLayout(-1, -1);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
@@ -295,6 +394,9 @@ final class Automation {
         main.removeCallbacks(refresh);
         AlertDialog old = dialog;
         dialog = null;
+        if (transcript != null) transcript.removeCallbacks(scrollEnd);
+        if (drawer != null) drawer.dismiss();
+        drawer = null;
         if (child != null) child.dismiss();
         if (old != null) old.dismiss();
         jobs.clear();
@@ -396,7 +498,9 @@ final class Automation {
         model = name;
         key = secret;
         providerButton.setText(plannerName());
-        resetChat();
+        if (showHistory) historyMode(false);
+        book = new ChatBook(app, provider);
+        restore();
     }
 
     private void checkResult(String id) {
@@ -411,7 +515,7 @@ final class Automation {
         editing = job == null ? "" : job.optString("id");
         cancelEdit.setVisibility(job == null ? View.GONE : View.VISIBLE);
         input.setText(job == null ? "" : job.optString("text"));
-        submit.setText(job == null ? (provider == 0 ? "Review task" : "Send") : "Review changes");
+        submit.setContentDescription(job == null ? (provider == 0 ? "Review task" : "Send") : "Review changes");
         input.requestFocus();
         if (job != null) status.setText("Edit the request. Delay starts again when confirmed.");
     }
@@ -467,6 +571,7 @@ final class Automation {
         }
         int session = generation, selected = provider;
         String target = editing, name = model, secret = key;
+        privateTabs = catalog.optBoolean("privateTabs");
         String trackId = catalog.optString("trackId");
         catalog.remove("trackId");
         if (selected != 0) {
@@ -499,7 +604,8 @@ final class Automation {
                         String reply = plan.optString("reply");
                         bubble(reply, false);
                         status.setText(live.summary().isEmpty() ? "Chat reply · No task sent" : live.summary() + " · No task sent");
-                        chat.remember(text, reply);
+                        book.remember(text, reply, reply);
+                        if (book.route.isEmpty()) chat.remember(text, reply);
                         input.setText("");
                         return;
                     }
@@ -539,7 +645,12 @@ final class Automation {
         if (!trigger.isEmpty()) summary += "\nKeep Orbix running on Linux. The wait expires in 24 hours.";
         if (action.equals("close_site") || value.contains("\"close_site\""))
             summary += "\n\nCloses one matching regular tab if found. Save any edits first.";
-        if (value.contains("|private|")) summary += "\n\nPrivate query hidden from Orbix history. The search service still receives it.";
+        if (value.contains("|private|")) {
+            summary += "\n\nPrivate queries are hidden from history. The provider and destination still receive your request.";
+            if (provider != 0 && privateTabs) summary += book.route.isEmpty()
+                    ? "\nNative Chromium browsers use a separate private window for this chat. Deleting the chat or quitting Orbix on Linux ends it."
+                    : "\nContinue in the original private tab only.";
+        }
         if (action.equals("workflow")) {
             summary += "\n\nLinux checks each step when it runs. A false condition skips that step. A failed requirement stops the plan. Browser checks may switch tabs. Earlier changes stay applied.";
             if (value.contains("wifi_off") || value.contains("wifi_switch")) summary += "\nThe phone may disconnect.";
@@ -560,7 +671,22 @@ final class Automation {
 
     private void dispatch(String op, String id, String text, String action, String value, int delay,
                           String trigger, String trackId) {
+        String extra = "";
         if (!op.equals("radio")) {
+            String route = AgentChat.destination(action, value);
+            if (provider != 0 && !route.isEmpty()) {
+                boolean resume = !book.route.isEmpty();
+                if (!privateTabs || delay != 0 || !trigger.isEmpty()) {
+                    if (resume) {
+                        status.setText("Private tab unavailable. Update Linux and use an immediate request.");
+                        return;
+                    }
+                } else {
+                    extra = ",\"thread\":" + JSONObject.quote(book.id) + ",\"resume\":" + resume;
+                }
+                book.bind(route);
+                chat.bind(route);
+            }
             requestText = text;
             pending = value.contains("|private|") ? "" : Planner.describe(action, value);
             if (provider != 0) bubble("Sending · " + Planner.describe(action, value), false);
@@ -570,7 +696,7 @@ final class Automation {
         }
         status.setText("Sending…");
         send.accept(",\"op\":" + JSONObject.quote(op) + ",\"id\":" + JSONObject.quote(id)
-                + ",\"serial\":" + catalogRequest
+                + extra + ",\"serial\":" + catalogRequest
                 + ",\"action\":" + JSONObject.quote(action) + ",\"value\":" + JSONObject.quote(value)
                 + ",\"trigger\":" + JSONObject.quote(trigger)
                 + (trigger.equals("media_end") ? ",\"trackId\":" + JSONObject.quote(trackId) : "")
@@ -701,11 +827,15 @@ final class Automation {
                     String label = state.equals("pending") ? "Scheduled · See History for updates"
                             : state + " · " + msg.optString("reason");
                     if (provider != 0) {
+                        if (pending.isEmpty() && state.equals("completed"))
+                            label = "Private browser request accepted";
                         bubble(label, false);
                         if (!pending.isEmpty()) {
                             String missing = msg.optString("missing");
                             String outcome = missing.matches("window|app") ? "missing " + missing + ", no action ran" : state;
-                            chat.remember(requestText, pending + " (" + outcome + ")");
+                            String context = pending + " (" + outcome + ")";
+                            book.remember(requestText, pending + "\n" + label, context);
+                            if (book.route.isEmpty()) chat.remember(requestText, context);
                         }
                         status.setText("");
                     } else status.setText(label);

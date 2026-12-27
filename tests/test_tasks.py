@@ -83,6 +83,21 @@ class TaskTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.tasks.timers[job["id"]], 2)
         self.assertIn("ended", job)
 
+    async def test_private_chat_is_not_saved_in_history(self):
+        thread = "a" * 32
+        for options in [dict(thread="bad", resume=True), dict(thread=thread, resume="false"),
+                        dict(thread=thread, resume=False, delay=1)]:
+            with self.assertRaises(ValueError):
+                self.add(action="browse", value="brave|private|youtube|tmkoc", **options)
+        with patch.object(self.tasks.private_tabs, "visit", return_value="Accepted") as visit:
+            job = self.add(action="browse", value="brave|private|youtube|tmkoc", thread=thread, resume=True)
+            await self.wait(job)
+            self.assertEqual(job["state"], "completed")
+            self.assertEqual(visit.await_args.args[:4], ("a", thread, "brave|private|youtube|tmkoc", True))
+            for secret in ("tmkoc", thread):
+                self.assertNotIn(secret, self.tasks.path.read_text())
+                self.assertNotIn(secret, str(self.tasks.history("a")))
+
     async def test_delay_and_edit(self):
         first = self.add(delay=900)
         self.assertEqual(first["due"] - first["created"], 900)

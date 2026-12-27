@@ -112,6 +112,31 @@ public class ProviderCheck {
         }
         AgentChat chat = new AgentChat();
         LiveTools denied = new LiveTools((kind, name) -> { throw new AssertionError("Unexpected read"); });
+        for (int p = 1; p <= 4; p++) {
+            AgentChat conversation = new AgentChat();
+            payloads.clear();
+            replies.add(tool(p, "run", "{steps:[{action:'browse',value:'brave|private|site|youtube'}]}"));
+            JSONObject first = conversation.send(p, "test", token, "Open YouTube in Brave incognito mode", catalog, denied);
+            String route = AgentChat.destination(first.getString("action"), first.getString("value"));
+            assert route.equals("brave|youtube");
+            conversation.bind(route);
+            for (String step : new String[]{"action:'youtube_search',value:'tmkoc'",
+                    "action:'browse',value:'brave|normal|youtube|tmkoc'",
+                    "action:'browse',value:{browser:'brave',mode:'private',kind:'youtube',target:'tmkoc'}",
+                    "action:'web_search',value:'tmkoc'"}) {
+                replies.add(tool(p, "run", "{steps:[{" + step + "}]}"));
+                JSONObject next = conversation.send(p, "test", token, "now search tmkoc in youtube", catalog, denied);
+                assert next.getString("value").equals("brave|private|youtube|tmkoc");
+                assert !AgentChat.routine(next);
+            }
+            replies.add(tool(p, "run", "{steps:[{action:'tab',value:'youtube'}]}"));
+            replies.add(say(p, "Use a new chat"));
+            assert conversation.send(p, "test", token, "switch tab", catalog, denied).has("reply");
+            conversation.clear();
+            replies.add(tool(p, "run", "{steps:[{action:'browse',value:'brave|normal|site|youtube'}]}"));
+            assert AgentChat.routine(conversation.send(p, "test", token, "Open YouTube in Brave", catalog, denied));
+            assert !payloads.get(payloads.size() - 1).contains("brave|youtube");
+        }
         for (int i = 0; i < 8; i++) chat.remember("question-" + i, "answer-" + i);
         payloads.clear();
         replies.add(answer("Ready"));

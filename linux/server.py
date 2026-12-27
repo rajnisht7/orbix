@@ -188,6 +188,7 @@ class Host:
             self.apps.add(digest)
         else:
             self.apps.discard(digest)
+            self.tasks.private_tabs.clear(digest)
 
     def set_network(self, digest, enabled):
         if enabled and digest in self.devices:
@@ -200,6 +201,7 @@ class Host:
             self.agents.add(digest)
         else:
             self.agents.discard(digest)
+            self.tasks.private_tabs.clear(digest)
 
     def revoke(self, digest):
         if digest in self.approvals:
@@ -353,8 +355,15 @@ class Host:
                     }
                     catalog = await self.tasks.capabilities(digest) if permissions["agent"] else {}
                     reply["catalog"] = dict(catalog, permissions=permissions)
+                    if permissions["agent"] and permissions["appsAndKeyboard"]:
+                        reply["catalog"]["privateTabs"] = True
                 else:
                     reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
+            elif op == "endChat":
+                thread = msg.get("thread")
+                if isinstance(thread, str) and len(thread) == 32:
+                    self.tasks.private_tabs.clear(digest, thread)
+                return
             elif op == "observe":
                 tool = msg.get("tool")
                 if tool == "readings":

@@ -182,11 +182,12 @@ public final class Remote extends Activity implements Link.Listener {
                 if (which == 0) changeAddress();
                 else if (which == 1) scan();
                 else new AlertDialog.Builder(this).setTitle("Forget this laptop?")
-                    .setMessage("You will need a new pairing code to connect again.")
+                    .setMessage("Local chats for this laptop will be removed. You will need a new pairing code to connect again.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (d, i) -> {
                         disconnect();
                         LaptopAudio.stop(this);
+                        ChatBook.forget(this);
                         prefs.edit().clear().apply();
                         device.setText("Scan QR");
                         refresh.setVisibility(View.GONE);

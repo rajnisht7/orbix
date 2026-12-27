@@ -37,7 +37,67 @@ final class AgentChat {
 
     private final Deque<JSONObject> turns = new ArrayDeque<>();
 
+    private volatile String route = "";
+
+    void bind(String destination) {
+        route = destination;
+    }
+
+    static String destination(String action, String value) {
+        try {
+            if (action.equals("workflow")) {
+                JSONArray steps = new JSONArray(value);
+                for (int i = 0; i < steps.length(); i++) {
+                    JSONObject step = steps.getJSONObject(i);
+                    String target = destination(step.getString("action"), step.getString("value"));
+                    if (!target.isEmpty()) return target;
+                }
+            } else if (action.equals("browse")) {
+                String[] fields = value.split("[|]", 4);
+                if (fields.length == 4 && fields[1].equals("private"))
+                    return fields[0] + "|" + (fields[2].equals("youtube") || fields[2].equals("site")
+                            && fields[3].equals("youtube") ? "youtube" : "private");
+            }
+        } catch (JSONException invalid) {
+            throw new IllegalArgumentException("Invalid browser steps.");
+        }
+        return "";
+    }
+
+    static JSONObject continueIn(String route, JSONObject args, JSONObject catalog, String text) throws Exception {
+        if (route.isEmpty()) return validate(args, catalog, text);
+        String browser = route.split("[|]")[0];
+        JSONArray steps = args.getJSONArray("steps");
+        boolean browsing = false;
+        for (int i = 0; i < steps.length(); i++) {
+            JSONObject step = steps.getJSONObject(i);
+            String name = step.getString("action");
+            String value = step.optString("value");
+            if (name.matches("youtube_search|web_search|site|browse")) {
+                if (browsing || !step.optString("when", "always").equals("always"))
+                    throw new IllegalArgumentException("Use one unconditional private navigation.");
+                browsing = true;
+                String kind = name.equals("site") ? "site" : name.equals("youtube_search") ? "youtube" : "web";
+                if (name.equals("browse")) {
+                    String[] fields = PlanResponse.browserValue(step.get("value")).split("[|]", 4);
+                    kind = fields[2];
+                    value = fields[3];
+                }
+                if (kind.equals("web") && route.endsWith("|youtube") &&
+                        !text.toLowerCase(Locale.ROOT).matches("(?s).*\\b(google|web)\\b.*")) kind = "youtube";
+                step.put("action", "browse").put("value", browser + "|private|" + kind + "|" + value);
+            } else if (name.matches("youtube_if_open|youtube_check|focus|tab|open_link|launch|ensure_app|shortcut|key|close_site")
+                    || step.optString("when").startsWith("tab_")) {
+                throw new IllegalArgumentException("Private chat. Start a new chat to change windows or use regular tabs.");
+            }
+        }
+        if (browsing && (args.optInt("delay") != 0 || !args.optString("trigger").isEmpty()))
+            throw new IllegalArgumentException("Private tab follow-ups run immediately only.");
+        return validate(args, catalog, browsing ? browser + " incognito " + text : text);
+    }
+
     synchronized void clear() {
+        route = "";
         turns.clear();
     }
 
@@ -117,7 +177,7 @@ final class AgentChat {
                 + "Use check to report, require to stop unless true, wait_until for a non-tab guard up to 60s. Default when is always. "
                 + "Put a signed delta in volume_by or brightness_by. Use ensure_app to focus or open. "
                 + "For browse use browser|normal or private|site, home, web or youtube|target. Browsers brave firefox chrome chromium edge. "
-                + "For YouTube in Brave use browse value brave|normal|site|youtube. Search example brave|private|youtube|tmkoc. "
+                + "For YouTube in Brave use browse value brave|normal|site|youtube. Use the query as target for YouTube searches. "
                 + "Home target is -. Never change browser or private mode. close_site closes one verified regular tab if present. "
                 + "Use exact user URLs only. Power last. For triggers replace :N with :percentage. Live catalog " + spec;
     }
@@ -127,7 +187,11 @@ final class AgentChat {
         boolean claude = provider == 2;
         JSONArray messages = new JSONArray();
         JSONObject body = new JSONObject().put("model", model).put("messages", messages);
+        String destination = route;
         String system = instructions(catalog);
+        if (!destination.isEmpty()) system += " Current conversation is bound to " + destination
+                + ". Continue in this private browser tab. For another YouTube search use private browse kind youtube. "
+                + "Never switch to a regular window. Ask the user to start a new chat to switch modes or browsers.";
         if (claude) body.put("system", system).put("max_tokens", 1800);
         else messages.put(message("system", system));
         if (provider == 1) body.put("store", false).put("parallel_tool_calls", false);
@@ -187,11 +251,13 @@ final class AgentChat {
                     }
                     if (name.equals("run")) {
                         if (calls.length() != 1) throw new IllegalArgumentException("Combine all actions in a single run after checks.");
-                        return validate(args, catalog, input);
+                        return continueIn(destination, args, catalog, input);
                     }
                     if (name.equals("inspect") && args.length() == 1) {
                         result = live.readings(new JSONObject().put("inspect", args.getJSONArray("fields")), catalog).toString();
                     } else if (name.equals("observe")) {
+                        if (!destination.isEmpty() && args.optString("tool").equals("tab"))
+                            throw new IllegalArgumentException("Do not inspect private tabs.");
                         result = live.observe(new JSONObject().put("observe", args), catalog, input);
                     } else throw new IllegalArgumentException("Use the available tools.");
                 } catch (IllegalArgumentException | JSONException invalid) {
