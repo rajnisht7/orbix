@@ -10,7 +10,7 @@ Android stores regular conversations in app-private preferences, separated by la
 
 Cloud chat shares messages, up to six recent exchanges, the enabled tool catalog and permission flags with your chosen provider. The model can request selected readings and status flags for named targets. Full app and tab lists stay local. Treat model output as fallible. Turn off **Run routine actions directly** to require review for every task. Linux checks permissions independently. Speech recognition may use a network service. Use typed offline commands to avoid these services. Rotate credentials exposed in chat, logs or Git history.
 
-With Agent and Apps & keyboard enabled, a model can propose shortcuts, mouse input and closing windows. Check the full preview and active window before confirming. Focus and pointer position can change after verification. A shortcut or click can change data. Screen pixels stay outside the chat. Closing a managed private window closes the dedicated browser process for that phone and conversation, including any extra tabs there.
+With Agent and Apps & keyboard enabled, a model can propose shortcuts, mouse input and closing windows. Check the full preview and active window before confirming. Focus and pointer position can change after verification. A shortcut or click can change data. Regular chat receives no screenshots. Closing a managed private window closes the dedicated browser process for that phone and conversation, including any extra tabs there.
 
 Approved follow-up stages can share summaries of completed actions and fresh readings with the provider. Starting a stream from chat still requires phone confirmation and the usual system permissions and Linux approvals. Clipboard sync requires Clipboard access.
 
@@ -22,7 +22,11 @@ Auto-approval is off by default. A Linux user can trust a paired phone for recon
 
 When a saved connection fails, Android sends a random challenge authenticated with a key derived from the pairing token over UDP 47833. The signed reply includes the challenge, IPv4 address and port. The token stays off the broadcast network. Android still checks the pinned TLS certificate before sending credentials and saves the new address after authentication.
 
-Mirror uses a separate pinned TLS connection and requires a connected paired phone and manual or saved desktop approval. Mirror input and window titles are disabled by default. Approving control lets the phone list titles from other desktops and displays too. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Orbix does not save frames to disk or send them to the agent.
+Mirror uses a separate pinned TLS connection and requires a connected paired phone and manual or saved desktop approval. Mirror input and window titles are disabled by default. Approving control lets the phone list titles from other desktops and displays too. Other Orbix controls keep their own permissions. Only pair phones you trust. Shared displays can include sensitive notifications, windows and dialogs. Stop sharing before opening private content. Ordinary Mirror sessions do not save or forward frames to the model.
+
+**Computer mode** requires a new Linux approval for each request, even with saved Mirror control. The phone sends the selected provider the current screenshot, optional visible control labels, user goal and previous actions from this run. X11 captures the full desktop, including other displays. Close private windows and hide notifications first. The provider can retain requests under its own policies. Orbix keeps screenshots in memory. The local chat saves the regular request and a generic session note.
+
+Treat visible instructions as untrusted. A model can mistake a harmful button for navigation. Automatic navigation is off by default. Turning it on allows clicks and some keyboard input without individual approval after a two-second preview. Screen change detection is approximate. Desktop input operates with the logged-in user's privileges and can affect other apps. Do not use sensitive accounts or leave the session unattended. Stopping prevents further steps. It cannot undo earlier input or recall a request already sent.
 
 ## Audio and video
 

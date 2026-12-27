@@ -439,6 +439,8 @@ class Dashboard:
         mirror = host.mirror
         if mirror.owner:
             mode = "Starting" if mirror.control is None else "Control" if mirror.control else "View only"
+            if mirror.computer:
+                mode = "Computer"
             sessions.append(("mirror", mirror.owner, mirror.task, mode))
         if sessions == self.current_sessions:
             return
@@ -701,20 +703,24 @@ async def run_desktop(ip, port, background, folder, instance):
             sharing.destroy()
         sharing = None
 
-    async def ask_share(name, address):
+    async def ask_share(name, address, computer=False):
         nonlocal sharing
         sharing = box = tk.Toplevel(root, bg=PANEL, padx=16, pady=12)
         box.title("Mirror · Orbix")
         box.attributes("-topmost", True)
         box.resizable(False, False)
         answer = asyncio.get_running_loop().create_future()
-        title = label(box, "Share your screen?", 15, bold=True)
+        title = label(box, "Allow computer use?" if computer else "Share your screen?", 15, bold=True)
         title.pack(fill="x")
         label(box, f"{name}  ·  {address}", 10, MINT).pack(fill="x", pady=6)
         controls = tk.BooleanVar(box, False)
         options = tk.Frame(box, bg=PANEL)
         options.pack(fill="x")
-        tk.Checkbutton(options, text="Allow clicks, scrolling, window titles and switching tabs or windows",
+        if computer:
+            label(box, "The phone will send screenshots and visible control labels\nto its model provider. It can click, type and use shortcuts.\nClose sensitive content first. Stop from the Mirror panel.", 10, INK).pack(pady=8)
+            controls.set(True)
+        else:
+            tk.Checkbutton(options, text="Allow clicks, scrolling, window titles and switching tabs or windows",
                        variable=controls, bg=PANEL, fg=INK, activebackground=PANEL,
                        activeforeground=INK, selectcolor=BG).pack(pady=8)
 
@@ -723,7 +729,7 @@ async def run_desktop(ip, port, background, folder, instance):
                 answer.set_result(mode)
 
         button(options, "Deny", lambda: decide(None)).pack(side="left")
-        button(options, "Share", lambda: decide(controls.get()),
+        button(options, "Allow once" if computer else "Share", lambda: decide(controls.get()),
                "Mint.TButton").pack(side="right")
         box.protocol("WM_DELETE_WINDOW", lambda: decide(None))
         try:

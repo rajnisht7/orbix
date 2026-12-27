@@ -156,6 +156,9 @@ final class AgentChat {
         if (fields.length() > 0) tools.put(tool(claude, "inspect", "Get selected fresh readings in one call.",
                 schema(new JSONObject().put("fields", field("array", "Readings").put("items",
                         field("string", "Field").put("enum", fields))), "fields")));
+        if (catalog.optBoolean("computer")) tools.put(tool(claude, "computer",
+                "Request visual desktop operation for this goal when regular tools cannot do it. Requires consent.",
+                schema(new JSONObject())));
         if (catalog.has("phone")) tools.put(tool(claude, "phone",
                 "Open a phone panel or request a stream change. Android confirms and handles permissions.",
                 schema(new JSONObject().put("control", field("string", "Phone action").put("enum", catalog.getJSONArray("phone"))), "control")));
@@ -187,7 +190,7 @@ final class AgentChat {
                 + "Do not print tool calls or claim actions ran. The app displays actual results. Use prior turns for references, never replay them. "
                 + "Phone UI also has QR pairing and refresh, touchpad, keyboard, apps and tabs, media, system, network, clipboard sync, continuity, screen mirror, laptop audio, webcam and microphone. "
                 + "Linux manages paired phone permissions, approvals, background startup and tasks. Auto approval of streams does not grant tool access. "
-                + "Use the fastest reliable enabled operation. For desktop tasks combine launch, focus, hotkey, pointer, media and state checks. "
+                + "Use the fastest reliable enabled operation. Request computer for explicit visual tasks needing screen interaction when available. For desktop tasks combine launch, focus, hotkey, pointer, media and state checks. "
                 + "Prefer close_window by unique app name over ALT+F4. Only send shortcuts to the intended focused app. "
                 + "Pointer moves are relative. You cannot see screen pixels. Never guess coordinates, type secrets, edit permissions or automate a shell. "
                 + "For opening an empty incognito window use browse with browser|private|home|-. "
@@ -274,6 +277,11 @@ final class AgentChat {
                         JSONTokener tokens = new JSONTokener(fn.getString("arguments"));
                         args = new JSONObject(tokens);
                         if (tokens.nextClean() != 0) throw new JSONException("Expected one tool call");
+                    }
+                    if (name.equals("computer")) {
+                        if (args.length() != 0 || calls.length() != 1 || !catalog.optBoolean("computer") || !destination.isEmpty())
+                            throw new IllegalArgumentException("Computer unavailable.");
+                        return new JSONObject().put("computer", true);
                     }
                     if (name.equals("phone")) {
                         String control = args.getString("control");

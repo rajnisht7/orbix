@@ -56,7 +56,10 @@ class XScreen:
         image.save(out, "JPEG", quality=60)
         return out.getvalue()
 
-    def inject(self, op, point):
+    async def stroke(self, keys):
+        self.inject("key", None, keys)
+
+    def inject(self, op, point, stroke=None):
         display = c.c_void_p(self.x.XOpenDisplay(None))
         if not display:
             raise OSError("Display closed")
@@ -68,7 +71,8 @@ class XScreen:
             else:
                 event = self.xt.XTestFakeKeyEvent
                 symbols = {56: 0xffe9, 15: 0xff09, 29: 0xffe3, 104: 0xff55, 109: 0xff56}
-                keys = [self.x.XKeysymToKeycode(display, symbols[k]) for k in SHORTCUTS[op]]
+                keys = ([code + 8 for code in stroke] if stroke else
+                        [self.x.XKeysymToKeycode(display, symbols[k]) for k in SHORTCUTS[op]])
             if not all(keys):
                 raise OSError("Missing key")
             for key in keys:
@@ -221,27 +225,34 @@ class Mirror:
     def __init__(self):
         self.owner = self.control = None
         self.task = self.main = self.approve = self.dismiss = None
-        self.stopping = False
+        self.stopping = self.computer = False
 
     def stop(self, writer=None):
         if self.task and not self.stopping and (writer is None or self.main is writer):
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=()):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
         if main is None or digest not in host.devices or (not self.approve and "mirror" not in grants) or self.task:
             await send(writer, {"error": "Mirror unavailable or already in use"})
             return
+        self.computer = computer
         self.owner = digest
         self.main, self.task = main, asyncio.current_task()
         source = None
 
         async def prepare():
             nonlocal source
-            if "mirror" in grants:
+            if computer:
+                if digest not in host.agents or digest not in host.apps or not self.approve:
+                    raise RuntimeError("Enable Agent and Apps & keyboard on Linux")
+                mode = await asyncio.wait_for(self.approve(host.devices[digest], ip, True), 45)
+                if mode is not True:
+                    raise RuntimeError("Computer control declined")
+            elif "mirror" in grants:
                 mode = "control" in grants
             else:
                 mode = await asyncio.wait_for(self.approve(host.devices[digest], ip), 45)
@@ -259,6 +270,12 @@ class Mirror:
             setup.result()
             closed.cancel()
             await asyncio.gather(closed, return_exceptions=True)
+            if computer:
+                from computer import serve
+                self.control = True
+                await send(writer, {"computer": True, "control": True})
+                await serve(host, digest, source, reader, writer, read, send)
+                return
             await send(writer, {"control": source.control, "live": live})
             self.control = source.control
             if live:
@@ -298,4 +315,4 @@ class Mirror:
             finally:
                 self.owner = self.control = None
                 self.task = self.main = None
-                self.stopping = False
+                self.stopping = self.computer = False

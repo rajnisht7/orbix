@@ -26,6 +26,9 @@ async def test(folder):
     token = secrets.token_urlsafe(32)
     key = hashlib.sha256(token.encode()).hexdigest()
     host.save({key: "Test"})
+    host.set_apps(key, True)
+    host.set_agent(key, True)
+    approvals = []
     grants = [False, True, True]
     focused = []
     changes = asyncio.Queue()
@@ -46,7 +49,10 @@ async def test(folder):
 
     mirror.windows = windows
 
-    async def approve(name, address):
+    async def approve(name, address, computer=False):
+        if computer:
+            approvals.append(True)
+            return True
         assert name == "Test" and address == "127.0.0.1"
         return grants.pop(0)
 
@@ -67,7 +73,10 @@ async def test(folder):
             root.update()
             assert not grants and host.mirror.task is None
             assert focused == ["id-79"]
-            assert events == [1, 3, 5, "Control_L", "Next", "Control_L", "Prior", "Alt_L", "Tab", 1], events
+            assert approvals == [True]
+            assert events[:5] == [1, "Shift_L", "H", "i", "Shift_L"], events
+            assert events[5] in ("!", "exclam") and events[6] == "Return", events
+            assert events[7:] == [1, 3, 5, "Control_L", "Next", "Control_L", "Prior", "Alt_L", "Tab", 1], events
             print("Signed rediscovery, pinned TLS, X11 frames, consent, input and disconnect passed")
         finally:
             if proc.returncode is None:

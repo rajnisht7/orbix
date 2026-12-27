@@ -142,6 +142,10 @@ class Portal:
             await self.press("KeyboardKeycode", SHORTCUTS[op])
         self.check()
 
+    async def stroke(self, keys):
+        self.check()
+        await self.press("KeyboardKeycode", keys)
+
     async def next_frame(self):
         try:
             await asyncio.wait_for(self.frame_ready.wait(), 1.5)

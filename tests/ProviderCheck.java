@@ -88,7 +88,17 @@ public class ProviderCheck {
             replies.add(tool(p, "run", "{steps:[{action:'click',value:'left'}]}"));
             replies.add(say(p, "Cannot target safely"));
             assert chat.send(p, "test", token, "click", catalog, live).has("reply");
+            catalog.put("computer", true);
+            replies.add(tool(p, "computer", "{}"));
+            replies.add(say(p, "Unavailable here"));
+            assert chat.send(p, "test", token, "click the icon", catalog, live).has("reply");
             chat.clear();
+            replies.add(tool(p, "computer", "{}"));
+            assert chat.send(p, "test", token, "click the icon", catalog, live).getBoolean("computer");
+            catalog.remove("computer");
+            replies.add(tool(p, "computer", "{}"));
+            replies.add(say(p, "No access"));
+            assert chat.send(p, "test", token, "click the icon", catalog, live).has("reply");
             replies.add(tool(p, "phone", "{control:'screen_mirror'}"));
             assert chat.send(p, "test", token, "mirror the laptop", catalog, live).getString("phone").equals("screen_mirror");
             replies.add(tool(p, "phone", "{control:'start_phone_webcam'}"));
@@ -363,7 +373,7 @@ public class ProviderCheck {
         assert Planner.local("check app Firefox is open").getString("value").contains("app_open");
     }
 
-    public static void main(String[] args) throws Exception {
+    private static void intercept() {
         URL.setURLStreamHandlerFactory(protocol -> {
             if (!"https".equals(protocol)) return null;
             return new URLStreamHandler() {
@@ -372,6 +382,48 @@ public class ProviderCheck {
                 }
             };
         });
+    }
+
+    static void computer(String address) throws Exception {
+        intercept();
+        replies.add(answer("{op:'tap',x:500,y:500}"));
+        replies.add(answer("{op:'type',value:'Hi!'}"));
+        replies.add(answer("{op:'key',value:'ENTER'}"));
+        replies.add(answer("{op:'done',value:'Finished'}"));
+        try (Computer task = new Computer(address)) {
+            String result = task.run(3, "fixture", "test-only", "Enter Hi!", new Computer.Listener() {
+                public void status(String text) {}
+                public boolean approve(byte[] image, JSONObject action) {
+                    assert image.length > 100;
+                    return true;
+                }
+            });
+            assert result.contains("Finished") && replies.isEmpty();
+            assert payloads.size() == 4 && payloads.get(3).contains("ENTER");
+            assert payloads.get(0).contains("image_url");
+        }
+        Thread.sleep(100);
+    }
+
+    public static void main(String[] args) throws Exception {
+        intercept();
+        assert Computer.navigation(new JSONObject("{op:'tap',navigation:true}"), "go");
+        assert !Computer.navigation(new JSONObject("{op:'tap'}"), "go");
+        assert !Computer.navigation(new JSONObject("{op:'key',value:'ENTER'}"), "search");
+        assert Computer.navigation(new JSONObject("{op:'type',value:'abc'}"), "search abc");
+        assert !Computer.navigation(new JSONObject("{op:'type',value:'abc'}"), "search xyz");
+        for (int p = 1; p <= 4; p++) {
+            String payload = Computer.body(p, "model", "goal", new JSONArray(), new JSONArray(), new byte[]{1,2}).toString();
+            assert payload.contains("AQI=") && payload.contains(p == 2 ? "media_type" : "image_url");
+            assert Computer.decision(p, new JSONObject(say(p, "{op:'wait'}"))).getString("op").equals("wait");
+            for (String bad : new String[]{"{op:'shell'}", "{op:'tap',x:1001,y:0}", "{op:'tap',x:0.4,y:0}",
+                    "{op:'wait',value:'data'}", "{op:'type',value:'a\\nb'}", "{op:'key',value:'A+B'}", "{op:'tap'}{}"}) {
+                try {
+                    Computer.decision(p, new JSONObject(say(p, bad)));
+                    throw new AssertionError(bad);
+                } catch (JSONException expected) {}
+            }
+        }
         String token = "test-provider-credential";
         String request = "15 minutes baad laptop lock karo";
         String[] urls = {"", "https://api.openai.com/v1/responses", "https://api.anthropic.com/v1/messages",

@@ -589,6 +589,7 @@ public final class Remote extends Activity implements Link.Listener {
 
     protected void onPause() {
         automation.pauseVoice();
+        automation.stopComputer();
         clips.pause();
         super.onPause();
     }

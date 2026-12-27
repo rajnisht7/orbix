@@ -189,6 +189,8 @@ class Host:
         else:
             self.apps.discard(digest)
             self.tasks.private_tabs.clear(digest)
+            if self.mirror.owner == digest and self.mirror.computer:
+                self.mirror.stop()
 
     def set_network(self, digest, enabled):
         if enabled and digest in self.devices:
@@ -202,6 +204,8 @@ class Host:
         else:
             self.agents.discard(digest)
             self.tasks.private_tabs.clear(digest)
+            if self.mirror.owner == digest and self.mirror.computer:
+                self.mirror.stop()
 
     def revoke(self, digest):
         if digest in self.approvals:
@@ -286,6 +290,9 @@ class Host:
                                          hello.get("audio") == 2, hello.get("background") is True,
                                          grants=grants)
                 return
+            if hello.get("channel") == "computer":
+                await self.mirror.serve(self, digest, reader, writer, read, send, computer=True)
+                return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
                                         hello.get("context") is True, grants=grants)
@@ -356,6 +363,7 @@ class Host:
                     catalog = await self.tasks.capabilities(digest) if permissions["agent"] else {}
                     reply["catalog"] = dict(catalog, permissions=permissions)
                     if permissions["agent"] and permissions["appsAndKeyboard"]:
+                        reply["catalog"]["computer"] = self.mirror.task is None and bool(self.mirror.approve)
                         reply["catalog"]["privateTabs"] = True
                         thread = msg.get("thread")
                         if isinstance(thread, str) and self.tasks.private_tabs.available(digest, thread):

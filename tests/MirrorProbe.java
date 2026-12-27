@@ -46,6 +46,7 @@ public final class MirrorProbe {
             PrintWriter output = new PrintWriter(socket.getOutputStream(), true);
             output.println("{\"token\":\"" + main.token() + "\"}");
             assert new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine().contains("ready");
+            ProviderCheck.computer(address);
             try (MirrorWire view = new MirrorWire(address)) {
                 assert !view.start();
                 byte[] frame = view.frame(null);

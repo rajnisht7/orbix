@@ -81,7 +81,7 @@ On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils.
 
 For a decision that depends on a result, the provider can ask to continue after a successful immediate task. Keep chat open. Orbix requests fresh capabilities and shares a summary of the completed actions. Review each stage before it runs. A message can have up to three stages. Cancelling a preview leaves earlier results in place.
 
-**Desktop input.** Enable **Apps & keyboard** for shortcuts, relative pointer movement, clicks, scrolling and closing windows. Try “Close the calculator window” or “Press Ctrl+Shift+T”. For a regular window close, Orbix checks for a single target and verifies focus before sending Alt+F4 once. Check the laptop if a save prompt appears. Pointer input acts at the desktop cursor. The model cannot see screen pixels. Confirm the target first.
+**Desktop input.** Enable **Apps & keyboard** for shortcuts, relative pointer movement, clicks, scrolling and closing windows. Try “Close the calculator window” or “Press Ctrl+Shift+T”. For a regular window close, Orbix checks for a single target and verifies focus before sending Alt+F4 once. Check the laptop if a save prompt appears. Pointer input acts at the desktop cursor. These shortcuts work without sharing screenshots. Confirm the target first.
 
 **Phone controls.** Ask to open the keyboard, touchpad, apps, screen mirror, system monitor, media, connections, clipboard, continuity or task history. You can also request laptop audio, phone microphone or webcam changes. Approve the request on Android. Device permissions and Linux approvals still apply. To change clipboard sync, enable Clipboard on Linux first.
 
@@ -200,6 +200,20 @@ The phone saves a private session marker with the browser and destination catego
 Keep the Linux host running. Each phone can have four managed windows. Deleting the chat while connected, revoking Apps or Agent access, unpairing, or stopping the Linux host ends the corresponding managed sessions. Closing a managed session can also close other tabs opened in that window. Save any work first.
 
 **Provider privacy.** Offline commands stay local. Cloud chat sends the message, recent context, available tools, conditions, triggers, Linux permission settings and Android camera and microphone permission flags. Selected device readings and checks about names from the message may also be sent. Full window lists, clipboard contents, camera frames and microphone streams are excluded. Each stage can use up to five provider calls and three distinct checks including one readings snapshot. A three-stage request can use up to 15 calls. Charges can apply even if you cancel. The key stays in activity memory and never goes to Linux. Choose Offline to clear it. Do not include secrets.
+
+### Computer mode
+
+1. Update both apps. On Linux enable **Agent** and **Apps & keyboard**. Stop an existing Mirror session. Check the display requirements under Mirror.
+2. Open a regular chat on Android. Enter a specific goal such as “In the open calculator, click 7, plus, 5 and equals, then tell me the result.” Tap **Computer**. Regular chat can also suggest Computer when its tools cannot complete the task.
+3. Select a model that accepts image input with your current provider and key. This model ID is remembered separately. The normal chat model test checks tool calls only. Close private content and notifications before choosing **Share once**. Approve on Linux each time. On Wayland select the intended monitor in the portal.
+4. Keep Orbix visible. Review the marked target or exact keyboard input and tap **Apply once**. A fresh image goes to the provider after each step. Check the final result yourself. The model can misread a screen.
+5. To end the task, tap **Stop**, leave Orbix or stop the screen session on Linux. Completed actions stay applied.
+
+**Auto-navigate** is optional for each task. It allows model-classified navigation taps, scrolling, Tab, Shift+Tab, Page Up, Page Down, Ctrl+L, Ctrl+F, Ctrl+T and short alphanumeric text copied from the request. You have two seconds to stop each automatic action. A misclassified click can change data. Other input requires review.
+
+The provider receives the current screenshot, the goal and attempted steps. On X11 it may also receive visible AT-SPI button and link labels from the active window. All X11 displays may appear in the image. Wayland uses the shared monitor. Do not work with passwords or private data. Each task can make up to 13 billable image requests over five minutes and perform up to 12 actions. This is a foreground session. It cannot run on a timer or alongside Mirror. Managed private chats are excluded.
+
+Text entry uses printable ASCII on a US layout with Caps Lock off. Keyboard input requires a detectable focused window. If focus or the screen changes unexpectedly, check the desktop before trying again. Model output is shown only in the open session. Reopening the chat shows the request and a session note.
 
 ## Apps
 

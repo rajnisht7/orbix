@@ -34,6 +34,9 @@ final class Automation {
     private ScrollView transcript;
     private LinearLayout bubbles;
     private CheckBox direct;
+    private Button computerButton;
+    private ComputerPanel computer;
+    private boolean visual;
     private ChatBook book;
     private Button menu, privateControls;
     private Dialog drawer;
@@ -66,6 +69,7 @@ final class Automation {
     private void planning(boolean busy) {
         submit.setEnabled(!busy);
         direct.setEnabled(!busy);
+        computerButton.setEnabled(!busy);
         menu.setEnabled(!busy && provider != 0);
         input.setEnabled(!busy);
         mic.setEnabled(!busy);
@@ -169,6 +173,7 @@ final class Automation {
         cancelEdit.setVisibility(View.GONE);
         if (status != null) status.setText("");
         direct.setVisibility(provider == 0 ? View.GONE : View.VISIBLE);
+        computerButton.setVisibility(direct.getVisibility());
         menu.setEnabled(provider != 0);
         submit.setContentDescription(provider == 0 ? "Review task" : "Send");
         if (provider == 0) {
@@ -272,12 +277,19 @@ final class Automation {
         composer.addView(transcript, new LinearLayout.LayoutParams(-1, 0, 1));
         direct = new CheckBox(app);
         direct.setText("Run routine actions directly");
+        direct.setTextSize(13);
         direct.setChecked(app.getPreferences(0).getBoolean("directActions", true));
         direct.setOnCheckedChangeListener((box, enabled) ->
                 app.getPreferences(0).edit().putBoolean("directActions", enabled).apply());
         direct.setTextColor(Ui.MUTED);
         direct.setSaveEnabled(false);
-        composer.addView(direct);
+        LinearLayout modes = new LinearLayout(app);
+        modes.setGravity(Gravity.CENTER_VERTICAL);
+        computerButton = Ui.button(app, "Computer", () -> review(true));
+        computerButton.setContentDescription("Use computer for this message");
+        modes.addView(direct, new LinearLayout.LayoutParams(0, -2, 1));
+        modes.addView(computerButton, dp(94), dp(44));
+        composer.addView(modes);
         LinearLayout field = new LinearLayout(app);
         field.setGravity(Gravity.CENTER_VERTICAL);
         field.setBackground(Ui.tile(app, Ui.BG, 18));
@@ -390,6 +402,7 @@ final class Automation {
 
     void close() {
         generation++;
+        stopComputer();
         if (planner != null) planner.interrupt();
         planner = null;
         if (observation != null) observation.cancel(false);
@@ -600,7 +613,62 @@ final class Automation {
         Ui.tint(privateControls, Ui.PANEL, Ui.MINT);
     }
 
-    private void review() {
+    void stopComputer() {
+        if (computer != null) computer.stop();
+    }
+
+    private void askComputer(String text) {
+        LinearLayout box = column();
+        label(box, "Share screenshots, visible control labels, this message and actions with "
+                + Planner.PROVIDERS[provider] + "? Select a vision model below. Close private content first. "
+                + "Up to 13 image requests may be billed. Check every target before applying. "
+                + "Keyboard input assumes a US layout. Leaving Orbix stops the session.", Ui.TEXT);
+        box.setBackgroundColor(Ui.PANEL);
+        CheckBox navigate = new CheckBox(app);
+        navigate.setText("Auto-navigate this task. Allow model-selected clicks, scrolling, navigation keys and simple text from my request. A wrong click can change data.");
+        navigate.setTextColor(Ui.MINT);
+        EditText vision = new EditText(app);
+        vision.setSingleLine();
+        vision.setHint("Vision model ID");
+        vision.setText(app.getPreferences(0).getString("visionModel" + provider, model));
+        vision.setTextColor(Ui.TEXT);
+        vision.setHintTextColor(Ui.MUTED);
+        box.addView(vision);
+        box.addView(navigate);
+        ScrollView scroll = new ScrollView(app);
+        scroll.addView(box);
+        child = new AlertDialog.Builder(app).setTitle("Use computer for this message?")
+                .setView(scroll).setNegativeButton("Cancel", null)
+                .setPositiveButton("Share once", (d, w) -> {
+                    String address = app.getSharedPreferences("devices", 0).getString("host", "");
+                    if (address.isEmpty() || !text.equals(input.getText().toString().trim())) return;
+                    String selectedModel = vision.getText().toString().trim();
+                    if (selectedModel.isEmpty()) {
+                        status.setText("Enter a vision model ID.");
+                        return;
+                    }
+                    app.getPreferences(0).edit().putString("visionModel" + provider, selectedModel).apply();
+                    int session = generation;
+                    planning(true);
+                    computer = new ComputerPanel(app, address, navigate.isChecked(), result -> {
+                        computer = null;
+                        if (generation != session) return;
+                        planning(false);
+                        status.setText("");
+                        input.setText("");
+                        bubble(result, false);
+                        String summary = "Computer session ended. Check the desktop before continuing.";
+                        book.remember(text, summary, summary);
+                        chat.remember(text, summary);
+                    });
+                    computer.start(provider, selectedModel, key, text);
+                }).show();
+    }
+
+    private void review() { review(false); }
+
+    private void review(boolean visual) {
+        this.visual = visual;
         stages.clear();
         nextStage();
     }
@@ -643,6 +711,15 @@ final class Automation {
         String target = editing, name = model, secret = key;
         Map<String, Runnable> phone = phoneActions(catalog.optJSONObject("permissions"));
         privateTabs = catalog.optBoolean("privateTabs");
+        if (provider == 0 || !target.isEmpty() || !book.route.isEmpty() || !stages.isEmpty())
+            catalog.remove("computer");
+        if (visual) {
+            planning(false);
+            status.setText("");
+            if (catalog.optBoolean("computer")) askComputer(text);
+            else status.setText("Use a regular chat, stop Mirror and enable Agent and Apps & keyboard on updated Linux.");
+            return;
+        }
         String trackId = catalog.optString("trackId");
         catalog.remove("trackId");
         if (selected != 0) {
@@ -673,6 +750,10 @@ final class Automation {
                         return;
                     }
                     status.setText(live.summary());
+                    if (plan.optBoolean("computer")) {
+                        askComputer(text);
+                        return;
+                    }
                     if (plan.has("phone")) {
                         String control = plan.optString("phone");
                         phoneRequest(control, text, phone.get(control));

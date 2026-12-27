@@ -1,0 +1,153 @@
+"""One screen observation and one decision at a time."""
+import asyncio
+import io
+import json
+import re
+
+from PIL import Image, ImageChops, ImageStat
+from keyboard import CODES, MODIFIERS
+from desktop_actions import chord
+from dbus_next.aio import MessageBus
+from tabs import Strip, call
+
+POINTER = {"tap", "right", "up", "down"}
+PLAIN = "1234567890-=[]\\;',./` "
+SHIFT = '!@#$%^&*()_+{}|:"<>?~'
+KEYS = "1 2 3 4 5 6 7 8 9 0 MINUS EQUAL LEFTBRACE RIGHTBRACE BACKSLASH SEMICOLON APOSTROPHE COMMA DOT SLASH GRAVE SPACE".split()
+
+
+def sequence(op, value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 120:
+        raise ValueError("Invalid input")
+    if op == "key":
+        key, flags = chord(value)
+        return [[CODES[name] for i, name in enumerate(MODIFIERS) if flags & (1 << i)] + [CODES[key]]]
+    if op != "type" or not re.fullmatch("[ -~]+", value):
+        raise ValueError("Use printable English text")
+    result = []
+    for ch in value:
+        shifted = ch.isupper() or ch in SHIFT
+        if ch.isalpha():
+            key = ch.upper()
+        else:
+            key = KEYS[(SHIFT if shifted else PLAIN).index(ch)]
+        result.append(([CODES["LEFTSHIFT"]] if shifted else []) + [CODES[key]])
+    return result
+
+
+async def labels(title):
+    buses = []
+    try:
+        async with asyncio.timeout(.45):
+            session = await MessageBus().connect()
+            buses.append(session)
+            address = await call(session, ("org.a11y.Bus", "/org/a11y/bus"), "GetAddress", "org.a11y.Bus")
+            bus = await MessageBus(bus_address=address).connect()
+            buses.append(bus)
+            tree = Strip(bus)
+            pending = [await tree.frame(title)]
+            seen, result = set(), []
+            while pending and len(seen) < 120 and len(result) < 32:
+                node = pending.pop(0)
+                if tuple(node) in seen:
+                    continue
+                seen.add(tuple(node))
+                role = await tree.get(node, "GetRoleName")
+                if role in ("password text", "entry", "text", "terminal"):
+                    continue
+                if role in ("push button", "button", "check box", "menu item", "link", "radio button", "page tab"):
+                    if await tree.state(node, 1 << 25):
+                        name = await tree.name(node)
+                        if name:
+                            result.append([role, name[:60]])
+                else:
+                    pending.extend((await tree.get(node, "GetChildren", []))[:40])
+            return result
+    except Exception:
+        return []
+    finally:
+        for bus in buses:
+            bus.disconnect()
+
+
+def changed(before, now, point):
+    if before == now:
+        return False
+    a, b = (Image.open(io.BytesIO(data)).convert("L") for data in (before, now))
+    if a.size != b.size:
+        return True
+    diff = ImageChops.difference(a, b)
+    if point is not None:
+        x, y = point
+        if ImageStat.Stat(diff.crop((x-24, y-24, x+24, y+24))).mean[0] > 6:
+            return True
+    return ImageStat.Stat(diff).mean[0] > 4
+
+
+async def serve(host, owner, source, reader, writer, read, send):
+    from mirror import XScreen, windows
+
+    def check():
+        if (owner not in host.devices or owner not in host.apps or owner not in host.agents
+                or not source.control or writer.is_closing() or reader.at_eof()):
+            raise RuntimeError("Computer control ended")
+
+    async def focus():
+        try:
+            return next(((uid, title) for title, _, uid, active in await windows() if active), None)
+        except (OSError, TimeoutError):
+            return None
+
+    async def capture():
+        data = await source.frame("frame", None)
+        if not data or len(data) > 2**21:
+            raise RuntimeError("Screen unavailable")
+        return data
+
+    async with asyncio.timeout(300):
+        for serial in range(1, 14):
+            check()
+            target = await focus()
+            frame = await capture()
+            with Image.open(io.BytesIO(frame)) as image:
+                width, height = image.size
+            names = await labels(target[1]) if target and isinstance(source, XScreen) else []
+            info = json.dumps(names, ensure_ascii=False).encode()
+            check()
+            await send(writer, dict(serial=serial, size=len(frame), info=len(info), width=width, height=height))
+            writer.write(info + frame)
+            await writer.drain()
+            msg = await asyncio.wait_for(read(reader), 90)
+            check()
+            op = msg.get("op")
+            if type(msg.get("serial")) is not int or msg["serial"] != serial or serial > 12:
+                raise RuntimeError("Observation expired")
+            if not isinstance(op, str):
+                raise ValueError("Invalid operation")
+            if op == "wait":
+                await asyncio.sleep(.85)
+                continue
+            point = pixel = keys = None
+            if op in POINTER:
+                coords = [msg.get(k) for k in ("x", "y")]
+                if any(type(n) is not int or not 0 <= n <= 1000 for n in coords):
+                    raise ValueError("Invalid point")
+                point = [round(n * (v - 1) / 1000) for n, v in zip(coords, source.size)]
+                pixel = [round(n * (v - 1) / 1000) for n, v in zip(coords, (width, height))]
+            else:
+                keys = sequence(op, msg.get("value"))
+                if not target:
+                    raise RuntimeError("Cannot verify keyboard focus")
+            async with host.focus_lock:
+                if await asyncio.to_thread(changed, frame, await capture(), pixel) or await focus() != target:
+                    raise RuntimeError("Screen changed. Stopped before input.")
+                check()
+                if keys:
+                    for i, stroke in enumerate(keys):
+                        if i and (await focus() or (None,))[0] != target[0]:
+                            raise RuntimeError("Keyboard focus changed")
+                        check()
+                        await source.stroke(stroke)
+                else:
+                    await source.input(op, point)
+            await asyncio.sleep(.4)
