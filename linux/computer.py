@@ -9,6 +9,7 @@ from keyboard import CODES, MODIFIERS
 from desktop_actions import chord
 from dbus_next.aio import MessageBus
 from tabs import Strip, call
+from windows import kwin
 
 POINTER = {"tap", "right", "up", "down"}
 PLAIN = "1234567890-=[]\\;',./` "
@@ -97,14 +98,41 @@ def visible_effect(before, now):
 async def settle(capture, before, check):
     # Fast redraws need two matching samples. Bound the wait for animated pages.
     previous = None
-    for delay in (.045, .055, .09, .14):
-        await asyncio.sleep(delay)
+    clock = asyncio.get_running_loop().time
+    start = clock()
+    for offset in (.045, .100, .190, .330):
+        await asyncio.sleep(max(0, start + offset - clock()))
         check()
         current = await capture()
         if current != before and current == previous:
             return current
         previous = current
     return previous
+
+
+async def portal_text(source, keys, target, check):
+    # Watch the exact window during typing, including switches within one app.
+    ready = asyncio.Event()
+    lost = False
+
+    def on_focus(uid):
+        nonlocal lost
+        lost = lost or uid != target
+        ready.set()
+
+    watch = asyncio.create_task(kwin(changed=on_focus, identity=True))
+    watch.add_done_callback(lambda _: ready.set())
+    try:
+        await asyncio.wait_for(ready.wait(), 3)
+        for stroke in keys:
+            await asyncio.sleep(0)
+            if lost or watch.done():
+                raise RuntimeError("Keyboard focus changed or unavailable")
+            check()
+            await source.stroke(stroke)
+    finally:
+        watch.cancel()
+        await asyncio.gather(watch, return_exceptions=True)
 
 
 async def serve(host, owner, source, reader, writer, read, send, rounds=None):
@@ -196,12 +224,10 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
                 last_input = fresh
                 if keys and isinstance(source, XScreen):
                     await source.type_keys(keys, check)
+                elif keys and len(keys) > 1:
+                    await portal_text(source, keys, target[0], check)
                 elif keys:
-                    for i, stroke in enumerate(keys):
-                        if i and (await focus() or (None,))[0] != target[0]:
-                            raise RuntimeError("Keyboard focus changed")
-                        check()
-                        await source.stroke(stroke)
+                    await source.stroke(keys[0])
                 else:
                     await source.input(op, point)
             ready = await settle(capture, fresh, check)

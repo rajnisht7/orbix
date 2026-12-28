@@ -29,7 +29,7 @@ class WindowReply(ServiceInterface):
             self.response.set_result(payload)
 
 
-async def kwin(target="", factory=MessageBus, changed=None):
+async def kwin(target="", factory=MessageBus, changed=None, identity=False):
     ticket = secrets.token_hex(16)
     receiver = WindowReply(ticket, changed)
     bus = await asyncio.wait_for(factory().connect(), 2)
@@ -53,13 +53,14 @@ async def kwin(target="", factory=MessageBus, changed=None):
             source = """
                 function reportFocus() {
                     const w = workspace.activeWindow;
-                    const app = w && w.normalWindow ? String(w.resourceClass) : "";
-                    callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply", ticket, app);
+                    const value = identity ? (w ? String(w.internalId) : "")
+                                           : (w && w.normalWindow ? String(w.resourceClass) : "");
+                    callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply", ticket, value);
                 }
                 workspace.windowActivated.connect(reportFocus);
                 reportFocus();
             """
-        variables = {"ticket": ticket, "target": target, "destination": bus.unique_name}
+        variables = {"ticket": ticket, "target": target, "destination": bus.unique_name, "identity": identity}
         with tempfile.TemporaryDirectory(prefix="deskpilot-") as folder:
             script = Path(folder) / "switch.js"
             header = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in variables.items())
@@ -78,6 +79,8 @@ async def kwin(target="", factory=MessageBus, changed=None):
                     raise OSError("Window closed")
                 return data["rows"]
             finally:
+                if identity and changed:
+                    changed("")
                 await call("unloadScript", "s", [label])
     finally:
         bus.unexport("/Orbix")

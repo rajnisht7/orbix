@@ -124,3 +124,51 @@ class ComputerTest(IsolatedAsyncioTestCase):
         with patch("asyncio.sleep"):
             self.assertEqual(await computer.settle(capture, b"a", Mock()), b"b")
             self.assertEqual(await computer.settle(capture, b"0", Mock()), b"4")
+
+    async def test_portal_text_uses_one_focus_subscription(self):
+        closed = asyncio.Event()
+
+        async def watch(changed, identity):
+            self.assertTrue(identity)
+            try:
+                changed("id")
+                await asyncio.Future()
+            finally:
+                closed.set()
+
+        keys = computer.sequence("type", "Test 123 " * 10)
+        with patch("computer.kwin", side_effect=watch) as monitor:
+            await computer.portal_text(self.source, keys, "id", Mock())
+        monitor.assert_awaited_once()
+        self.assertTrue(closed.is_set())
+        self.assertEqual([call.args[0] for call in self.source.stroke.await_args_list], keys)
+
+    async def test_portal_focus_loss_stops_remaining_text(self):
+        async def watch(changed, identity):
+            changed("id")
+
+            async def switch(stroke):
+                changed("other")
+                changed("id")
+
+            self.source.stroke.side_effect = switch
+            await asyncio.Future()
+
+        with patch("computer.kwin", side_effect=watch), self.assertRaisesRegex(RuntimeError, "focus"):
+            await computer.portal_text(self.source, [[1], [2]], "id", Mock())
+        self.source.stroke.assert_awaited_once_with([1])
+
+    async def test_portal_monitor_failure_never_types(self):
+        with patch("computer.kwin", side_effect=OSError("Disconnected")), self.assertRaises(RuntimeError):
+            await computer.portal_text(self.source, [[1], [2]], "id", Mock())
+        self.source.stroke.assert_not_awaited()
+
+    async def test_portal_revocation_between_characters(self):
+        async def watch(changed, identity):
+            changed("id")
+            await asyncio.Future()
+
+        allowed = Mock(side_effect=[None, RuntimeError("Revoked")])
+        with patch("computer.kwin", side_effect=watch), self.assertRaisesRegex(RuntimeError, "Revoked"):
+            await computer.portal_text(self.source, [[1], [2]], "id", allowed)
+        self.source.stroke.assert_awaited_once_with([1])

@@ -21,6 +21,7 @@ final class ComputerPanel implements Computer.Listener {
     private Thread worker;
     private String goal;
     private boolean closed;
+    private Runnable countdown;
 
     ComputerPanel(Activity app, String address, boolean navigate, Consumer<String> finish) {
         this.app = app;
@@ -115,16 +116,21 @@ final class ComputerPanel implements Computer.Listener {
             progress.setText((automatic ? "Applying in 2 seconds · " : "Review ") + description);
             screen.setImageBitmap(image);
             Button button = panel.getButton(-1);
-            if (automatic) {
-                main.postDelayed(() -> response.complete(!closed), 2000);
-                return;
-            }
+            button.setText(automatic ? "Apply now" : "Apply once");
             button.setVisibility(View.VISIBLE);
-            button.setOnClickListener(v -> {
+            Runnable apply = () -> {
+                if (closed || response.isDone()) return;
+                if (countdown != null) main.removeCallbacks(countdown);
+                countdown = null;
                 button.setVisibility(View.GONE);
                 button.setOnClickListener(null);
                 response.complete(true);
-            });
+            };
+            button.setOnClickListener(v -> apply.run());
+            if (automatic) {
+                countdown = apply;
+                main.postDelayed(apply, 2000);
+            }
         });
         return response.get(40, TimeUnit.SECONDS);
     }
@@ -134,6 +140,8 @@ final class ComputerPanel implements Computer.Listener {
     private void complete(String result) {
         if (closed) return;
         closed = true;
+        if (countdown != null) main.removeCallbacks(countdown);
+        countdown = null;
         worker.interrupt();
         computer.close();
         screen.setImageDrawable(null);
