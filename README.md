@@ -16,14 +16,14 @@ Use your phone as a touchpad, switch windows, share a screenshot or ask Orbix to
 
 ## Install
 
-Open **Releases** in this repository. Download the signed APK and one matching Linux package. The examples below use version 0.2.8. Run installation commands from your downloads directory.
+Open **Releases** in this repository. Download the signed APK and one matching Linux package. The examples below use version 0.2.9. Run installation commands from your downloads directory.
 
 | System | Install |
 | --- | --- |
-| Android 8 or newer | Open `Orbix-0.2.8.apk` and follow Android's installation prompt. |
-| CachyOS / Arch | `sudo pacman -U ./orbix-0.2.8-1-any.pkg.tar.zst` |
-| Ubuntu 24.04 / Debian 13 | `sudo apt install ./orbix_0.2.8-1_all.deb` |
-| Other Linux desktops | Extract `orbix-0.2.8-linux.tar.gz`, enter the extracted folder and run `bash start.sh`. |
+| Android 8 or newer | Open `Orbix-0.2.9.apk` and follow Android's installation prompt. |
+| CachyOS / Arch | `sudo pacman -U ./orbix-0.2.9-1-any.pkg.tar.zst` |
+| Ubuntu 24.04 / Debian 13 | `sudo apt install ./orbix_0.2.9-1_all.deb` |
+| Other Linux desktops | Extract `orbix-0.2.9-linux.tar.gz`, enter the extracted folder and run `bash start.sh`. |
 
 The Linux archive downloads Python dependencies at first launch. It needs Python 3.11+, Tk, venv, pip, a C compiler and development headers. Native packages use the distribution's Python dependencies. Use `sha256sum --ignore-missing -c SHA256SUMS` to check downloaded files against the release checksums.
 
