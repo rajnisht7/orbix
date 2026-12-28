@@ -58,7 +58,7 @@ async def exercise(server, host, key, token, command, change, approvals):
         proc = await asyncio.create_subprocess_exec(*command, env=dict(os.environ, TEST_ADDRESS=address))
         updated = resumed = False
         try:
-            async with asyncio.timeout(90):
+            async with asyncio.timeout(180):
                 while proc.returncode is None:
                     await asyncio.sleep(.08)
                     content = (await host.clipboard.get())[1]

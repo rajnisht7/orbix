@@ -11,8 +11,12 @@ public class PageMediaProbe {
         try (javax.net.ssl.SSLSocket socket = link.connect()) {
             new PrintWriter(socket.getOutputStream(), true).println(new JSONObject().put("token", link.token()));
             assert new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine().contains("ready");
+            JSONObject catalog = new JSONObject("{routeActions:true,computer:true,tabVision:true,"
+                    + "actions:['browse','private_window'],tools:{private_window:['close'],browse:'browser'}}");
             String text;
             while ((text = in.readLine()) != null) {
+                JSONObject plan = DesktopRequest.tryPlan(text, "chromium|youtube", catalog, 4);
+                assert plan != null && plan.getBoolean("computer") && !plan.has("action") : text;
                 try (Computer task = new Computer(address)) {
                     task.scope("a".repeat(32), "");
                     System.out.println(task.run(4, "fixture", "fixture-test", text, new Computer.Listener() {

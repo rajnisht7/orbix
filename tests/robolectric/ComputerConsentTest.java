@@ -156,7 +156,9 @@ public class ComputerConsentTest {
 
     @Test public void automaticActionsAndStop() throws Exception {
         ComputerPanel panel = new ComputerPanel(app, address, true, result -> {});
-        for (String op : new String[]{"tap", "right", "up", "down", "drag", "type", "key"})
+        for (String op : new String[]{"tap", "right", "up", "down", "drag", "type", "key", "move",
+                "open_shorts", "next_short", "previous_short", "key_down", "key_up", "scroll_down",
+                "scroll_up", "play_result", "down_at_end"})
             assertTrue(panel.approve(new byte[0], new JSONObject().put("op", op)));
         panel.stop();
         assertFalse(panel.approve(new byte[0], new JSONObject().put("op", "tap")));
@@ -187,6 +189,46 @@ public class ComputerConsentTest {
         } finally {
             worker.interrupt();
             panel.stop();
+        }
+    }
+
+    @Test public void privateChatRestoresOnlyTheRoute() {
+        ChatBook book = new ChatBook(app, 4);
+        book.remember("open brave incognito", "private result", "private context");
+        book.bind("brave|youtube");
+        book.remember("search for private text", "secret reply", "secret context");
+        ChatBook restored = new ChatBook(app, 4);
+        assertEquals(book.id, restored.id);
+        assertEquals("brave|youtube", restored.route);
+        assertEquals("Private chat", restored.title(book.id));
+        assertEquals(0, restored.messages.length());
+        restored.delete(book.id);
+        assertNotEquals(book.id, restored.id);
+        assertTrue(restored.route.isEmpty());
+        assertTrue(new ChatBook(app, 4).chats().isEmpty());
+    }
+
+    @Test public void historyFollowsLaptopAndProviderAcrossIpChanges() {
+        ChatBook book = new ChatBook(app, 4);
+        book.remember("open calculator", "done", "calculator");
+        assertTrue(new ChatBook(app, 3).chats().isEmpty());
+        app.getSharedPreferences("devices", 0).edit().putString("host",
+                address.replace("a".repeat(64), "b".repeat(64))).apply();
+        assertTrue(new ChatBook(app, 4).chats().isEmpty());
+        app.getSharedPreferences("devices", 0).edit().putString("host",
+                address.replace("127.0.0.1", "192.168.1.8")).apply();
+        ChatBook restored = new ChatBook(app, 4);
+        assertEquals(book.id, restored.id);
+        assertEquals("open calculator", restored.title(book.id));
+        assertEquals(1, restored.messages.length());
+    }
+
+    @Test public void malformedPairingCannotSaveConsent() {
+        for (String invalid : new String[]{"", "bad", address.replace("a".repeat(64), "short")}) {
+            ComputerAccess access = new ComputerAccess(app, invalid, 4, true);
+            access.save("vision", true, true);
+            assertFalse(access.saved("vision"));
+            assertFalse(access.automatic());
         }
     }
 

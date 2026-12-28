@@ -21,8 +21,12 @@ def fixture():
         "testsrc2=size=160x90:rate=12:duration=4", "-c:v", "libvpx", "-threads", "1", "-f", "webm", "-"])
     links = "".join(f'<ytd-video-renderer><a href="/watch?v=sampleid{i:03}">Video {i}</a></ytd-video-renderer>'
                     for i in range(1, 9))
+    links = links.replace("</ytd-video-renderer>", '</ytd-video-renderer><ytd-video-renderer>'
+                          '<a href="/watch?v=sampleid001">Duplicate</a></ytd-video-renderer>', 1)
     return ("""<style>ytd-video-renderer{display:block}</style><ytd-search><div id="primary">
         <ytd-ad-slot-renderer><ytd-video-renderer><a href="/watch?v=advert12345">Ad</a></ytd-video-renderer></ytd-ad-slot-renderer>
+        <ytd-video-renderer><a href="/watch?v=popup123456" target="_blank">Popup</a></ytd-video-renderer>
+        <ytd-video-renderer aria-hidden="true"><a href="/watch?v=hidden12345">Hidden</a></ytd-video-renderer>
         <ytd-video-renderer hidden style="display:none"><a href="/watch?v=hidden12345">Hidden</a></ytd-video-renderer>
         <ytd-video-renderer><a href="/shorts/no">Short</a></ytd-video-renderer>""" + links + """
         </div></ytd-search><div id="movie_player"><video muted src="data:video/webm;base64,"""
@@ -138,9 +142,18 @@ async def run(folder):
                 await js("document.body.appendChild(document.createElement('input')).focus()")
                 await request("key down press", "No input sent")
                 assert await js("events.length===6")
+                for element in ("textarea", "select", "iframe", "div"):
+                    await js(f"""(() => {{
+                      const field = document.createElement('{element}');
+                      if (field.tagName === 'DIV') field.contentEditable = 'true';
+                      document.body.appendChild(field);
+                      field.focus();
+                    }})()""")
+                    await request("scroll down", "No input sent")
+                    assert await js("events.length===6")
                 proc.stdin.close()
                 assert await proc.wait() == 0
-            await js("window.testing=true;hits=[]")
+            await js("document.activeElement.blur();window.testing=true;hits=[]")
             target = await page.focus()
             cases = dict(commands())
             assert len(cases) == 2048

@@ -52,6 +52,26 @@ class ComputerTest(IsolatedAsyncioTestCase):
             await self.run_step(self.tap)
         self.source.input.assert_not_awaited()
 
+    async def test_pointer_only_on_moving_video(self):
+        self.source.frame.side_effect = [frame("black"), frame("white")]
+        with patch("mirror.windows", return_value=self.windows):
+            await self.run_step(dict(op="move", serial=1, x=1000, y=0))
+        self.source.input.assert_awaited_once_with("move", [639, 0])
+        self.source.stroke.assert_not_awaited()
+
+    async def test_pointer_still_requires_same_window(self):
+        other = [("Other", "App", "new", True)]
+        with patch("mirror.windows", side_effect=[self.windows, other]), self.assertRaisesRegex(RuntimeError, "changed"):
+            await self.run_step(dict(op="move", serial=1, x=500, y=500))
+        self.source.input.assert_not_awaited()
+
+    async def test_private_actions_rejected_on_desktop(self):
+        for op in ("open_shorts", "next_short", "play_result", "down_at_end", "scroll_up"):
+            with self.subTest(op=op), patch("mirror.windows", return_value=self.windows), self.assertRaises(ValueError):
+                await self.run_step(dict(op=op, serial=1, index=2))
+        self.source.input.assert_not_awaited()
+        self.source.stroke.assert_not_awaited()
+
     async def test_changed_focus(self):
         with patch("mirror.windows", side_effect=[self.windows, []]), self.assertRaisesRegex(RuntimeError, "changed"):
             await self.run_step(dict(op="key", value="ENTER", serial=1))

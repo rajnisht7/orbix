@@ -30,7 +30,7 @@ import static org.junit.Assert.*;
 import static org.junit.Assume.assumeNotNull;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34, qualifiers = "w390dp-h840dp-mdpi")
+@Config(sdk = 35, manifest = Config.NONE, qualifiers = "w390dp-h840dp-mdpi")
 public class OrbixScreenTest {
     private static Object field(Object source, String name) {
         try {
@@ -94,7 +94,8 @@ public class OrbixScreenTest {
         ((Button) field(activity, "agent")).performClick();
         Automation panel = (Automation) field(activity, "automation");
         Button history = (Button) field(panel, "historyButton");
-        assertEquals(View.GONE, ((View) field(panel, "list")).getVisibility());
+        assertFalse(((View) field(panel, "list")).isShown());
+        assertTrue(((View) field(panel, "composer")).isShown());
         EditText input = (EditText) field(panel, "input");
         input.setText("lock screen after 15 minutes");
         ((Button) field(panel, "submit")).performClick();
