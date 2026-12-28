@@ -5,6 +5,7 @@ import os
 import subprocess
 
 import agent
+import private_tab
 import tasks
 import workflow
 
@@ -42,7 +43,21 @@ def plans():
     skip = ["don't open brave incognito", "if brave is open press CTRL+L", "right click then launch editor",
             "how to open brave incognito?", "press ctrl+l then", "scroll down 1 after 5 minutes"]
     requests.extend(dict(text=text) for text in skip)
-    live = dict(actions=actions + ["private_window"], conditions=["always"], tools={"private_window": ["close", "focus"], "browse": "browser"})
+    live = dict(actions=actions + ["private_window"], conditions=["always"],
+                tools={"private_window": list(private_tab.CONTROLS), "browse": "browser"})
+    resize = {"make it full  screen": "fullscreen", "maximize the window": "maximize",
+              "maximise it": "maximize", "minimize this browser": "minimize", "restore": "restore",
+              "press F11": "toggle_fullscreen", "exit full screen": "restore",
+              "bhai isko full screen kar do": "fullscreen", "make the private window fullscreen": "fullscreen"}
+    scoped = dict(live, computer=True, tabVision=True)
+    for text in ["right click", "press ENTER", "scroll down 2", "press TAB then press SPACE", "press F11"]:
+        requests.append(dict(text=text, route="brave|private", catalog=scoped))
+    for text in resize:
+        requests.append(dict(text=text, route="brave|youtube", catalog=live))
+    for text in ["don't maximize it", "maximize the editor", "fullscreen the video", "how to maximize it?"]:
+        skip.append(text)
+        requests.append(dict(text=text, route="brave|private", catalog=live))
+    requests.append(dict(text="maximize it", route="brave|private", catalog=catalog))
     for text in ["uko close karo", "close it", "press ALT+F4", "open brave incognito"]:
         requests.append(dict(text=text, route="brave|private", catalog=live))
     requests.extend([dict(text="press CTRL+L", catalog={"actions": []}),
@@ -57,6 +72,10 @@ def plans():
         text = req["text"]
         if text in skip:
             assert result == {}, (text, result)
+        elif text in resize:
+            assert tasks.plan(result) == ("private_window", resize[text], 0), (text, result)
+        elif req.get("catalog") == scoped:
+            assert result == {"computer": True}, (text, result)
         elif req.get("catalog") == live:
             want = ("browse", "brave|private|home|-") if text.startswith("open") else ("private_window", "close")
             assert (result["action"], result["value"]) == want

@@ -68,7 +68,7 @@ public class ProviderCheck {
         for (Object value : new Object[]{"brave|private|home", "brave|incognito|home|",
                 new JSONObject("{browser:'brave',mode:'private',kind:'home'}")})
             assert PlanResponse.browserValue(value).equals("brave|private|home|-");
-        JSONObject catalog = new JSONObject("{tools:{private_window:['close','focus','back','forward','reload'],"
+        JSONObject catalog = new JSONObject("{tools:{private_window:['close','focus','back','forward','reload','fullscreen','maximize','restore','minimize','toggle_fullscreen'],"
                 + "hotkey:'shortcut',scroll:'ticks',click:['left','right'],close_window:'app',move_pointer:'x,y',"
                 + "clipboard_sync:['on','off'],volume:'percent',lock:'none'},phone:['keyboard','screen_mirror'],"
                 + "conditions:['always'],observations:[],readings:{},maxSteps:10}");
@@ -87,6 +87,10 @@ public class ProviderCheck {
                 assert !AgentChat.routine(plan);
             }
             assert payloads.get(0).contains("private_window") && payloads.get(0).contains("brave|private");
+            replies.add(tool(p, "private_window", "{operation:'maximize'}"));
+            JSONObject resize = chat.send(p, "test", token, "expand that window", catalog, live);
+            assert AgentChat.routine(resize) && resize.getString("value").equals("maximize");
+            assert payloads.get(0).contains("fullscreen") && payloads.get(0).contains("maximize");
             replies.add(tool(p, "run", "{steps:[{action:'click',value:'left'}]}"));
             replies.add(say(p, "Cannot target safely"));
             assert chat.send(p, "test", token, "click", catalog, live).has("reply");
@@ -457,8 +461,68 @@ public class ProviderCheck {
         Thread.sleep(100);
     }
 
+    private static void routing() throws Exception {
+        JSONObject catalog = new JSONObject("{routeActions:true,computer:true,tabVision:true,observations:[],"
+                + "actions:['browse'],tools:{browse:'browser'},conditions:['always'],readings:{}}");
+        LiveTools live = new LiveTools((name, arg) -> {throw new AssertionError(name);});
+        for (int p = 1; p <= 4; p++) {
+            AgentChat chat = new AgentChat();
+            replies.add(say(p, "I can't interact with the page."));
+            replies.add(tool(p, "computer", "{}"));
+            assert chat.send(p, "model", "test-only", "Pick the third item", catalog, live).getBoolean("computer");
+            replies.add(tool(p, "answer", "{text:'Hello'}"));
+            assert chat.send(p, "model", "test-only", "Hi", catalog, live).getString("reply").equals("Hello");
+            replies.add(tool(p, "run", "{steps:[{action:'browse',value:'brave|private|site|youtube'}],continueOnScreen:true}"));
+            JSONObject launch = chat.send(p, "model", "test-only", "Open YouTube in Brave incognito and pick a clip", catalog, live);
+            assert launch.getBoolean("continueOnScreen") && !AgentChat.routine(launch);
+            chat.bind("brave|youtube");
+            replies.add(tool(p, "computer", "{}"));
+            assert chat.send(p, "model", "test-only", "play the third result", catalog, live).getBoolean("computer");
+            replies.add(tool(p, "run", "{steps:[{action:'click',value:'left'}]}"));
+            JSONObject scoped = chat.send(p, "model", "test-only", "click play", catalog, live);
+            assert scoped.getBoolean("computer") && !scoped.has("value");
+            replies.add(tool(p, "run", "{steps:[{action:'site',value:'youtube'}],delay:5,continueOnScreen:true}"));
+            replies.add(say(p, "Scheduling unavailable"));
+            assert chat.send(p, "model", "test-only", "later", catalog, live).has("reply");
+            assert replies.isEmpty();
+        }
+        payloads.clear();
+    }
+
+    private static void pageSession() throws Exception {
+        String address = new BufferedReader(new InputStreamReader(System.in)).readLine();
+        Link link = new Link(address, "Test", null);
+        try (javax.net.ssl.SSLSocket socket = link.connect()) {
+            new PrintWriter(socket.getOutputStream(), true).println(new JSONObject().put("token", link.token()));
+            assert new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine().contains("ready");
+            try (MirrorWire wrong = new MirrorWire(address)) {
+                wrong.thread = "b".repeat(32);
+                wrong.computer(13);
+                throw new AssertionError("Wrong chat accepted");
+            } catch (MirrorWire.Denied expected) {}
+            try (Computer task = new Computer(address)) {
+                task.scope("a".repeat(32), "Page opened");
+                replies.add(answer("{op:'tap',x:500,y:500}"));
+                replies.add(answer("{op:'type',value:'Test 42'}"));
+                replies.add(answer("{op:'key',value:'ENTER'}"));
+                replies.add(answer("{op:'drag',x:200,y:300,endX:800,endY:300}"));
+                replies.add(answer("{op:'done',value:'Green page'}"));
+                String outcome = task.run(3, "fixture", "test-only", "Enter Test 42", new Computer.Listener() {
+                    public void status(String message) {}
+                    public boolean approve(byte[] image, JSONObject action) { return true; }
+                });
+                assert outcome.contains("Green page") : outcome;
+                assert payloads.get(0).contains("Page opened") && payloads.get(0).contains("private web page");
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         intercept();
+        if (args.length == 1 && args[0].equals("tab")) {
+            pageSession();
+            return;
+        }
         assert Computer.navigation(new JSONObject("{op:'tap',navigation:true}"), "go");
         assert !Computer.navigation(new JSONObject("{op:'tap'}"), "go");
         assert !Computer.navigation(new JSONObject("{op:'key',value:'ENTER'}"), "search");
@@ -468,7 +532,9 @@ public class ProviderCheck {
             String payload = Computer.body(p, "model", "goal", new JSONArray(), new JSONArray(), new byte[]{1,2}).toString();
             assert payload.contains("AQI=") && payload.contains(p == 2 ? "media_type" : "image_url");
             assert Computer.decision(p, new JSONObject(say(p, "{op:'wait'}"))).getString("op").equals("wait");
-            for (String bad : new String[]{"{op:'shell'}", "{op:'tap',x:1001,y:0}", "{op:'tap',x:0.4,y:0}",
+            JSONObject drag = Computer.decision(p, new JSONObject(say(p, "{op:'drag',x:0,y:500,endX:999,endY:300}")));
+            assert !Computer.navigation(drag, "drag it");
+            for (String bad : new String[]{"{op:'drag',x:0,y:500,endX:1001,endY:0}", "{op:'shell'}", "{op:'tap',x:1001,y:0}", "{op:'tap',x:0.4,y:0}",
                     "{op:'wait',value:'data'}", "{op:'type',value:'a\\nb'}", "{op:'key',value:'A+B'}", "{op:'tap'}{}"}) {
                 try {
                     Computer.decision(p, new JSONObject(say(p, bad)));
@@ -536,6 +602,7 @@ public class ProviderCheck {
             } catch (IllegalArgumentException expected) {}
         }
         assert last == null;
+        routing();
         for (int p = 1; p <= 4; p++) {
             String plan = Planner.local("lock after 15 minutes").toString();
             JSONArray parts = new JSONArray().put(new JSONObject().put("text", plan));

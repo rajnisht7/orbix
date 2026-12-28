@@ -20,9 +20,11 @@ final class Computer implements AutoCloseable {
             + "Choose one action using the current screenshot. Use keyboard shortcuts if faster. Check the next image for the result. "
             + "Use the latest outcome. skipped_stale means nothing ran. result_changed means check completion again. "
             + "If unchanged, check whether to wait or try a different method. Never repeat uncertain input. "
+            + "Never repeat completedBeforeVision steps. Verify their visible result and finish all remaining parts. "
             + "Only use the previous request to resolve references. Never repeat it. "
             + "Reply with one JSON object only. For a left click, right click or wheel use op tap, right, up or down "
             + "and integer x,y from 0 to 1000 relative to the whole image, top left 0,0 and bottom right 1000,1000. "
+            + "For drag use op drag with integer x,y and endX,endY in the same range. "
             + "For a shortcut use op key and value such as CTRL+L, META+E, TAB or ENTER. For text use op type "
             + "and value up to 120 printable ASCII characters. Use op wait for loading. "
             + "Use op done and value describing visible evidence only when the goal is satisfied. "
@@ -33,7 +35,12 @@ final class Computer implements AutoCloseable {
     private final MirrorWire wire;
     private volatile boolean stopped;
     private final ArrayDeque<String> recent = new ArrayDeque<>();
-    private String prior = "";
+    private String prior = "", completed = "";
+
+    void scope(String thread, String progress) {
+        wire.thread = thread;
+        completed = progress;
+    }
 
     void context(String request) { prior = request; }
 
@@ -85,8 +92,9 @@ final class Computer implements AutoCloseable {
         if (parser.nextClean() != 0) throw new JSONException("Extra output");
         String op = item.getString("op");
         boolean navigation = op.equals("tap") && item.opt("navigation") instanceof Boolean;
-        if (op.matches("tap|right|up|down") && item.length() == (navigation ? 4 : 3)) {
-            for (String field : new String[]{"x", "y"}) {
+        boolean drag = op.equals("drag");
+        if (drag && item.length() == 5 || op.matches("tap|right|up|down") && item.length() == (navigation ? 4 : 3)) {
+            for (String field : drag ? new String[]{"x", "y", "endX", "endY"} : new String[]{"x", "y"}) {
                 if (!(item.get(field) instanceof Integer) || item.getInt(field) < 0 || item.getInt(field) > 1000)
                     throw new JSONException("Invalid position");
             }
@@ -105,6 +113,7 @@ final class Computer implements AutoCloseable {
 
     private static boolean same(JSONObject a, JSONObject b) {
         return a.optString("op").equals(b.optString("op")) && a.optString("value").equals(b.optString("value"))
+                && a.optInt("endX") == b.optInt("endX") && a.optInt("endY") == b.optInt("endY")
                 && Math.abs(a.optInt("x") - b.optInt("x")) < 8 && Math.abs(a.optInt("y") - b.optInt("y")) < 8;
     }
 
@@ -129,7 +138,7 @@ final class Computer implements AutoCloseable {
         String fingerprint = Base64.getEncoder().encodeToString(
                 java.security.MessageDigest.getInstance("SHA-256").digest(frame))
                 + ":" + action.optString("op") + ":" + action.optInt("x") + ":" + action.optInt("y")
-                + ":" + action.optString("value");
+                + ":" + action.optInt("endX") + ":" + action.optInt("endY") + ":" + action.optString("value");
         int matches = 0;
         for (String entry : recent) if (entry.equals(fingerprint)) matches++;
         recent.addLast(fingerprint);
@@ -143,6 +152,7 @@ final class Computer implements AutoCloseable {
         if (!wire.computer(rounds)) throw new MirrorWire.Denied("Control unavailable");
         if (!wire.feedback) rounds = 13;
         JSONArray history = new JSONArray();
+        if (!completed.isEmpty()) history.put(new JSONObject().put("completedBeforeVision", completed));
         JSONObject pending = null, header = null;
         int stale = 0, waits = 0, calls = 0, expected = 1;
         boolean corrected = false;
@@ -174,6 +184,13 @@ final class Computer implements AutoCloseable {
                 check();
                 listener.status("Checking screen · " + (++calls) + " of " + rounds);
                 JSONObject request = body(provider, model, goal, history, labels, frame, prior, outcome);
+                if (!wire.thread.isEmpty()) {
+                    String scoped = RULES + " You see only this chat's private web page. No browser chrome or desktop access. "
+                            + "Click, scroll, type and use page keys such as TAB, ENTER, SPACE, arrows, CTRL+A and ESC. "
+                            + "Do not open other tabs or use global shortcuts. Stop if the goal requires them.";
+                    if (provider == 2) request.put("system", scoped);
+                    else request.getJSONArray("messages").getJSONObject(0).put("content", scoped);
+                }
                 check();
                 try {
                     action = decision(provider, Planner.post(provider, key, request));

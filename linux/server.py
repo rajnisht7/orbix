@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import continuity
 import observations
+import private_tab
 from clipboard_sync import Clipboard
 from controls import POWER
 from tasks import Tasks
@@ -290,9 +291,15 @@ class Host:
                                          hello.get("audio") == 2, hello.get("background") is True,
                                          grants=grants)
                 return
-            if hello.get("channel") == "computer":
+            if hello.get("channel") in ("computer", "computer_tab"):
+                thread = None
+                if hello["channel"] == "computer_tab":
+                    thread = hello.get("thread")
+                    if not isinstance(thread, str) or not self.tasks.private_tabs.available(digest, thread):
+                        await send(writer, {"error": "Private tab unavailable"})
+                        return
                 await self.mirror.serve(self, digest, reader, writer, read, send, computer=True,
-                                        rounds=hello.get("rounds"))
+                                        rounds=hello.get("rounds"), thread=thread)
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
@@ -366,10 +373,11 @@ class Host:
                     if permissions["agent"] and permissions["appsAndKeyboard"]:
                         reply["catalog"]["computer"] = self.mirror.task is None and bool(self.mirror.approve)
                         reply["catalog"]["privateTabs"] = True
+                        reply["catalog"]["tabVision"] = reply["catalog"]["computer"]
                         thread = msg.get("thread")
                         if isinstance(thread, str) and self.tasks.private_tabs.available(digest, thread):
                             catalog["actions"].append("private_window")
-                            catalog["tools"]["private_window"] = ["close", "focus", "reload", "back", "forward"]
+                            catalog["tools"]["private_window"] = list(private_tab.CONTROLS)
                 else:
                     reply["catalog"] = await self.tasks.capabilities(digest, msg.get('dynamic') is True)
             elif op == "endChat":

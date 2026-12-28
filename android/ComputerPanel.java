@@ -49,7 +49,9 @@ final class ComputerPanel implements Computer.Listener {
         panel.setCanceledOnTouchOutside(false);
     }
 
-    void start(int provider, String model, String key, String goal, String prior, int rounds) {
+    void start(int provider, String model, String key, String goal, String prior, int rounds,
+               String thread, String completed) {
+        computer.scope(thread, completed);
         computer.context(prior);
         this.goal = goal;
         panel.show();
@@ -104,6 +106,14 @@ final class ComputerPanel implements Computer.Listener {
             pen.setColor(Color.BLACK);
             pen.setStrokeWidth(8);
             canvas.drawCircle(x, y, 17, pen);
+            if (op.equals("drag")) {
+                float endX = action.optInt("endX") * (image.getWidth()-1) / 1000f;
+                float endY = action.optInt("endY") * (image.getHeight()-1) / 1000f;
+                pen.setColor(Ui.MINT);
+                pen.setStrokeWidth(4);
+                canvas.drawLine(x, y, endX, endY, pen);
+                canvas.drawCircle(endX, endY, 8, pen);
+            }
             pen.setColor(Ui.MINT);
             pen.setStrokeWidth(4);
             canvas.drawCircle(x, y, 17, pen);

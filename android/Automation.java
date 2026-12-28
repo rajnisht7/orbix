@@ -40,7 +40,7 @@ final class Automation {
     private ChatBook book;
     private Button menu, chatAction;
     private Dialog drawer;
-    private boolean privateTabs, closingPrivate, recheck;
+    private boolean privateTabs, closingPrivate, recheck, continueOnScreen;
     private final List<String> stages = new ArrayList<>();
     private String requestText = "", pending = "";
     private boolean sending;
@@ -629,8 +629,13 @@ final class Automation {
 
     private void askComputer(String text) {
         LinearLayout box = column();
-        label(box, "Share screenshots, visible control labels, this and the previous request, and actions with "
-                + Planner.PROVIDERS[provider] + "? Select a vision model below. Close private content first. "
+        boolean scoped = !book.route.isEmpty();
+        String thread = scoped ? book.id : "";
+        String progress = String.join(" / ", stages);
+        String disclosure = scoped ? "Share screenshots of this private browser page, the request and actions with "
+                : "Share desktop screenshots, visible control labels, this and the previous request, and actions with ";
+        label(box, disclosure + Planner.PROVIDERS[provider]
+                + "? Select a vision model below. Close sensitive content first. "
                 + "Up to 13 billable image requests by default. Check every target before applying. "
                 + "Keyboard input assumes a US layout. Leaving Orbix stops the session.", Ui.TEXT);
         box.setBackgroundColor(Ui.PANEL);
@@ -651,7 +656,7 @@ final class Automation {
         box.addView(extended);
         ScrollView scroll = new ScrollView(app);
         scroll.addView(box);
-        child = new AlertDialog.Builder(app).setTitle("Use computer for this message?")
+        child = new AlertDialog.Builder(app).setTitle(scoped ? "Share private page once?" : "Use computer for this message?")
                 .setView(scroll).setNegativeButton("Cancel", null)
                 .setPositiveButton("Share once", (d, w) -> {
                     String address = app.getSharedPreferences("devices", 0).getString("host", "");
@@ -671,13 +676,17 @@ final class Automation {
                         status.setText("");
                         input.setText("");
                         bubble(result, false);
-                        String summary = "Computer session ended. Check the desktop before continuing.";
-                        book.remember(text, summary, summary);
-                        chat.remember(text, summary);
+                        if (!scoped) {
+                            String summary = result.startsWith("Model reports completion")
+                                    ? "Vision session reported completion. Recheck current state before acting."
+                                    : "Vision session stopped. Check the desktop before continuing.";
+                            book.remember(text, summary, summary);
+                            chat.remember(text, summary);
+                        }
                     });
                     JSONArray last = book.messages.optJSONArray(book.messages.length() - 1);
-                    computer.start(provider, selectedModel, key, text, last == null ? "" : last.optString(0),
-                            extended.isChecked() ? 33 : 13);
+                    computer.start(provider, selectedModel, key, text, scoped || last == null ? "" : last.optString(0),
+                            extended.isChecked() ? 33 : 13, thread, progress);
                 }).show();
     }
 
@@ -690,7 +699,7 @@ final class Automation {
     }
 
     private void nextStage() {
-        recheck = false;
+        recheck = continueOnScreen = false;
         main.removeCallbacks(sendTimeout);
         watching = "";
         String text = input.getText().toString().trim();
@@ -727,9 +736,18 @@ final class Automation {
         String target = editing, name = model, secret = key;
         Map<String, Runnable> phone = phoneActions(catalog.optJSONObject("permissions"));
         privateTabs = catalog.optBoolean("privateTabs");
-        if (provider == 0 || !target.isEmpty() || !book.route.isEmpty() || !stages.isEmpty()
-                || Planner.PRIVATE.matcher(text).find())
+        if (provider == 0 || !target.isEmpty()) {
             catalog.remove("computer");
+            catalog.remove("tabVision");
+        } else if (!book.route.isEmpty()) {
+            JSONObject tools = catalog.optJSONObject("tools");
+            if (!catalog.optBoolean("tabVision") || tools == null || !tools.has("private_window")) {
+                catalog.remove("computer");
+                catalog.remove("tabVision");
+            }
+        } else if (Planner.PRIVATE.matcher(text).find()) {
+            catalog.remove("computer");
+        }
         boolean useScreen = visual;
         boolean first = stages.isEmpty() && target.isEmpty();
         String route = selected == 0 ? "" : book.route;
@@ -741,6 +759,7 @@ final class Automation {
                 permissions.put(permission, app.checkSelfPermission("android.permission." + permission) == 0);
             try {
                 catalog.put("android", new JSONObject(permissions));
+                catalog.put("routeActions", target.isEmpty() && catalog.has("tools"));
                 if (!phone.isEmpty() && target.isEmpty()) catalog.put("phone", new JSONArray(phone.keySet()));
                 if (!stages.isEmpty()) catalog.put("progress", new JSONArray(stages));
             } catch (JSONException error) {
@@ -755,7 +774,7 @@ final class Automation {
             try {
                 JSONObject local = first ? DesktopRequest.plan(text, route, catalog) : null;
                 if (local == null && useScreen && !catalog.optBoolean("computer"))
-                    throw new IllegalArgumentException("Use a regular chat, stop Mirror and enable Agent and Apps & keyboard on Linux.");
+                    throw new IllegalArgumentException("Check Agent, Apps & keyboard and Mirror. Private vision needs a live managed tab and updated Linux.");
                 JSONObject plan = local != null ? local : useScreen ? new JSONObject().put("computer", true)
                         : selected == 0 ? Planner.request(0, "", "", text, catalog)
                         : chat.send(selected, name, secret, text, catalog, live);
@@ -780,7 +799,7 @@ final class Automation {
                         String reply = plan.optString("reply");
                         bubble(reply, false);
                         offerPrivateControls(catalog);
-                        if (catalog.optBoolean("computer") && stages.isEmpty())
+                        if (catalog.optBoolean("computer") && stages.isEmpty() && book.route.isEmpty())
                             offerRetry("Try with computer", text, true);
                         status.setText(live.summary().isEmpty() ? "Chat reply · No task sent" : live.summary() + " · No task sent");
                         book.remember(text, reply, reply);
@@ -796,12 +815,13 @@ final class Automation {
                         return;
                     }
                     recheck = plan.optBoolean("recheck") && target.isEmpty();
+                    continueOnScreen = plan.optBoolean("continueOnScreen") && target.isEmpty();
                     if (recheck && stages.size() >= 2) {
                         status.setText("Too many stages. Check the completed steps before continuing.");
                         return;
                     }
                     if (!useScreen && selected != 0 && target.isEmpty() && direct.isChecked() && stages.isEmpty()
-                            && !recheck && AgentChat.routine(plan)) {
+                            && !recheck && !continueOnScreen && AgentChat.routine(plan)) {
                         dispatch("add", "", text, action, value, delay, trigger, trackId);
                     } else confirm(target.isEmpty() ? "add" : "edit", target, text, action, value, delay, trigger, trackId);
                 });
@@ -829,6 +849,7 @@ final class Automation {
         boolean radio = op.equals("radio");
         String summary = (radio ? text : Planner.describe(action, value))
                 + (!trigger.isEmpty() ? "\n" + Planner.eventName(trigger) + " · once" : delay == 0 ? "\nRun now" : "\nAfter " + delay + " seconds · " + date(System.currentTimeMillis()/1000 + delay));
+        if (continueOnScreen) summary += "\n\nAfter this step, Orbix will ask to share the screen or private page to finish the request.";
         if (recheck) summary += "\n\nAfter this stage, the provider can check updated state and propose the next step for review.";
         if (action.equals("private_window") && value.equals("close"))
             summary += "\n\nClose this chat's private browser, including other tabs in its separate window. Save work first.";
@@ -1018,7 +1039,7 @@ final class Automation {
             String state = msg.optString("state");
             if (input != null) {
                 if (state.equals("running")) {
-                    if (recheck) planning(true);
+                    if (recheck || continueOnScreen) planning(true);
                     main.postDelayed(sendTimeout, 15000);
                     String progress = msg.optString("progress");
                     status.setText(progress.isEmpty() ? "Running…" : progress);
@@ -1029,7 +1050,8 @@ final class Automation {
                             : state + " · " + msg.optString("reason");
                     if (provider != 0) {
                         if (pending.isEmpty() && state.equals("completed"))
-                            label = "Private browser request accepted";
+                            label = msg.optString("reason").startsWith("Verified window state: ")
+                                    ? msg.optString("reason") : "Private browser request accepted";
                         if (closingPrivate && state.equals("completed")) {
                             if (chatAction != null) chatAction.setVisibility(View.GONE);
                             book.bind("");
@@ -1051,7 +1073,12 @@ final class Automation {
                             if (book.route.isEmpty()) chat.remember(requestText, context);
                         }
                         status.setText("");
-                        if (recheck && state.equals("completed") && !pending.isEmpty()
+                        if (continueOnScreen && state.equals("completed") && input.length() == 0) {
+                            continueOnScreen = false;
+                            stages.add(pending.isEmpty() ? "Managed private page navigation requested" : pending);
+                            input.setText(requestText);
+                            askComputer(requestText);
+                        } else if (recheck && state.equals("completed") && !pending.isEmpty()
                                 && !msg.optString("reason").contains("Skipped") && input.length() == 0) {
                             stages.add(pending);
                             input.setText(requestText);

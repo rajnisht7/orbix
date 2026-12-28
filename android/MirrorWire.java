@@ -12,6 +12,7 @@ final class MirrorWire implements AutoCloseable {
     private OutputStream output;
     private int requested;
     boolean feedback;
+    String thread = "";
 
     boolean computer(int rounds) throws Exception {
         requested = rounds;
@@ -35,9 +36,12 @@ final class MirrorWire implements AutoCloseable {
         socket.setSoTimeout(120000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = socket.getOutputStream();
-        JSONObject hello = request(new JSONObject().put("rounds", requested).put("live", live).put("context", live).put("channel", computer ? "computer" : "mirror").put("token", link.token())
+        JSONObject hello = request(new JSONObject().put("rounds", requested).put("live", live).put("context", live).put("thread", thread)
+                .put("channel", computer ? (thread.isEmpty() ? "computer" : "computer_tab") : "mirror").put("token", link.token())
                 .toString());
         feedback = computer && requested > 0 && hello.optInt("rounds") == requested;
+        if (computer && !thread.isEmpty() && !hello.optBoolean("tabOnly"))
+            throw new Denied("Private page sharing unavailable");
         if (computer && !hello.optBoolean("computer")) throw new Denied("Update Orbix on Linux");
         if (live && !hello.optBoolean("live")) throw new Denied("Update Orbix on Linux");
         socket.setSoTimeout(12000);

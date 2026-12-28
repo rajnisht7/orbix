@@ -142,6 +142,21 @@ class Portal:
             await self.press("KeyboardKeycode", SHORTCUTS[op])
         self.check()
 
+    async def drag(self, path, check, target):
+        held = False
+        try:
+            for point in path:
+                check()
+                await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
+                if not held:
+                    check()
+                    held = True
+                    await self.notify("PointerButton", "iu", 272, 1)
+                await asyncio.sleep(.012)
+        finally:
+            if held:
+                await self.notify("PointerButton", "iu", 272, 0)
+
     async def stroke(self, keys):
         self.check()
         await self.press("KeyboardKeycode", keys)

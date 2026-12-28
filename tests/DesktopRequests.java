@@ -14,8 +14,13 @@ public class DesktopRequests {
                 JSONObject plan = DesktopRequest.plan(request.getString("text"), request.optString("route"),
                         request.has("catalog") ? request.getJSONObject("catalog") : catalog);
                 if (plan == null) System.out.println("{}");
-                else {
-                    assert !AgentChat.routine(plan) || plan.getString("value").contains("|normal|site|");
+                else if (plan.optBoolean("computer")) {
+                    assert plan.length() == 1 && !request.optString("route").isEmpty();
+                    System.out.println(plan);
+                } else {
+                    boolean resize = plan.optString("action").equals("private_window")
+                            && plan.optString("value").matches("fullscreen|maximize|minimize|restore");
+                    assert AgentChat.routine(plan) == (resize || plan.getString("value").contains("|normal|site|"));
                     System.out.println(plan);
                 }
             } catch (IllegalArgumentException error) {

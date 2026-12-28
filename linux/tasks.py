@@ -47,7 +47,7 @@ def plan(msg):
         raise ValueError("Unsupported navigation key")
     if action in desktop_actions.INPUTS:
         desktop_actions.validate(action, value)
-    if action == "private_window" and value not in ("close", "focus", "reload", "back", "forward"):
+    if action == "private_window" and value not in private_tab.CONTROLS:
         raise ValueError("Unknown private window control")
     if action == "clipboard_sync" and value not in ("on", "off"):
         raise ValueError("Choose on or off")
@@ -182,6 +182,7 @@ class Tasks:
         if job["state"] == "failed":
             reason = "Private task failed. Check browser and permissions."
             for marker, message in (
+                    (private_tab.UNCONFIRMED, private_tab.UNCONFIRMED),
                     (private_tab.START_FAILED, private_tab.START_FAILED),
                     ("Multiple matching tabs", "Multiple matching tabs. Choose one before retrying."),
                     ("Cannot verify page URL", "Cannot verify page URL. Check browser accessibility."),
@@ -192,6 +193,9 @@ class Tasks:
                 if marker in job.get("reason", ""):
                     reason = message
                     break
+        if job["state"] == "completed" and job.get("reason") in {
+                "Verified window state: " + state for state in private_tab.WINDOW_STATES.values()}:
+            reason = job["reason"]
         if private_tab.LOST in job.get("reason", ""):
             reason = private_tab.LOST
         record = dict(job, action="private", value="", text="Private browser task", reason=reason)

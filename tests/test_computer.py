@@ -172,3 +172,48 @@ class ComputerTest(IsolatedAsyncioTestCase):
         with patch("computer.kwin", side_effect=watch), self.assertRaisesRegex(RuntimeError, "Revoked"):
             await computer.portal_text(self.source, [[1], [2]], "id", allowed)
         self.source.stroke.assert_awaited_once_with([1])
+
+
+class ScopedInputTest(IsolatedAsyncioTestCase):
+    async def test_private_page_revocation_and_replacement(self):
+        from tab_screen import TabScreen
+
+        tab = SimpleNamespace(lock=asyncio.Lock(), target="original", call=AsyncMock())
+        tabs = {("phone", "chat"): tab}
+        host = SimpleNamespace(tasks=SimpleNamespace(private_tabs=SimpleNamespace(tabs=tabs)),
+                               apps={"phone"}, agents={"phone"}, devices={"phone"})
+        screen = TabScreen(host, "phone", "chat")
+        for permission in (host.apps, host.agents, host.devices):
+            permission.clear()
+            with self.assertRaises(RuntimeError):
+                await screen.start()
+            permission.add("phone")
+        tab.target = "replacement"
+        with self.assertRaises(RuntimeError):
+            await screen.start()
+        tab.call.assert_not_called()
+
+    async def test_scoped_input_does_not_follow_navigation(self):
+        from tab_screen import TabScreen
+
+        tab = SimpleNamespace(lock=asyncio.Lock(), target="id", call=AsyncMock())
+        tabs = {("phone", "chat"): tab}
+        host = SimpleNamespace(tasks=SimpleNamespace(private_tabs=SimpleNamespace(tabs=tabs)),
+                               apps={"phone"}, agents={"phone"}, devices={"phone"})
+        screen = TabScreen(host, "phone", "chat")
+        screen.session = "page"
+        tab.call.return_value = {"frameTree": {"frame": {"loaderId": "new"}}}
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            await screen.apply(("id", "old"), "type", None, "test")
+        with self.assertRaisesRegex(RuntimeError, "in-page"):
+            await screen.apply(("id", "new"), "key", None, "ALT+F4")
+        self.assertTrue(all(c.args[0] == "Page.getFrameTree" for c in tab.call.await_args_list))
+
+    async def test_drag_releases_button_on_stop(self):
+        from portal import Portal
+
+        portal = SimpleNamespace(node=2, notify=AsyncMock())
+        check = Mock(side_effect=[None, None, RuntimeError("Stopped")])
+        with self.assertRaisesRegex(RuntimeError, "Stopped"):
+            await Portal.drag(portal, [[10, 10], [11, 11]], check, None)
+        self.assertEqual(portal.notify.await_args.args, ("PointerButton", "iu", 272, 0))

@@ -21,6 +21,12 @@ LOST = "Private tab unavailable. Open a new private window to continue."
 START_FAILED = "Could not start a managed private browser. Check the Linux browser installation and desktop session."
 
 
+WINDOW_STATES = {"fullscreen": "fullscreen", "maximize": "maximized",
+                 "minimize": "minimized", "restore": "normal"}
+CONTROLS = ("close", "focus", "reload", "back", "forward", *WINDOW_STATES, "toggle_fullscreen")
+UNCONFIRMED = "Could not verify the private window state. Check the browser and window manager."
+
+
 class PrivateTab:
     def __init__(self, browser):
         self.browser = browser
@@ -84,6 +90,8 @@ class PrivateTab:
             reply = json.loads(data[:-1])
             if reply.get("id") == self.serial:
                 if "error" in reply:
+                    if method in ("Browser.getWindowForTarget", "Browser.setWindowBounds"):
+                        raise ValueError(UNCONFIRMED)
                     raise ValueError(LOST)
                 return reply["result"]
 
@@ -92,6 +100,38 @@ class PrivateTab:
         if (current.get("type") != "page" or current.get("targetId") != self.target
                 or current.get("browserContextId") != self.context):
             raise ValueError(LOST)
+
+    async def window_state(self, operation, allowed):
+        async def read():
+            allowed()
+            await self.verify()
+            info = await self.call("Browser.getWindowForTarget", targetId=self.target)
+            return info["windowId"], info["bounds"]["windowState"]
+
+        window, current = await read()
+        if operation == "toggle_fullscreen":
+            desired = "normal" if current == "fullscreen" else "fullscreen"
+        else:
+            desired = WINDOW_STATES[operation]
+        if current == desired:
+            return current
+
+        # Chromium may ignore transitions between two non-normal states.
+        states = [desired] if "normal" in (current, desired) else ["normal", desired]
+        for state in states:
+            allowed()
+            await self.call("Browser.setWindowBounds", windowId=window, bounds={"windowState": state})
+            for delay in (0, .025, .05, .1, .2, .3, .4, .5):
+                if delay:
+                    await asyncio.sleep(delay)
+                actual, current = await read()
+                if actual != window:
+                    raise ValueError(UNCONFIRMED)
+                if current == state:
+                    break
+            else:
+                raise ValueError(UNCONFIRMED)
+        return current
 
     async def reopen(self, allowed):
         allowed()
@@ -151,6 +191,9 @@ class Sessions:
                     if self.tabs.get(key) is tab:
                         self.tabs.pop(key)
                     return "Private window closed"
+                if operation in WINDOW_STATES or operation == "toggle_fullscreen":
+                    state = await tab.window_state(operation, allowed)
+                    return "Verified window state: " + state
                 await tab.verify()
                 allowed()
                 await tab.call("Target.activateTarget", targetId=tab.target)

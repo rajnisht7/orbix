@@ -716,7 +716,10 @@ async def run_desktop(ip, port, background, folder, instance):
         controls = tk.BooleanVar(box, False)
         options = tk.Frame(box, bg=PANEL)
         options.pack(fill="x")
-        if computer:
+        if computer == "tab":
+            label(box, "Share this chat's private browser page with the phone's model provider?\nIt can click, scroll and type in that page. Stop from the Mirror panel.", 10, INK).pack(pady=8)
+            controls.set(True)
+        elif computer:
             label(box, "The phone will send screenshots and visible control labels\nto its model provider. It can click, type and use shortcuts.\nClose sensitive content first. Stop from the Mirror panel.", 10, INK).pack(pady=8)
             controls.set(True)
         else:

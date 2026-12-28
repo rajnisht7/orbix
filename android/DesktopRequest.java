@@ -24,12 +24,30 @@ final class DesktopRequest {
         return null;
     }
 
+    private static String windowRequest(String clean) {
+        String text = clean.toLowerCase(Locale.ROOT).replace("full screen", "fullscreen")
+                .replace("full-screen", "fullscreen").replace("mise", "mize");
+        String target = "(?:it|this|that|(?:the |this |that )?(?:private |incognito )?(?:window|browser|browser window))";
+        if (text.matches("(?:make " + target + " |go |enter |switch to )?fullscreen(?: mode)?"))
+            return "fullscreen";
+        if (text.matches("(?:exit|leave) fullscreen(?: mode)?")) return "restore";
+        for (String state : new String[]{"fullscreen", "maximize", "minimize", "restore"}) {
+            if (text.matches(state + "(?: " + target + ")?")
+                    || text.matches("(?:(?:isko|ise|usko|window ko|browser ko) )?" + state + " " + Spoken.DO))
+                return state;
+        }
+        return "";
+    }
+
     static JSONObject plan(String text, String route, JSONObject catalog) throws Exception {
         String clean = Spoken.clean(text);
         if (text.trim().endsWith("?")) return null;
         JSONArray steps = new JSONArray();
         String command = Spoken.command(clean);
-        if (!route.isEmpty() && clean.matches("(?i)(?:close (?:it|that window|the private window)|(?:uko|usko|ise) (?:close|band) " + Spoken.DO + ")")) {
+        String state = route.isEmpty() ? "" : windowRequest(clean);
+        if (!state.isEmpty()) {
+            steps.put(step("private_window", state));
+        } else if (!route.isEmpty() && clean.matches("(?i)(?:close (?:it|that window|the private window)|(?:uko|usko|ise) (?:close|band) " + Spoken.DO + ")")) {
             steps.put(step("private_window", "close"));
         } else if (command.matches("(?i)^(?:open|launch) .*") && Planner.BROWSER.matcher(command).find()) {
             JSONObject p = BrowserIntent.parse(command);
@@ -43,6 +61,13 @@ final class DesktopRequest {
                 JSONObject action = input(Spoken.command(part));
                 if (action == null) return null;
                 steps.put(action);
+            }
+            if (!route.isEmpty() && catalog.optBoolean("computer") && catalog.optBoolean("tabVision")
+                    && catalog.has("actions") && catalog.getJSONObject("tools").has("private_window")) {
+                for (int i = 0; i < steps.length(); i++)
+                    if (steps.getJSONObject(i).getString("value").matches("ALT[+]F4|F11"))
+                        return AgentChat.continueIn(route, new JSONObject().put("steps", steps), catalog, text);
+                return new JSONObject().put("computer", true);
             }
         }
         if (!catalog.has("actions")) throw new IllegalArgumentException("Enable Agent on Linux.");

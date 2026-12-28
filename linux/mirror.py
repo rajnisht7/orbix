@@ -81,6 +81,25 @@ class XScreen:
         finally:
             self.x.XCloseDisplay(display)
 
+    async def drag(self, path, check, target):
+        display = c.c_void_p(self.x.XOpenDisplay(None))
+        if not display:
+            raise OSError("Display closed")
+        held = False
+        try:
+            for x, y in path:
+                check()
+                self.xt.XTestFakeMotionEvent(display, -1, x, y, 0)
+                if not held:
+                    self.xt.XTestFakeButtonEvent(display, 1, 1, 0)
+                    held = True
+                self.x.XFlush(display)
+                await asyncio.sleep(.012)
+        finally:
+            if held:
+                self.xt.XTestFakeButtonEvent(display, 1, 0, 0)
+            self.x.XCloseDisplay(display)
+
     def inject(self, op, point, stroke=None):
         display = c.c_void_p(self.x.XOpenDisplay(None))
         if not display:
@@ -254,7 +273,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -271,7 +290,10 @@ class Mirror:
             if computer:
                 if digest not in host.agents or digest not in host.apps or not self.approve:
                     raise RuntimeError("Enable Agent and Apps & keyboard on Linux")
-                mode = await asyncio.wait_for(self.approve(host.devices[digest], ip, True), 45)
+                if thread is not None:
+                    from tab_screen import TabScreen
+                    source = TabScreen(host, digest, thread)
+                mode = await asyncio.wait_for(self.approve(host.devices[digest], ip, "tab" if source else True), 45)
                 if mode is not True:
                     raise RuntimeError("Computer control declined")
             elif "mirror" in grants:
@@ -280,7 +302,8 @@ class Mirror:
                 mode = await asyncio.wait_for(self.approve(host.devices[digest], ip), 45)
             if mode is None:
                 raise RuntimeError("Sharing declined")
-            source = screen(mode)
+            if source is None:
+                source = screen(mode)
             await asyncio.wait_for(source.start(), 65)
 
         setup = asyncio.create_task(prepare())
@@ -296,7 +319,7 @@ class Mirror:
                 from computer import serve
                 self.control = True
                 rounds = rounds if type(rounds) is int and rounds in (13, 33) else None
-                await send(writer, {"computer": True, "control": True, "rounds": rounds})
+                await send(writer, {"computer": True, "control": True, "rounds": rounds, "tabOnly": thread is not None})
                 await serve(host, digest, source, reader, writer, read, send, rounds)
                 return
             await send(writer, {"control": source.control, "live": live})

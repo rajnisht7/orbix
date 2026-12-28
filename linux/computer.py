@@ -11,7 +11,7 @@ from dbus_next.aio import MessageBus
 from tabs import Strip, call
 from windows import kwin
 
-POINTER = {"tap", "right", "up", "down"}
+POINTER = {"tap", "right", "up", "down", "drag"}
 PLAIN = "1234567890-=[]\\;',./` "
 SHIFT = '!@#$%^&*()_+{}|:"<>?~'
 KEYS = "1 2 3 4 5 6 7 8 9 0 MINUS EQUAL LEFTBRACE RIGHTBRACE BACKSLASH SEMICOLON APOSTROPHE COMMA DOT SLASH GRAVE SPACE".split()
@@ -137,6 +137,8 @@ async def portal_text(source, keys, target, check):
 
 async def serve(host, owner, source, reader, writer, read, send, rounds=None):
     from mirror import XScreen, windows
+    from tab_screen import TabScreen
+    scoped = isinstance(source, TabScreen)
 
     def check():
         if (owner not in host.devices or owner not in host.apps or owner not in host.agents
@@ -144,6 +146,8 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
             raise RuntimeError("Computer control ended")
 
     async def focus():
+        if scoped:
+            return await source.focus()
         try:
             return next(((uid, title) for title, _, uid, active in await windows() if active), None)
         except (OSError, TimeoutError):
@@ -199,13 +203,21 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
                 await asyncio.sleep(.65)
                 outcome = "waited"
                 continue
-            point = pixel = keys = None
+            point = pixel = keys = end = end_pixel = None
             if op in POINTER:
-                coords = [msg.get(k) for k in ("x", "y")]
+                fields = ("x", "y", "endX", "endY") if op == "drag" else ("x", "y")
+                coords = [msg.get(k) for k in fields]
                 if any(type(n) is not int or not 0 <= n <= 1000 for n in coords):
                     raise ValueError("Invalid point")
-                point = [round(n * (v - 1) / 1000) for n, v in zip(coords, source.size)]
-                pixel = [round(n * (v - 1) / 1000) for n, v in zip(coords, (width, height))]
+                def project(pair, size):
+                    return [round(n * (v - 1) / 1000) for n, v in zip(pair, size)]
+
+                size = source.size
+                point = project(coords, size)
+                pixel = project(coords, (width, height))
+                if op == "drag":
+                    end = project(coords[2:], size)
+                    end_pixel = project(coords[2:], (width, height))
             else:
                 keys = sequence(op, msg.get("value"))
                 if not target:
@@ -213,6 +225,10 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
             async with host.focus_lock:
                 fresh = await capture()
                 different = await asyncio.to_thread(changed, frame, fresh, pixel)
+                if end and not different:
+                    different = await asyncio.to_thread(changed, frame, fresh, end_pixel)
+                if point and size != source.size:
+                    different = True
                 if await focus() != target:
                     raise RuntimeError("Focus changed. Stopped before input.")
                 check()
@@ -222,7 +238,12 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
                     outcome = "skipped_stale"
                     continue
                 last_input = fresh
-                if keys and isinstance(source, XScreen):
+                if end:
+                    path = [[round(a + (b - a) * i / 16) for a, b in zip(point, end)] for i in range(17)]
+                    await source.drag(path, check, target)
+                elif scoped:
+                    await source.apply(target, op, point, msg.get("value"))
+                elif keys and isinstance(source, XScreen):
                     await source.type_keys(keys, check)
                 elif keys and len(keys) > 1:
                     await portal_text(source, keys, target[0], check)
@@ -232,3 +253,5 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
                     await source.input(op, point)
             ready = await settle(capture, fresh, check)
             outcome = "unchanged" if ready == fresh else "screen_updated"
+            if scoped:
+                ready = None

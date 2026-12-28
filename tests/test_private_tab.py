@@ -140,3 +140,36 @@ class PrivateTabs(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record["reason"], message)
             self.assertEqual(record.get("missing"), "private" if message == LOST else None)
             self.assertNotIn("hidden", str(record))
+
+    async def test_window_transition_waits_for_normal_and_verifies(self):
+        tab = PrivateTab("brave")
+        tab.verify = AsyncMock()
+
+        def bounds(state):
+            return {"windowId": 7, "bounds": {"windowState": state}}
+
+        tab.call = AsyncMock(side_effect=[bounds("fullscreen"), {}, bounds("fullscreen"),
+                                          bounds("normal"), {}, bounds("maximized")])
+        self.assertEqual(await tab.window_state("maximize", self.allowed), "maximized")
+        changes = [c.kwargs for c in tab.call.await_args_list if c.args[0] == "Browser.setWindowBounds"]
+        self.assertEqual(changes, [dict(windowId=7, bounds=dict(windowState=state))
+                                   for state in ("normal", "maximized")])
+
+    async def test_no_false_success_on_ignored_resize_or_moved_tab(self):
+        tab = PrivateTab("brave")
+        tab.verify = AsyncMock()
+        normal = dict(windowId=1, bounds=dict(windowState="normal"))
+        for reply in [normal, dict(windowId=2, bounds=dict(windowState="fullscreen"))]:
+            tab.call = AsyncMock(side_effect=[normal, {}, *([reply] * 8)])
+            with patch("asyncio.sleep"), self.assertRaisesRegex(ValueError, "Could not verify"):
+                await tab.window_state("fullscreen", self.allowed)
+            writes = [c for c in tab.call.await_args_list if c.args[0] == "Browser.setWindowBounds"]
+            self.assertEqual(len(writes), 1)
+
+    async def test_revocation_before_resize(self):
+        tab = PrivateTab("brave")
+        tab.verify = AsyncMock()
+        tab.call = AsyncMock(return_value=dict(windowId=1, bounds=dict(windowState="normal")))
+        with self.assertRaisesRegex(ValueError, "Revoked"):
+            await tab.window_state("fullscreen", Mock(side_effect=[True, ValueError("Revoked")]))
+        tab.call.assert_awaited_once_with("Browser.getWindowForTarget", targetId=tab.target)
