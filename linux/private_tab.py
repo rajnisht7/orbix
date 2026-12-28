@@ -18,6 +18,7 @@ os.dup2(2, 1)
 os.execv(sys.argv[1], sys.argv[1:])
 """
 LOST = "Private tab unavailable. Open a new private window to continue."
+START_FAILED = "Could not start a managed private browser. Check the Linux browser installation and desktop session."
 
 
 class PrivateTab:
@@ -45,8 +46,13 @@ class PrivateTab:
             profile.cleanup()
             raise
         self.cleanup = asyncio.create_task(self.reap(profile))
-        context = await self.call("Target.createBrowserContext", disposeOnDetach=True)
-        self.context = context["browserContextId"]
+        await self.new_window(allowed)
+
+    async def new_window(self, allowed):
+        allowed()
+        if self.context is None:
+            context = await self.call("Target.createBrowserContext", disposeOnDetach=True)
+            self.context = context["browserContextId"]
         allowed()
         tab = await self.call("Target.createTarget", url="about:blank", browserContextId=self.context,
                               newWindow=True)
@@ -86,6 +92,23 @@ class PrivateTab:
         if (current.get("type") != "page" or current.get("targetId") != self.target
                 or current.get("browserContextId") != self.context):
             raise ValueError(LOST)
+
+    async def reopen(self, allowed):
+        allowed()
+        try:
+            await self.verify()
+        except ValueError:
+            # A closed tab can leave the process and sibling tabs running.
+            targets = (await self.call("Target.getTargets"))["targetInfos"]
+            if any(item["targetId"] == self.target for item in targets):
+                raise ValueError(LOST)
+            contexts = (await self.call("Target.getBrowserContexts"))["browserContextIds"]
+            if self.context not in contexts:
+                self.context = None
+            await self.new_window(allowed)
+            await self.verify()
+        allowed()
+        await self.call("Target.activateTarget", targetId=self.target)
 
     async def navigate(self, url, allowed):
         allowed()
@@ -163,8 +186,14 @@ class Sessions:
         if mode != "private":
             raise ValueError(LOST)
         key = (owner, thread)
+        blank = url == "about:blank"
+        tab = self.tabs.get(key)
+        if resume and blank and browser != "firefox" and (not tab or (
+                tab.browser == browser and tab.process and tab.process.returncode is not None)):
+            # Only an explicit blank window can start a replacement session.
+            self.tabs.pop(key, None)
+            resume = False
         if resume:
-            tab = self.tabs.get(key)
             if not tab or tab.browser != browser or not tab.target:
                 raise ValueError(LOST)
         else:
@@ -190,11 +219,17 @@ class Sessions:
                     tab.cleanup.add_done_callback(remove)
                 if self.tabs.get(key) is not tab:
                     raise ValueError(LOST)
+                if blank:
+                    await tab.reopen(allowed)
+                    return "Private tab activated"
                 await tab.navigate(url, allowed)
                 return "Private tab navigation accepted"
         except BaseException as error:
-            if self.tabs.get(key) is tab:
+            if self.tabs.get(key) is tab and not (resume and blank):
                 self.clear(owner, thread)
-            if isinstance(error, (OSError, EOFError, KeyError, asyncio.LimitOverrunError)):
+            transport = isinstance(error, (OSError, EOFError, KeyError, asyncio.LimitOverrunError))
+            if not resume and not tab.target and (transport or isinstance(error, TimeoutError) or str(error) == LOST):
+                raise ValueError(START_FAILED) from error
+            if transport:
                 raise ValueError(LOST) from error
             raise

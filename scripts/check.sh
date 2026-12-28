@@ -18,6 +18,7 @@ javac --release 17 -encoding UTF-8 -cp "$PROBE_CP" -d "$out" android/*.java test
 for test in ProviderCheck AgentMatrix LiveCheck Gestures QueueCheck Search TimelineCheck; do
     java -ea -cp "$PROBE_CP" "dev.deskpilot.remote.$test"
 done
+python3 tests/desktop_requests.py
 python3 tests/interop.py
 python3 tests/agent_transport.py
 python3 tests/stream_transport.py

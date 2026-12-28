@@ -182,6 +182,7 @@ class Tasks:
         if job["state"] == "failed":
             reason = "Private task failed. Check browser and permissions."
             for marker, message in (
+                    (private_tab.START_FAILED, private_tab.START_FAILED),
                     ("Multiple matching tabs", "Multiple matching tabs. Choose one before retrying."),
                     ("Cannot verify page URL", "Cannot verify page URL. Check browser accessibility."),
                     ("Site does not match", "Site does not match. Nothing closed."),
@@ -194,6 +195,8 @@ class Tasks:
         if private_tab.LOST in job.get("reason", ""):
             reason = private_tab.LOST
         record = dict(job, action="private", value="", text="Private browser task", reason=reason)
+        if reason == private_tab.LOST:
+            record["missing"] = "private"
         record.pop("thread", None)
         record.pop("resume", None)
         return record

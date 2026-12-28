@@ -77,3 +77,66 @@ class PrivateTabs(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.sessions.visit("a", "1", "firefox|private|youtube|xyz", True, self.allowed)
             launch.assert_called_once()
+
+    async def test_blank_request_recovers_after_browser_exit(self):
+        with patch("browse.command", return_value=["brave", "--incognito", "about:blank"]), \
+                patch.object(PrivateTab, "start", side_effect=ValueError("started")) as start:
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                await self.sessions.visit("p", "c", "brave|private|youtube|abc", True, self.allowed)
+            start.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "started"):
+                await self.sessions.visit("p", "c", "brave|private|home|-", True, self.allowed)
+            start.assert_awaited_once()
+            self.assertFalse(self.sessions.tabs)
+
+    async def test_reopen_replaces_only_a_missing_target(self):
+        for missing_context in (False, True):
+            tab = PrivateTab("brave")
+            tab.target, tab.context = "gone", "old"
+            context = "new" if missing_context else "old"
+            self.sessions.tabs["p", "c"] = tab
+            replies = [ValueError("gone"), {"targetInfos": [{"targetId": "another"}]},
+                       {"browserContextIds": [] if missing_context else ["old"]}]
+            if missing_context:
+                replies.append({"browserContextId": "new"})
+            replies.extend([{"targetId": "fresh"},
+                            {"targetInfo": dict(targetId="fresh", type="page", browserContextId=context)}, {}])
+            tab.call = AsyncMock(side_effect=replies)
+            await self.sessions.visit("p", "c", "brave|private|home|-", True, self.allowed)
+            self.assertEqual(tab.call.await_args.kwargs, dict(targetId="fresh"))
+            self.assertEqual(tab.context, context)
+            self.assertNotIn("Page.navigate", [c.args[0] for c in tab.call.await_args_list])
+
+    async def test_blank_request_never_navigates_an_existing_tab(self):
+        tab = PrivateTab("brave")
+        tab.target, tab.context = "id", "expected"
+        self.sessions.tabs["p", "c"] = tab
+        for context in ("wrong", "expected"):
+            tab.call = AsyncMock(side_effect=[
+                {"targetInfo": dict(targetId="id", type="page", browserContextId=context)},
+                {"targetInfos": [{"targetId": "id"}]}])
+            run = self.sessions.visit("p", "c", "brave|private|home|-", True, self.allowed)
+            if context == "wrong":
+                with self.assertRaises(ValueError):
+                    await run
+                self.assertEqual(tab.call.await_args.args, ("Target.getTargets",))
+            else:
+                await run
+                self.assertEqual(tab.call.await_args.args, ("Target.activateTarget",))
+            self.assertEqual(tab.call.await_count, 2)
+
+    async def test_startup_failure_is_not_a_missing_tab(self):
+        from private_tab import LOST, START_FAILED
+        from tasks import Tasks
+
+        with patch("browse.command", return_value=["brave", "--incognito", "about:blank"]), \
+                patch.object(PrivateTab, "start", side_effect=EOFError):
+            with self.assertRaisesRegex(ValueError, "Could not start"):
+                await self.sessions.visit("p", "c", "brave|private|home|-", False, self.allowed)
+        self.assertFalse(self.sessions.tabs)
+        job = dict(private=True, state="failed", text="hidden", thread="hidden")
+        for message in (LOST, START_FAILED):
+            record = Tasks.record(dict(job, reason=message))
+            self.assertEqual(record["reason"], message)
+            self.assertEqual(record.get("missing"), "private" if message == LOST else None)
+            self.assertNotIn("hidden", str(record))

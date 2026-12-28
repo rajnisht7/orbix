@@ -79,7 +79,7 @@ final class Planner {
             if (!query && !actions.contains(name)) {
                 String group = contains("lock shutdown restart suspend", name) ? "Power controls" :
                         name.startsWith("wifi") || name.startsWith("bluetooth") ? "Connections" :
-                        contains("key browse ensure_app open_link launch focus tab close_site site shortcut web_search youtube_search youtube_if_open youtube_check", name)
+                        contains("private_window hotkey click scroll move_pointer close_window key browse ensure_app open_link launch focus tab close_site site shortcut web_search youtube_search youtube_if_open youtube_check", name)
                                 ? "Apps & keyboard" : "";
                 if (group.isEmpty()) throw new IllegalArgumentException("Update Orbix on Linux to use " + name);
                 throw new IllegalArgumentException("Enable " + group + " for this phone on Linux.");
@@ -138,7 +138,7 @@ final class Planner {
             + "Return {} for unsupported, ambiguous or absolute-time requests. No markdown, code or extra fields.";
 
     static final String BROWSERS = "brave firefox chrome chromium edge";
-    static final Pattern PRIVATE = Pattern.compile("(?i)\\b(?:incognito|private|inprivate|in cognito)\\b");
+    static final Pattern PRIVATE = Pattern.compile("(?i)\\b(?:incognito|incogito|private|inprivate|in cognito)\\b");
     static final Pattern BROWSER = Pattern.compile("(?i)\\b(" + BROWSERS.replace(" ", "|") + ")\\b");
 
     private static String[] browserParts(String value) {
@@ -366,7 +366,8 @@ final class Planner {
             if (!v.matches("(?:(?:CTRL|SHIFT|META|ALT)[+]){0,4}[A-Z0-9]{1,16}"))
                 throw new IllegalArgumentException("Use a keyboard shortcut like CTRL+SHIFT+T.");
         }
-        if (action.equals("move_pointer") && !v.matches("-?[0-9]{1,4},-?[0-9]{1,4}"))
+        if (action.equals("move_pointer") && (!v.matches("-?[0-9]{1,4},-?[0-9]{1,4}")
+                || Math.abs(Integer.parseInt(v.split(",")[0])) > 2048 || Math.abs(Integer.parseInt(v.split(",")[1])) > 2048))
             throw new IllegalArgumentException("Use relative x,y movement.");
         if (action.equals("scroll") && !v.matches("[+-]?(?:10|[1-9])"))
             throw new IllegalArgumentException("Choose one to ten wheel ticks.");

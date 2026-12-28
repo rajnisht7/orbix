@@ -38,7 +38,7 @@ final class Automation {
     private ComputerPanel computer;
     private boolean visual;
     private ChatBook book;
-    private Button menu, privateControls;
+    private Button menu, chatAction;
     private Dialog drawer;
     private boolean privateTabs, closingPrivate, recheck;
     private final List<String> stages = new ArrayList<>();
@@ -166,7 +166,7 @@ final class Automation {
 
     private void restore() {
         chat.clear();
-        privateControls = null;
+        chatAction = null;
         bubbles.removeAllViews();
         input.setText("");
         editing = "";
@@ -600,7 +600,7 @@ final class Automation {
         String[] choices = new String[options.length()];
         for (int i = 0; i < choices.length; i++) choices[i] = options.optString(i);
         String thread = book.id;
-        privateControls = button(bubbles, "Private window controls", () -> {
+        chatAction = button(bubbles, "Private window controls", () -> {
             if (!submit.isEnabled() || !watching.isEmpty() || !thread.equals(book.id) || book.route.isEmpty()) return;
             if (input.length() != 0 || !editing.isEmpty()) {
                 status.setText("Finish your draft first.");
@@ -610,7 +610,17 @@ final class Automation {
                     .setItems(choices, (dialog, index) -> confirm("add", "", "Private window",
                             "private_window", choices[index], 0)).setNegativeButton("Cancel", null).show();
         });
-        Ui.tint(privateControls, Ui.PANEL, Ui.MINT);
+        Ui.tint(chatAction, Ui.PANEL, Ui.MINT);
+    }
+
+    private void offerRetry(String label, String text, boolean screen) {
+        String thread = book.id;
+        chatAction = button(bubbles, label, () -> {
+            if (!submit.isEnabled() || !watching.isEmpty() || !thread.equals(book.id)
+                    || screen != book.route.isEmpty() || input.length() != 0 || !editing.isEmpty()) return;
+            input.setText(text);
+            review(screen);
+        });
     }
 
     void stopComputer() {
@@ -688,9 +698,9 @@ final class Automation {
             status.setText("Enter a task up to 480 characters.");
             return;
         }
-        if (privateControls != null) {
-            bubbles.removeView(privateControls);
-            privateControls = null;
+        if (chatAction != null) {
+            bubbles.removeView(chatAction);
+            chatAction = null;
         }
         planning(true);
         draft = text;
@@ -717,15 +727,12 @@ final class Automation {
         String target = editing, name = model, secret = key;
         Map<String, Runnable> phone = phoneActions(catalog.optJSONObject("permissions"));
         privateTabs = catalog.optBoolean("privateTabs");
-        if (provider == 0 || !target.isEmpty() || !book.route.isEmpty() || !stages.isEmpty())
+        if (provider == 0 || !target.isEmpty() || !book.route.isEmpty() || !stages.isEmpty()
+                || Planner.PRIVATE.matcher(text).find())
             catalog.remove("computer");
-        if (visual) {
-            planning(false);
-            status.setText("");
-            if (catalog.optBoolean("computer")) askComputer(text);
-            else status.setText("Use a regular chat, stop Mirror and enable Agent and Apps & keyboard on updated Linux.");
-            return;
-        }
+        boolean useScreen = visual;
+        boolean first = stages.isEmpty() && target.isEmpty();
+        String route = selected == 0 ? "" : book.route;
         String trackId = catalog.optString("trackId");
         catalog.remove("trackId");
         if (selected != 0) {
@@ -746,7 +753,11 @@ final class Automation {
         status.setText("Thinking…");
         planner = new Thread(() -> {
             try {
-                JSONObject plan = selected == 0 ? Planner.request(0, "", "", text, catalog)
+                JSONObject local = first ? DesktopRequest.plan(text, route, catalog) : null;
+                if (local == null && useScreen && !catalog.optBoolean("computer"))
+                    throw new IllegalArgumentException("Use a regular chat, stop Mirror and enable Agent and Apps & keyboard on Linux.");
+                JSONObject plan = local != null ? local : useScreen ? new JSONObject().put("computer", true)
+                        : selected == 0 ? Planner.request(0, "", "", text, catalog)
                         : chat.send(selected, name, secret, text, catalog, live);
                 main.post(() -> {
                     if (session != generation) return;
@@ -769,6 +780,8 @@ final class Automation {
                         String reply = plan.optString("reply");
                         bubble(reply, false);
                         offerPrivateControls(catalog);
+                        if (catalog.optBoolean("computer") && stages.isEmpty())
+                            offerRetry("Try with computer", text, true);
                         status.setText(live.summary().isEmpty() ? "Chat reply · No task sent" : live.summary() + " · No task sent");
                         book.remember(text, reply, reply);
                         if (book.route.isEmpty()) chat.remember(text, reply);
@@ -787,7 +800,7 @@ final class Automation {
                         status.setText("Too many stages. Check the completed steps before continuing.");
                         return;
                     }
-                    if (selected != 0 && target.isEmpty() && direct.isChecked() && stages.isEmpty()
+                    if (!useScreen && selected != 0 && target.isEmpty() && direct.isChecked() && stages.isEmpty()
                             && !recheck && AgentChat.routine(plan)) {
                         dispatch("add", "", text, action, value, delay, trigger, trackId);
                     } else confirm(target.isEmpty() ? "add" : "edit", target, text, action, value, delay, trigger, trackId);
@@ -828,9 +841,11 @@ final class Automation {
         if (action.equals("close_site") || value.contains("\"close_site\""))
             summary += "\n\nCloses one matching regular tab if found. Save any edits first.";
         if (value.contains("|private|")) {
-            summary += "\n\nPrivate queries are hidden from history. The provider and destination still receive your request.";
+            summary += "\n\nPrivate queries are hidden from history. Cloud planning may share the request with your provider.";
             if (provider != 0 && privateTabs) summary += book.route.isEmpty()
                     ? "\nNative Chromium browsers use a separate private window for this chat. Deleting the chat or quitting Orbix on Linux ends it."
+                    : value.endsWith("|private|home|-")
+                    ? "\nFocus this chat's private tab or reopen a blank private window if it closed."
                     : "\nContinue in the original private tab only.";
         }
         if (action.equals("workflow")) {
@@ -1016,13 +1031,18 @@ final class Automation {
                         if (pending.isEmpty() && state.equals("completed"))
                             label = "Private browser request accepted";
                         if (closingPrivate && state.equals("completed")) {
-                            if (privateControls != null) privateControls.setVisibility(View.GONE);
+                            if (chatAction != null) chatAction.setVisibility(View.GONE);
                             book.bind("");
                             chat.clear();
                             label = "Private window closed";
                         }
                         closingPrivate = false;
                         bubble(label, false);
+                        if (state.equals("failed") && msg.optString("missing").equals("private") && !book.route.isEmpty()) {
+                            String browser = book.route.split("[|]")[0];
+                            if (!browser.equals("firefox"))
+                                offerRetry("Reopen private window", "Open " + browser + " incognito window", false);
+                        }
                         if (!pending.isEmpty()) {
                             String missing = msg.optString("missing");
                             String outcome = missing.matches("window|app") ? "missing " + missing + ", no action ran" : state;

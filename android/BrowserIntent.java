@@ -8,7 +8,7 @@ import org.json.JSONObject;
 
 final class BrowserIntent {
     private static final String NAME = "(" + Planner.BROWSERS.replace(" ", "|") + ")";
-    private static final String PRIVATE = "(?:incognito|in cognito|inprivate|private)(?: mode| window| tab)?";
+    private static final String PRIVATE = "(?:incognito|incogito|in cognito|inprivate|private)(?: mode| window| tab)?";
     private static final String PLACE = "(?:in|on|using|" + Spoken.IN + ")";
     private static final String ROUTE = "(?:" + PRIVATE + " (?:in )?)?" + NAME
             + "(?: browser)?(?: (?:(?:in|ke|" + Spoken.IN + ") )?" + PRIVATE + ")?";
@@ -30,7 +30,7 @@ final class BrowserIntent {
     }
 
     static JSONObject parse(String input) throws Exception {
-        String text = input;
+        String text = input.replaceFirst("(?i)^(open|launch) (?:a )?(?:new )?(?=" + ROUTE + "$)", "$1 ");
         if (text.contains("://") || text.matches("(?i).*\\b(?:then|after|if|phir|fir|agar|jab|mat|nahi|nhi|never|don't|not|unless|without)\\b.*"))
             return null;
         text = text.replaceFirst("(?i)^google chrome (?=" + Spoken.IN + " (?!" + Spoken.OPEN + "$).+)", "chrome ")
