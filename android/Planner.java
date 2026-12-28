@@ -325,6 +325,12 @@ final class Planner {
 
     private static final Pattern TIMER = Pattern.compile("(?i)\\s+(?:after|in) (\\d+) (second|minute|hour)s?$");
 
+    static final class UnknownAction extends IllegalArgumentException {
+        UnknownAction() {
+            super("Choose an action from the laptop catalog or request computer use.");
+        }
+    }
+
     static JSONObject validate(JSONObject plan) throws Exception {
         if (plan.has("trigger")) {
             JSONObject base = new JSONObject(plan.toString());
@@ -335,9 +341,11 @@ final class Planner {
         }
         if (plan.has("steps")) return workflow(plan);
         Object action = plan.opt("action"), value = plan.opt("value"), delay = plan.opt("delay");
-        if (plan.length() != 3 || !(action instanceof String) || !Arrays.asList(ACTIONS.split(" ")).contains(action)
-                || !(value instanceof String) || !(delay instanceof Integer) || (int) delay < 0 || (int) delay > 604800)
-            throw new IllegalArgumentException("Unsupported request. Try a supported action or a shorter sequence.");
+        if (!(action instanceof String) || !contains(ACTIONS, (String) action)) throw new UnknownAction();
+        if (plan.length() != 3 || !(value instanceof String))
+            throw new IllegalArgumentException("Use only action, value as a string, and delay in seconds.");
+        if (!(delay instanceof Integer) || (int) delay < 0 || (int) delay > 604800)
+            throw new IllegalArgumentException("Use a whole number of seconds from 0 to 604800.");
         String v = ((String) value).trim();
         if (((action.equals("site") || action.equals("close_site")) && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
             throw new IllegalArgumentException("Unsupported site or browser shortcut.");
@@ -409,6 +417,8 @@ final class Planner {
         Matcher button = KEY.matcher(input);
         if (button.matches()) return validate(new JSONObject().put("action", "key")
                 .put("value", button.group(1)).put("delay", (int) seconds));
+        JSONObject desktop = DesktopRequest.input(input);
+        if (desktop != null) return validate(desktop.put("delay", (int) seconds));
         if (BROWSER.matcher(input).find() && input.matches("(?i)^(?:open|search|youtube) .*")
                 && !input.matches("(?i)^youtube (?:check|if open .+)$"))
             throw new IllegalArgumentException("Specify one destination per browser step.");
@@ -615,6 +625,29 @@ final class Planner {
             throw new IllegalArgumentException("Connected, but the model returned a different action. Try another model.");
     }
 
+    static final class ToolGenerationFailed extends IllegalArgumentException {
+        ToolGenerationFailed() {
+            super("The model could not format a tool call. No task was sent.");
+        }
+    }
+
+    private static boolean toolError(InputStream stream) {
+        if (stream == null) return false;
+        try (InputStream in = stream) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (bytes.size() + n > 32768) return false;
+                bytes.write(buf, 0, n);
+            }
+            JSONObject error = new JSONObject(bytes.toString("UTF-8")).getJSONObject("error");
+            return "tool_use_failed".equals(error.optString("code"));
+        } catch (IOException | org.json.JSONException invalid) {
+            return false;
+        }
+    }
+
     static JSONObject post(int provider, String key, JSONObject body) throws Exception {
         String endpoint = provider == 1 && body.has("messages") ? "https://api.openai.com/v1/chat/completions" : ENDPOINTS[provider];
         HttpsURLConnection c = (HttpsURLConnection) URI.create(endpoint).toURL().openConnection();
@@ -635,6 +668,8 @@ final class Planner {
             int code = c.getResponseCode();
             if (code == 401 || code == 403)
                 throw new IllegalArgumentException("HTTP " + code + ". Check the API key and model access for " + PROVIDERS[provider] + ".");
+            if (provider == 3 && code == 400 && body.has("tools") && toolError(c.getErrorStream()))
+                throw new ToolGenerationFailed();
             if (code == 400 || code == 404)
                 throw new IllegalArgumentException("HTTP " + code + ". Check the model ID and tool support. No action ran.");
             if (code == 429) throw new IllegalArgumentException("Provider rate limit reached (HTTP 429). Wait before retrying. No task was created.");

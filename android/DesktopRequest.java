@@ -15,7 +15,7 @@ final class DesktopRequest {
         return new JSONObject().put("action", name).put("value", value);
     }
 
-    private static JSONObject input(String command) throws JSONException {
+    static JSONObject input(String command) throws JSONException {
         Matcher key = KEY.matcher(command), move = MOVE.matcher(command), wheel = WHEEL.matcher(command);
         if (key.matches()) return step("hotkey", key.group(1).replace(" ", "").toUpperCase(Locale.ROOT));
         if (move.matches()) return step("move_pointer", move.group(1) + "," + move.group(2));
@@ -37,6 +37,16 @@ final class DesktopRequest {
                 return state;
         }
         return "";
+    }
+
+    static JSONObject tryPlan(String text, String route, JSONObject catalog, int provider) throws Exception {
+        try {
+            return plan(text, route, catalog);
+        } catch (IllegalArgumentException | JSONException error) {
+            if (provider == 0) throw error;
+            // A local shortcut miss should not end a provider conversation.
+            return null;
+        }
     }
 
     static JSONObject plan(String text, String route, JSONObject catalog) throws Exception {

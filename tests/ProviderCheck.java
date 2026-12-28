@@ -11,6 +11,8 @@ public class ProviderCheck {
     private static Connection last;
     private static int response = 200;
     private static String body;
+    private static String errorBody;
+    private static int errors;
     private static boolean trackButton;
     private static final java.util.Queue<String> replies = new java.util.ArrayDeque<>();
     private static final java.util.List<String> payloads = new java.util.ArrayList<>();
@@ -27,6 +29,12 @@ public class ProviderCheck {
         public Certificate[] getLocalCertificates() { return null; }
         public String getCipherSuite() { return "test"; }
         public int getResponseCode() { return response; }
+        public InputStream getErrorStream() {
+            if (errorBody == null) return null;
+            errors++;
+            response = 200;
+            return new ByteArrayInputStream(errorBody.getBytes(StandardCharsets.UTF_8));
+        }
         public OutputStream getOutputStream() { return data; }
         public InputStream getInputStream() {
             payloads.add(new String(data.toByteArray(), StandardCharsets.UTF_8));
@@ -461,6 +469,86 @@ public class ProviderCheck {
         Thread.sleep(100);
     }
 
+    private static void recovery() throws Exception {
+        JSONObject catalog = new JSONObject("{routeActions:true,verifyRoutine:true,computer:true,observations:[],"
+                + "actions:['volume','mute_on','mute_off'],tools:{volume:'percent',mute_on:'',mute_off:''},"
+                + "conditions:['always'],readings:{}}");
+        LiveTools live = new LiveTools((name, arg) -> {throw new AssertionError(name);});
+        String goal = "Set volume to 32 then mute";
+        String good = "{steps:[{action:'volume',value:32},{action:'mute_on'}]}";
+        for (int p = 1; p <= 4; p++) {
+            AgentChat chat = new AgentChat();
+            String blocked = tool(p, "answer", "{kind:'blocked',text:'Unavailable'}");
+            replies.add(blocked);
+            replies.add(tool(p, "computer", "{}"));
+            assert chat.send(p, "model", "test-only", "Pick the third item", catalog, live).getBoolean("computer");
+            replies.add(blocked);
+            replies.add(blocked);
+            assert chat.send(p, "model", "test-only", "Open settings", catalog, live).has("reply");
+            replies.add(tool(p, "answer", "{kind:'clarify',text:'Which one?'}"));
+            assert chat.send(p, "model", "test-only", "Open it", catalog, live).has("reply");
+            replies.add(tool(p, "run", "{steps:[{action:'invented'}]}"));
+            replies.add(tool(p, "run", good));
+            replies.add(tool(p, "run", good));
+            assert AgentChat.routine(chat.send(p, "model", "test-only", goal, catalog, live));
+            assert payloads.get(payloads.size() - 1).contains("Preview only");
+            replies.add(tool(p, "run", good.replace("mute_on", "mute_off")));
+            replies.add(tool(p, "run", good));
+            JSONObject changed = chat.send(p, "model", "test-only", goal, catalog, live);
+            assert changed.getBoolean("needsReview") && !AgentChat.routine(changed);
+            for (int i = 0; i < 4; i++) replies.add(tool(p, "run", "{steps:[{action:'invented'}]}"));
+            replies.add(tool(p, "run", good));
+            assert !AgentChat.routine(chat.send(p, "model", "test-only", goal, catalog, live));
+            catalog.put("computer", false);
+            for (int i = 0; i < 5; i++) replies.add(tool(p, "computer", "{}"));
+            try {
+                chat.send(p, "model", "test-only", "Pick an icon", catalog, live);
+                throw new AssertionError("Permission bypass");
+            } catch (AgentChat.NoPlan expected) {
+                assert expected.getMessage().contains("Computer unavailable");
+            }
+            catalog.put("computer", true);
+            assert replies.isEmpty();
+        }
+        AgentChat chat = new AgentChat();
+        JSONObject apps = new JSONObject("{routeActions:true,observations:['app'],actions:['focus','ensure_app'],"
+                + "tools:{focus:'window',ensure_app:'name'},conditions:['always'],readings:{}}");
+        int[] checks = {0};
+        LiveTools readings = new LiveTools((name, target) -> {
+            assert name.equals("app") && target.equals("editor");
+            checks[0]++;
+            return new JSONObject("{running:false,installed:true}");
+        });
+        replies.add(tool(3, "run", "{steps:[{action:'focus',value:'Editor'}]}"));
+        replies.add(tool(3, "run", "{steps:[{action:'ensure_app',value:'Editor'}]}"));
+        assert chat.send(3, "model", "test-only", "Focus or launch Editor", apps, readings)
+                .getString("action").equals("ensure_app");
+        assert checks[0] == 1 && payloads.get(payloads.size() - 1).contains("App not running");
+        response = 400;
+        errorBody = "{error:{code:'tool_use_failed',failed_generation:'untrusted'}}";
+        replies.add(tool(3, "run", "{steps:[{action:'mute_on'}]}"));
+        assert chat.send(3, "model", "test-only", "Mute", catalog, live).getString("action").equals("mute_on");
+        assert errors == 1 && !payloads.get(payloads.size() - 1).contains("untrusted");
+        for (String bad : new String[]{"not json", "{error:{code:'invalid_request'}}"}) {
+            response = 400;
+            errorBody = bad;
+            try {
+                chat.send(3, "model", "test-only", "Mute", catalog, live);
+                throw new AssertionError("Unexpected retry");
+            } catch (IllegalArgumentException error) {
+                assert error.getMessage().contains("HTTP 400");
+            }
+        }
+        errorBody = null;
+        payloads.clear();
+        assert DesktopRequest.tryPlan("press F11", "", new JSONObject("{actions:[]}"), 3) == null;
+        try {
+            DesktopRequest.tryPlan("press F11", "", new JSONObject("{actions:[]}"), 0);
+            throw new AssertionError("Expected permission error");
+        } catch (IllegalArgumentException expected) {}
+        assert Planner.local("set volume to 35 then press CTRL+L then left click").getString("value").contains("hotkey");
+    }
+
     private static void routing() throws Exception {
         JSONObject catalog = new JSONObject("{routeActions:true,computer:true,tabVision:true,observations:[],"
                 + "actions:['browse'],tools:{browse:'browser'},conditions:['always'],readings:{}}");
@@ -603,6 +691,7 @@ public class ProviderCheck {
         }
         assert last == null;
         routing();
+        recovery();
         for (int p = 1; p <= 4; p++) {
             String plan = Planner.local("lock after 15 minutes").toString();
             JSONArray parts = new JSONArray().put(new JSONObject().put("text", plan));

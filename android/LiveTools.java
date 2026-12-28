@@ -54,6 +54,11 @@ final class LiveTools {
         return values;
     }
 
+    private static boolean mentioned(String input, String target) {
+        return Pattern.compile("(?<![\\p{L}\\p{N}_])" + Pattern.quote(target)
+                    + "(?![\\p{L}\\p{N}_])").matcher(input.toLowerCase(Locale.ROOT)).find();
+    }
+
     String observe(JSONObject request, JSONObject catalog, String input) throws Exception {
         JSONObject call = request.getJSONObject("observe");
         if (request.length() != 1 || call.length() != 2 || !(call.opt("tool") instanceof String)
@@ -66,8 +71,7 @@ final class LiveTools {
         for (int i = 0; i < available.length(); i++) enabled |= tool.equals(available.getString(i));
         if (!enabled || !tool.matches("app|tab|browser|wifi|bluetooth") || target.length() > 80
                 || (target.isEmpty() && !tool.matches("wifi|bluetooth"))
-                || (!target.isEmpty() && !Pattern.compile("(?<![\\p{L}\\p{N}_])" + Pattern.quote(target)
-                    + "(?![\\p{L}\\p{N}_])").matcher(input.toLowerCase(Locale.ROOT)).find())
+                || (!target.isEmpty() && !mentioned(input, target))
                 || (tool.equals("tab") && Planner.PRIVATE.matcher(input).find()))
             throw new IllegalArgumentException("Use an enabled check and a name from the request.");
         reserve(tool + "|" + target);
@@ -93,7 +97,13 @@ final class LiveTools {
         } else if (action.endsWith("_switch")) tool = "wifi";
         else if (action.endsWith("_connect")) tool = "bluetooth";
         String key = tool + "|" + target;
-        if (!cache.containsKey(key) && seen.size() < 3 && input.toLowerCase(Locale.ROOT).contains(target)) {
+        JSONArray observations = catalog.optJSONArray("observations");
+        boolean available = false;
+        if (observations != null) {
+            for (int i = 0; i < observations.length(); i++) available |= tool.equals(observations.optString(i));
+        }
+        if (available && !cache.containsKey(key) && seen.size() < 3
+                && (target.isEmpty() || mentioned(input, target))) {
             JSONObject call = new JSONObject().put("tool", tool).put("target", target);
             observe(new JSONObject().put("observe", call), catalog, input);
         }
