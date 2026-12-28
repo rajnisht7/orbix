@@ -18,7 +18,7 @@ public class PageMediaProbe {
                     System.out.println(task.run(4, "fixture", "fixture-test", text, new Computer.Listener() {
                         public void status(String s) {}
                         public boolean approve(byte[] frame, JSONObject action) {
-                            assert action.getString("op").matches("down_at_end|play_result");
+                            assert action.getString("op").matches("down_at_end|play_result|open_shorts|next_short|previous_short|key_down|key_up|scroll_down|scroll_up");
                             return true;
                         }
                     }, 13));

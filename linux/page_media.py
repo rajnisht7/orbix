@@ -3,6 +3,8 @@ import asyncio
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from workflow import SITES
+
 # Only fixed expressions run in the isolated world. No page text leaves the browser.
 RESULTS = """
 (() => {
@@ -89,6 +91,86 @@ async def evaluate(page, expression, check, target=None, *, youtube=False):
         return url, response["result"].get("value")
 
 
+SHORTS = SITES["shorts"]
+NAVIGATION = ("open_shorts", "next_short", "previous_short", "key_down", "key_up", "scroll_down", "scroll_up")
+PAGE = """
+(() => {
+  const e = document.activeElement;
+  if (e && (e.isContentEditable || e.matches('input,textarea,select,iframe,[role=textbox]'))) return null;
+  return [innerWidth, innerHeight];
+})()
+"""
+SHORT_TIME = """
+(() => {
+  const v = [...document.querySelectorAll('video')].find(v => {
+    const r = v.getBoundingClientRect();
+    return r.width && r.height && r.top < innerHeight / 2 && r.bottom > innerHeight / 2
+      && r.left < innerWidth && r.right > 0 && !v.closest('.ad-showing');
+  });
+  return v && !v.paused && !v.ended && v.readyState >= 2 ? v.currentTime : null;
+})()
+"""
+
+
+def short_id(url):
+    match = re.fullmatch(r"/shorts/([A-Za-z0-9_-]{11})/?", url.path)
+    return match[1] if match and youtube_page(url) else None
+
+
+async def navigate(page, target, op, check, tick):
+    opening = op == "open_shorts"
+    prior = None
+    if opening:
+        async with page.tab.lock:
+            if await page.identity() != target:
+                raise RuntimeError("Private page changed. No navigation sent.")
+            check()
+            reply = await page.send("Page.navigate", url=SHORTS)
+            if reply.get("errorText"):
+                return "Could not open YouTube Shorts."
+    else:
+        url, viewport = await evaluate(page, PAGE, check, target)
+        prior = short_id(url)
+        if op.endswith("_short") and not prior:
+            return "Open a YouTube Short in this tab first. No key sent."
+        if not viewport or min(viewport) <= 0:
+            return "Check page focus. No input sent."
+        down = op in ("next_short", "key_down", "scroll_down")
+        check()
+        if op.startswith("scroll_"):
+            direction = "down" if down else "up"
+            await page.apply(target, direction, [v // 2 for v in viewport], None)
+            sent = f"Sent one scroll {direction}."
+        else:
+            key = "DOWN" if down else "UP"
+            await page.apply(target, "key", None, key)
+            sent = f"Sent {key} once."
+        if not prior:
+            return sent
+
+    deadline = asyncio.get_running_loop().time() + (10 if opening else 4)
+    selected = previous = None
+    while asyncio.get_running_loop().time() < deadline:
+        await tick(.2)
+        try:
+            url, position = await evaluate(page, SHORT_TIME, check, youtube=True)
+        except ValueError:
+            # Navigation can replace the execution context between reads.
+            continue
+        current = short_id(url)
+        if current is None or current == prior:
+            continue
+        if selected and current != selected:
+            return "Short changed again. Playback unconfirmed."
+        selected = current
+        if position is not None and previous is not None and position > previous:
+            return "Verified Shorts playback." if opening else "Verified a different Short is playing."
+        previous = position
+    if selected:
+        return "Short opened. Playback unconfirmed."
+    return "Could not verify Shorts playback." if opening else sent + " Short change unconfirmed."
+
+
 async def run(page, target, msg, check, pulse, budget):
     loop = asyncio.get_running_loop()
     next_pulse = loop.time() + 3
@@ -100,6 +182,9 @@ async def run(page, target, msg, check, pulse, budget):
         if loop.time() >= next_pulse:
             await pulse()
             next_pulse = loop.time() + 3
+
+    if msg["op"] in NAVIGATION:
+        return await navigate(page, target, msg["op"], check, tick)
 
     if msg["op"] == "play_result":
         index = msg.get("index")

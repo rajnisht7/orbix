@@ -90,7 +90,7 @@ final class AgentChat {
                 String[] fields = value.split("[|]", 4);
                 if (fields.length == 4 && fields[1].equals("private"))
                     return fields[0] + "|" + (fields[2].equals("youtube") || fields[2].equals("site")
-                            && fields[3].equals("youtube") ? "youtube" : "private");
+                            && fields[3].matches("youtube|shorts") ? "youtube" : "private");
             }
         } catch (JSONException invalid) {
             throw new IllegalArgumentException("Invalid browser steps.");

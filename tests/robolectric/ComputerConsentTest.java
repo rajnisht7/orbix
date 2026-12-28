@@ -87,6 +87,16 @@ public class ComputerConsentTest {
         chat.close();
     }
 
+    @Test public void shortsUsePrivateComputer() throws Exception {
+        for (String request : new String[]{"play shorts", "key down press", "next short", "scroll down"}) {
+            followUp(request);
+            AlertDialog dialog = (AlertDialog)get(chat, "child");
+            assertEquals("Start", dialog.getButton(-1).getText().toString());
+            choose(false);
+            chat.close();
+        }
+    }
+
     @Test public void desktopRequestStaysADraft() throws Exception {
         String request = "drag mouse to battery icon";
         followUp(request);

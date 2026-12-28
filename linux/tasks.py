@@ -55,6 +55,8 @@ def plan(msg):
         continuity.link(value)
     if action == "browse":
         browse.parse(value)
+    if action == "close_site" and value == "shorts":
+        raise ValueError("Cannot identify Shorts by domain alone")
     if action in ("site", "close_site") and value not in workflow.SITES:
         raise ValueError("Unsupported site")
     if action == "shortcut" and value not in workflow.SHORTCUTS:

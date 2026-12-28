@@ -692,6 +692,17 @@ public class ProviderCheck {
                 "press down button as soon as the video playing video end", "dusra video chalao"}) {
             assert DesktopRequest.tryPlan(goal, thread, ui, 3).getBoolean("computer") : goal;
         }
+        for (String goal : new String[]{"play shorts", "key down press", "next short", "scroll down",
+                "previous short", "press up", "scroll up", "YouTube shorts chalao"}) {
+            assert DesktopRequest.tryPlan(goal, thread, ui, 4).getBoolean("computer") : goal;
+            assert !ScreenGoal.navigation(goal).isEmpty();
+        }
+        for (String goal : new String[]{"don't play shorts", "search for shorts", "next short after 5 minutes",
+                "press down when video ends", "scroll down then click", "previous track"})
+            assert ScreenGoal.navigation(goal).isEmpty() : goal;
+        JSONObject regular = new JSONObject("{routeActions:true,actions:['site'],tools:{site:['shorts']},conditions:['always']}");
+        JSONObject feed = DesktopRequest.tryPlan("play shorts", "", regular, 4);
+        assert feed.getString("action").equals("site") && feed.getString("value").equals("shorts");
         assert ScreenGoal.route("drag mouse to battery icon", thread, ui).getBoolean("desktopChat");
         assert ScreenGoal.route("drag mouse to battery icon", "", ui).getBoolean("computer");
         assert ScreenGoal.route("press down when video ends", "", catalog.put("routeActions", true))

@@ -20,6 +20,8 @@ final class BrowserIntent {
 
     static String site(String name) {
         String key = name.trim().toLowerCase(Locale.ROOT).replaceFirst("^(?:https?://)?(?:www\\.)?", "").replaceFirst("/$", "");
+        if (key.equals("youtube shorts") || key.equals("youtube.com/shorts")) return "shorts";
+        if (key.equals("shorts.com")) return null;
         if (key.equals("yt") || key.equals("you tube") || key.equals("youtube.com")) return "youtube";
         if (key.equals("git hub")) return "github";
         if (key.equals("whats app")) return "whatsapp";

@@ -50,10 +50,34 @@ final class ScreenGoal {
         return end.find() && DOWN.matcher(end.replaceFirst("").replace(",", "").trim()).matches();
     }
 
-    static JSONObject route(String text, String thread, JSONObject catalog) throws JSONException {
+    static String navigation(String text) {
+        String s = command(text);
+        if (s.matches("(?:(?:open|play|show|watch|go to) (?:the )?(?:youtube )?shorts(?: feed)?|(?:youtube )?shorts (?:chalao|kholo|chala do))"))
+            return "open_shorts";
+        if (s.matches("(?:(?:play|show|go to) (?:the )?)?(?:next|previous|prev) (?:youtube )?shorts?"))
+            return s.contains("next") ? "next_short" : "previous_short";
+        if (s.matches("scroll (?:up|down)(?: once)?"))
+            return s.contains("up") ? "scroll_up" : "scroll_down";
+        if (s.matches("(?:(?:press|hit|tap) (?:the )?(?:arrow |key )?(?:up|down)(?: arrow)?(?: button| key)?|(?:key |arrow )?(?:up|down)(?: arrow)?(?: key)? press(?: karo)?)"))
+            return s.contains("down") ? "key_down" : "key_up";
+        return "";
+    }
+
+    static JSONObject route(String text, String thread, JSONObject catalog) throws Exception {
         String s = command(text);
         if (s.isEmpty() || !catalog.optBoolean("routeActions")) return null;
         boolean scoped = !thread.isEmpty();
+        String nav = navigation(text);
+        if (!scoped && nav.equals("open_shorts")) {
+            JSONObject plan = Planner.validate(new JSONObject().put("action", "site")
+                    .put("value", "shorts").put("delay", 0));
+            try {
+                Planner.checkCatalog(plan, catalog);
+                return plan;
+            } catch (IllegalArgumentException denied) {
+                return new JSONObject().put("reply", "Enable Apps & keyboard to open YouTube Shorts.");
+            }
+        }
         if (scoped && pointer(text) && s.matches(".*\\b(battery|system tray|taskbar|desktop|panel icon)\\b.*"))
             return new JSONObject().put("desktopChat", true).put("reply", "This private chat can only see the browser page. Start a new chat for desktop controls.");
         if (!scoped && downAtEnd(text)) {
@@ -65,7 +89,8 @@ final class ScreenGoal {
         }
         boolean selection = ITEM.matcher(s).find() && NUMBER.matcher(s).find()
                 && s.matches("(?:play|open|select|click|pick|choose) .+");
-        boolean visual = s.matches("(?:click|tap|double click|right click on|drag|hover over|scroll to) .+")
+        boolean visual = scoped && !nav.isEmpty() || nav.endsWith("_short")
+                || s.matches("(?:click|tap|double click|right click on|drag|hover over|scroll to) .+")
                 || pointer(text) || selection || video(text) > 0 || scoped && downAtEnd(text);
         if (!visual || s.matches(".*\\b(then|and|phir|aur|in [0-9]+|after [0-9]+|at [0-9]+|tomorrow|later)\\b.*")) return null;
         if (!catalog.optBoolean("computer") || scoped && !catalog.optBoolean("tabVision"))

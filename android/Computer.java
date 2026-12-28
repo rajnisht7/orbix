@@ -25,6 +25,7 @@ final class Computer implements AutoCloseable {
             + "Reply with one JSON object only. For a left click, right click or wheel use op tap, right, up or down "
             + "and integer x,y from 0 to 1000 relative to the whole image, top left 0,0 and bottom right 1000,1000. "
             + "For pointer positioning without clicking use op move with x,y. Never click when asked only to move. "
+            + "For next or previous Short use Down or Up in the visible Shorts feed, never global media controls. "
             + "For a numbered video use the current results, excluding ads and Shorts. Never repeat the search. "
             + "For drag use op drag with integer x,y and endX,endY in the same range. "
             + "For a shortcut use op key and value such as CTRL+L, META+E, TAB or ENTER. For text use op type "
@@ -171,17 +172,20 @@ final class Computer implements AutoCloseable {
             JSONArray labels = new JSONArray(new String(wire.payload(header.getInt("info")), StandardCharsets.UTF_8));
             byte[] frame = wire.payload(header.getInt("size"));
             if (serial == 1 && !wire.thread.isEmpty()) {
+                String nav = ScreenGoal.navigation(goal);
+                if (!nav.isEmpty() && !header.optBoolean("pageNavigation"))
+                    return "Update Orbix on Linux to use private page navigation.";
                 int index = ScreenGoal.video(goal);
                 boolean waitForEnd = ScreenGoal.downAtEnd(goal);
                 if (waitForEnd && !header.optBoolean("pageMedia"))
                     return "Update Linux to wait for playback in a private page.";
-                if (header.optBoolean("pageMedia") && (index > 0 || waitForEnd)) {
+                if (header.optBoolean("pageMedia") && (index > 0 || waitForEnd || !nav.isEmpty())) {
                     JSONObject media = new JSONObject().put("serial", serial)
-                            .put("op", waitForEnd ? "down_at_end" : "play_result");
+                            .put("op", !nav.isEmpty() ? nav : waitForEnd ? "down_at_end" : "play_result");
                     if (index > 0) media.put("index", index);
                     if (!listener.approve(frame, media)) return "Stopped before page input.";
                     check();
-                    listener.status(waitForEnd ? "Waiting for video end" : "Checking video " + index);
+                    listener.status(!nav.isEmpty() ? "Checking page navigation" : waitForEnd ? "Waiting for video end" : "Checking video " + index);
                     wire.send(media.toString());
                     JSONObject result;
                     do {

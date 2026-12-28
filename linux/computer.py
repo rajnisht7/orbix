@@ -9,6 +9,7 @@ from keyboard import CODES, MODIFIERS
 from desktop_actions import chord
 from dbus_next.aio import MessageBus
 from tabs import Strip, call
+from page_media import NAVIGATION, run as page_action
 from windows import kwin
 
 POINTER = {"move", "tap", "right", "up", "down", "drag"}
@@ -174,7 +175,7 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
             info = json.dumps(names, ensure_ascii=False).encode()
             check()
             await send(writer, dict(serial=serial, size=len(frame), info=len(info), width=width,
-                                    height=height, outcome=outcome, pageMedia=scoped))
+                                    height=height, outcome=outcome, pageMedia=scoped, pageNavigation=scoped))
             writer.write(info + frame)
             await writer.drain()
             msg = await asyncio.wait_for(read(reader), 140 if rounds else 90)
@@ -182,12 +183,14 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
             op = msg.get("op")
             if type(msg.get("serial")) is not int or msg["serial"] != serial:
                 raise RuntimeError("Observation expired")
-            if scoped and serial == 1 and op in ("play_result", "down_at_end"):
-                from page_media import run
+            if scoped and serial == 1 and (op in ("play_result", "down_at_end") or op in NAVIGATION):
                 async def pulse():
                     check()
                     await send(writer, {"waiting": True})
-                result = await run(source, target, msg, check, pulse, 570 if limit == 33 else 270)
+                try:
+                    result = await page_action(source, target, msg, check, pulse, 570 if limit == 33 else 270)
+                except (ValueError, KeyError, OSError) as error:
+                    raise RuntimeError("Private page unavailable. Check the tab before trying again.") from error
                 check()
                 if result is None:
                     await send(writer, {"visual": True})

@@ -28,6 +28,19 @@ def fixture():
         </div></ytd-search><div id="movie_player"><video muted src="data:video/webm;base64,"""
         + base64.b64encode(movie).decode() + """"></video></div><script>
         window.hits=[];window.down=0;
+        if(location.pathname==='/shorts'){
+          const player=document.querySelector('video');
+          player.style='position:fixed;inset:0;width:100vw;height:100vh';player.loop=true;
+          window.n=0;window.events=[];
+          function change(delta){
+            n+=delta;
+            history.replaceState({},'', '/shorts/sampleid'+String(n).padStart(3,'0'));
+            player.currentTime=0;player.play();
+          }
+          change(1);
+          document.onkeydown=e=>{events.push(e.key);change(e.key==='ArrowDown'?1:-1)};
+          document.onwheel=e=>{events.push(e.deltaY);change(Math.sign(e.deltaY))};
+        }
         document.addEventListener('keydown',e=>{if(e.key==='ArrowDown')down++});
         document.addEventListener('click', e=>{
           e.preventDefault();hits.push(e.target.textContent);
@@ -111,6 +124,20 @@ async def run(folder):
                 await request("press down when video ends", "No key sent")
                 assert await js("down===1")
                 await js("document.activeElement.blur();document.querySelector('video').pause()")
+                await request("next short", "Open a YouTube Short")
+                with patch("page_media.SHORTS", origin + "/shorts"):
+                    await request("play shorts", "Verified Shorts playback")
+                await request("key down press", "Verified a different Short")
+                await request("next short", "Verified a different Short")
+                await request("scroll down", "Verified a different Short")
+                assert await js("n===4 && events.join()==='ArrowDown,ArrowDown,420'")
+                await request("previous short", "Verified a different Short")
+                await request("scroll up", "Verified a different Short")
+                await request("press up", "Verified a different Short")
+                assert await js("n===1 && events.slice(3).join()==='ArrowUp,-420,ArrowUp'")
+                await js("document.body.appendChild(document.createElement('input')).focus()")
+                await request("key down press", "No input sent")
+                assert await js("events.length===6")
                 proc.stdin.close()
                 assert await proc.wait() == 0
             await js("window.testing=true;hits=[]")

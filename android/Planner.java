@@ -19,7 +19,7 @@ final class Planner {
             + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
             + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing close_site site shortcut browse key "
             + "volume_by brightness_by mute_on mute_off play pause seek_percent speed seek_seconds match_level wait ensure_app open_link";
-    static final String SITES = "youtube github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
+    static final String SITES = "youtube shorts github gmail google reddit wikipedia spotify whatsapp netflix linkedin";
     private static final String SHORTCUTS = "new_tab next_tab previous_tab reload reopen_tab back forward";
     private static final String NAVIGATION = "DOWN UP LEFT RIGHT PAGEUP PAGEDOWN HOME END TAB SPACE ESC ENTER";
     private static final Pattern END = Pattern.compile("(?i)\\b(?:when|once|as soon as|after) (?:the |this |current )*(?:media|video|song|track|movie|playback) (?:ends?|finishes|is over|has ended)\\b");
@@ -348,7 +348,8 @@ final class Planner {
         if (!(delay instanceof Integer) || (int) delay < 0 || (int) delay > 604800)
             throw new IllegalArgumentException("Use a whole number of seconds from 0 to 604800.");
         String v = ((String) value).trim();
-        if (((action.equals("site") || action.equals("close_site")) && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
+        if (action.equals("close_site") && v.equals("shorts")
+                || ((action.equals("site") || action.equals("close_site")) && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
             throw new IllegalArgumentException("Unsupported site or browser shortcut.");
         if (action.equals("browse")) browserParts(v);
         if (("web_search".equals(action) || "youtube_search".equals(action)) && v.equals("-"))

@@ -203,6 +203,8 @@ Keep the Linux host running. Each phone can have four managed windows. Deleting 
 
 ### Computer mode
 
+“Play Shorts” opens the YouTube Shorts feed. In a managed private Chromium tab, “next short”, “previous short”, “key down press” and “scroll down” act only on that page. Orbix checks for a different Short ID and advancing playback. If the change is unclear, it reports that and never repeats the input. In a regular chat, opening Shorts uses your default browser and switching Shorts uses desktop vision.
+
 In a managed private Chromium tab, search YouTube first, then ask “Play the second video”. Orbix counts loaded standard video results in page order, skips ads and Shorts, and checks the selected video ID and playback progress. If the layout is unfamiliar it can use vision. “Press Down when the video ends” watches one visible playing video while Computer stays connected. Changing the page or losing the video cancels the wait. This works within the session time limit.
 
 For desktop icons, use a regular chat and ask “Move the mouse to the battery icon”. A private chat can only see its page. The desktop chat shortcut copies just your request into a new draft. Review it before sending.

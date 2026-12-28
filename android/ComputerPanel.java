@@ -120,6 +120,8 @@ final class ComputerPanel implements Computer.Listener {
                 : op + " at the marked position";
         if (op.equals("play_result")) description = "play video " + action.getInt("index") + " on this page";
         if (op.equals("down_at_end")) description = "press Down once when the current video ends";
+        if (op.matches("open_shorts|next_short|previous_short|key_up|key_down|scroll_up|scroll_down"))
+            description = op.replace('_', ' ') + " in this private tab";
         final String review = "Review " + description;
         CompletableFuture<Boolean> response = new CompletableFuture<>();
         main.post(() -> {

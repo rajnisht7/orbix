@@ -10,6 +10,7 @@ from tabs import PRIVATE
 from windows import windows
 
 SITES = {
+    "shorts": "https://www.youtube.com/shorts",
     "youtube": "https://www.youtube.com/",
     "github": "https://github.com/",
     "gmail": "https://mail.google.com/",
