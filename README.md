@@ -83,3 +83,7 @@ On CachyOS or Arch, follow the [dependency instructions](docs/GUIDE.md#cachyos--
 Pull requests and branch pushes run the [CI workflow](.github/workflows/ci.yml). A matching version tag runs the [release workflow](.github/workflows/release.yml), signs Android and publishes the packages, source and checksums. **Configure signing before the first tag** using the [release guide](docs/RELEASING.md).
 
 See [security and privacy](SECURITY.md) and [third-party notices](NOTICE.md).
+
+## License
+
+Orbix is licensed under the [GNU General Public License v3.0 or later](LICENSE).
