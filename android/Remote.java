@@ -585,12 +585,13 @@ public final class Remote extends Activity implements Link.Listener {
 
     protected void onResume() {
         super.onResume();
+        automation.foreground(true);
         clips.resume();
     }
 
     protected void onPause() {
         automation.pauseVoice();
-        automation.stopComputer();
+        automation.foreground(false);
         clips.pause();
         super.onPause();
     }
@@ -840,6 +841,7 @@ public final class Remote extends Activity implements Link.Listener {
                     if (source.refresh || rediscovered)
                         prefs.edit().putString("host", source.savedAddress(source.token())).apply();
                     rediscovered = false;
+                    if (msg.has("token")) ComputerAccess.reset(this);
                     if (msg.has("token"))
                         prefs.edit().remove("sync").remove("phoneKey").remove("laptopKey").putString("host", source.savedAddress(msg.optString("token"))).apply();
                     device.setText("Device");

@@ -368,7 +368,8 @@ class Dashboard:
         self.policy = tk.Frame(detail, bg=BG)
         self.rules = {}
         for key, title in [
-                ("all", "Auto-approve all requests"),
+                ("all", "Auto-approve reconnect and streams"),
+                ("computer", "Computer · Share screen and allow input"),
                 ("refresh", "Reconnect this phone"),
                 ("listen", "Laptop audio"),
                 ("mic", "Phone microphone"),
@@ -419,7 +420,7 @@ class Dashboard:
             return
         grants = self.host.approvals.get(key, frozenset())
         if kind == "all":
-            updated = set() if REQUESTS <= grants else grants | REQUESTS
+            updated = grants - REQUESTS if REQUESTS <= grants else grants | REQUESTS
         elif kind == "control" and "mirror" not in grants:
             return
         else:
@@ -601,7 +602,7 @@ class Dashboard:
                     control.pack(fill="x", pady=(0, 3), before=self.hint)
                 else:
                     control.pack_forget()
-                self.hint.configure(text="Enabled requests skip approval even after restart. Others ask each time. "
+                self.hint.configure(text="Computer lets this phone send desktop and private page images to its provider and control input. Settings survive restarts. "
                                     + ("Mirror control allows clicks, scrolling and window or tab switching."
                                        if "mirror" in grants else "Choose view or control when sharing your screen."))
                 self.connection.configure(text=("CONNECTED" if online else "OFFLINE") + "   /   " + key[:6].upper(),
@@ -716,6 +717,7 @@ async def run_desktop(ip, port, background, folder, instance):
         controls = tk.BooleanVar(box, False)
         options = tk.Frame(box, bg=PANEL)
         options.pack(fill="x")
+        remember = tk.BooleanVar(box, False)
         if computer == "tab":
             label(box, "Share this chat's private browser page with the phone's model provider?\nIt can click, scroll and type in that page. Stop from the Mirror panel.", 10, INK).pack(pady=8)
             controls.set(True)
@@ -731,8 +733,13 @@ async def run_desktop(ip, port, background, folder, instance):
             if not answer.done():
                 answer.set_result(mode)
 
+        if computer:
+            tk.Checkbutton(box, text="Always allow this phone for desktop and private page control",
+                           variable=remember, bg=PANEL, fg=INK, activebackground=PANEL,
+                           activeforeground=INK, selectcolor=BG).pack(before=options, pady=6)
         button(options, "Deny", lambda: decide(None)).pack(side="left")
-        button(options, "Allow once" if computer else "Share", lambda: decide(controls.get()),
+        button(options, "Allow" if computer else "Share",
+               lambda: decide("remember" if computer and remember.get() else controls.get()),
                "Mint.TButton").pack(side="right")
         box.protocol("WM_DELETE_WINDOW", lambda: decide(None))
         try:

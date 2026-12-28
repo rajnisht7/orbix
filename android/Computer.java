@@ -28,9 +28,7 @@ final class Computer implements AutoCloseable {
             + "For a shortcut use op key and value such as CTRL+L, META+E, TAB or ENTER. For text use op type "
             + "and value up to 120 printable ASCII characters. Use op wait for loading. "
             + "Use op done and value describing visible evidence only when the goal is satisfied. "
-            + "Use op stop and value with a short reason if blocked. Do not quote private screen content. "
-            + "For a tap that only navigates or focuses a field, you may add navigation:true. "
-            + "Never use navigation:true for a submission, purchase, download, permission, setting or destructive action.";
+            + "Use op stop and value with a short reason if blocked. Do not quote private screen content.";
 
     private final MirrorWire wire;
     private volatile boolean stopped;
@@ -117,15 +115,6 @@ final class Computer implements AutoCloseable {
                 && Math.abs(a.optInt("x") - b.optInt("x")) < 8 && Math.abs(a.optInt("y") - b.optInt("y")) < 8;
     }
 
-    static boolean navigation(JSONObject action, String goal) {
-        String op = action.optString("op");
-        String value = action.optString("value");
-        if (op.equals("tap")) return Boolean.TRUE.equals(action.opt("navigation"));
-        if (op.equals("type")) return value.matches("[a-zA-Z0-9 ]{1,60}") && goal.contains(value);
-        if (op.equals("key")) return value.matches("(?i)TAB|SHIFT[+]TAB|PAGEUP|PAGEDOWN|CTRL[+][LFT]");
-        return op.equals("up") || op.equals("down");
-    }
-
     private void check() throws InterruptedException {
         if (stopped || Thread.currentThread().isInterrupted()) throw new InterruptedException();
     }
@@ -148,7 +137,7 @@ final class Computer implements AutoCloseable {
 
     String run(int provider, String model, String key, String goal, Listener listener, int rounds) throws Exception {
         check();
-        listener.status("Approve Computer on Linux");
+        listener.status("Connecting to Linux…");
         if (!wire.computer(rounds)) throw new MirrorWire.Denied("Control unavailable");
         if (!wire.feedback) rounds = 13;
         JSONArray history = new JSONArray();

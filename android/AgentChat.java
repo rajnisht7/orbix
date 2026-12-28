@@ -198,7 +198,7 @@ final class AgentChat {
                 schema(new JSONObject().put("fields", field("array", "Readings").put("items",
                         field("string", "Field").put("enum", fields))), "fields")));
         if (catalog.optBoolean("computer")) tools.put(tool(claude, "computer",
-                "Request visual action on the current screen or scoped private page. Requires one-time consent.",
+                "Request visual action on the current screen or scoped private page. Uses approved Computer settings.",
                 schema(new JSONObject())));
         if (catalog.has("phone")) tools.put(tool(claude, "phone",
                 "Open a phone panel or request a stream change. Android confirms and handles permissions.",

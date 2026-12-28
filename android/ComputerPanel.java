@@ -17,15 +17,13 @@ final class ComputerPanel implements Computer.Listener {
     private final AlertDialog panel;
     private final TextView progress;
     private final ImageView screen;
-    private final boolean navigate;
+    private final boolean automatic;
     private Thread worker;
-    private String goal;
-    private boolean closed;
-    private Runnable countdown;
+    private volatile boolean closed;
 
-    ComputerPanel(Activity app, String address, boolean navigate, Consumer<String> finish) {
+    ComputerPanel(Activity app, String address, boolean automatic, Consumer<String> finish) {
         this.app = app;
-        this.navigate = navigate;
+        this.automatic = automatic;
         this.finish = finish;
         computer = new Computer(address);
         LinearLayout box = new LinearLayout(app);
@@ -53,7 +51,6 @@ final class ComputerPanel implements Computer.Listener {
                String thread, String completed) {
         computer.scope(thread, completed);
         computer.context(prior);
-        this.goal = goal;
         panel.show();
         panel.getButton(-1).setVisibility(View.GONE);
         worker = new Thread(() -> {
@@ -87,8 +84,9 @@ final class ComputerPanel implements Computer.Listener {
     }
 
     public boolean approve(byte[] frame, JSONObject action) throws Exception {
+        if (closed) return false;
+        if (automatic) return true;
         String op = action.getString("op");
-        boolean automatic = navigate && Computer.navigation(action, goal);
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inMutable = true;
         options.inJustDecodeBounds = true;
@@ -123,24 +121,16 @@ final class ComputerPanel implements Computer.Listener {
         CompletableFuture<Boolean> response = new CompletableFuture<>();
         main.post(() -> {
             if (closed) return;
-            progress.setText((automatic ? "Applying in 2 seconds · " : "Review ") + description);
+            progress.setText("Review " + description);
             screen.setImageBitmap(image);
             Button button = panel.getButton(-1);
-            button.setText(automatic ? "Apply now" : "Apply once");
             button.setVisibility(View.VISIBLE);
-            Runnable apply = () -> {
+            button.setOnClickListener(v -> {
                 if (closed || response.isDone()) return;
-                if (countdown != null) main.removeCallbacks(countdown);
-                countdown = null;
                 button.setVisibility(View.GONE);
                 button.setOnClickListener(null);
                 response.complete(true);
-            };
-            button.setOnClickListener(v -> apply.run());
-            if (automatic) {
-                countdown = apply;
-                main.postDelayed(apply, 2000);
-            }
+            });
         });
         return response.get(40, TimeUnit.SECONDS);
     }
@@ -150,9 +140,7 @@ final class ComputerPanel implements Computer.Listener {
     private void complete(String result) {
         if (closed) return;
         closed = true;
-        if (countdown != null) main.removeCallbacks(countdown);
-        countdown = null;
-        worker.interrupt();
+        if (worker != null) worker.interrupt();
         computer.close();
         screen.setImageDrawable(null);
         panel.dismiss();

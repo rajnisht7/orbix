@@ -611,17 +611,12 @@ public class ProviderCheck {
             pageSession();
             return;
         }
-        assert Computer.navigation(new JSONObject("{op:'tap',navigation:true}"), "go");
-        assert !Computer.navigation(new JSONObject("{op:'tap'}"), "go");
-        assert !Computer.navigation(new JSONObject("{op:'key',value:'ENTER'}"), "search");
-        assert Computer.navigation(new JSONObject("{op:'type',value:'abc'}"), "search abc");
-        assert !Computer.navigation(new JSONObject("{op:'type',value:'abc'}"), "search xyz");
         for (int p = 1; p <= 4; p++) {
             String payload = Computer.body(p, "model", "goal", new JSONArray(), new JSONArray(), new byte[]{1,2}).toString();
             assert payload.contains("AQI=") && payload.contains(p == 2 ? "media_type" : "image_url");
             assert Computer.decision(p, new JSONObject(say(p, "{op:'wait'}"))).getString("op").equals("wait");
             JSONObject drag = Computer.decision(p, new JSONObject(say(p, "{op:'drag',x:0,y:500,endX:999,endY:300}")));
-            assert !Computer.navigation(drag, "drag it");
+            assert drag.getInt("endY") == 300;
             for (String bad : new String[]{"{op:'drag',x:0,y:500,endX:1001,endY:0}", "{op:'shell'}", "{op:'tap',x:1001,y:0}", "{op:'tap',x:0.4,y:0}",
                     "{op:'wait',value:'data'}", "{op:'type',value:'a\\nb'}", "{op:'key',value:'A+B'}", "{op:'tap'}{}"}) {
                 try {

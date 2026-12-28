@@ -54,7 +54,7 @@ Some features depend on Linux desktop services. See [browser support](docs/GUIDE
 
 ## Agent
 
-**Computer** lets a vision model use the visible Linux desktop for one request. Send a goal in chat. Orbix can start with a desktop action and request visual control for the remaining steps. You can also tap **Computer** directly. Check the vision model and approve sharing on both devices. Review clicks and keyboard input on the phone. Read the [setup and privacy notes](docs/GUIDE.md#computer-mode) before enabling automatic navigation.
+**Computer** lets a vision model use the visible Linux desktop for one request. Send a goal in chat. Orbix can start with a desktop action and request visual control for the remaining steps. You can also tap **Computer** directly. Choose a vision model and approve sharing on both devices. You can save each approval and enable automatic input on the phone. Read the [setup and privacy notes](docs/GUIDE.md#computer-mode) before enabling automatic input.
 
 Use the chat menu to start, reopen or delete conversations. Type or dictate follow-ups at the bottom of the screen. Try “Is Firefox running?” or “Set volume to 35” followed by “Make it 42”.
 

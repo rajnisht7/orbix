@@ -277,7 +277,8 @@ class Mirror:
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
-        if main is None or digest not in host.devices or (not self.approve and "mirror" not in grants) or self.task:
+        saved = ("computer" if computer else "mirror") in grants
+        if main is None or digest not in host.devices or (not self.approve and not saved) or self.task:
             await send(writer, {"error": "Mirror unavailable or already in use"})
             return
         self.computer = computer
@@ -288,14 +289,21 @@ class Mirror:
         async def prepare():
             nonlocal source
             if computer:
-                if digest not in host.agents or digest not in host.apps or not self.approve:
+                if digest not in host.agents or digest not in host.apps:
                     raise RuntimeError("Enable Agent and Apps & keyboard on Linux")
                 if thread is not None:
                     from tab_screen import TabScreen
                     source = TabScreen(host, digest, thread)
-                mode = await asyncio.wait_for(self.approve(host.devices[digest], ip, "tab" if source else True), 45)
-                if mode is not True:
-                    raise RuntimeError("Computer control declined")
+                mode = True
+                if not saved:
+                    decision = await asyncio.wait_for(self.approve(host.devices[digest], ip, "tab" if source else True), 45)
+                    if decision == "remember":
+                        if (main.is_closing() or host.sessions.get(main) != digest or digest not in host.agents
+                                or digest not in host.apps or self.stopping):
+                            raise RuntimeError("Computer access changed")
+                        host.set_approvals(digest, host.approvals.get(digest, frozenset()) | {"computer"})
+                    elif decision is not True:
+                        raise RuntimeError("Computer control declined")
             elif "mirror" in grants:
                 mode = "control" in grants
             else:

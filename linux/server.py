@@ -108,14 +108,14 @@ class Host:
             if isinstance(data, dict):
                 return {key: frozenset(items) for key, items in data.items()
                         if key in self.devices and isinstance(items, list)
-                        and all(isinstance(v, str) and v in REQUESTS | {"control"} for v in items)
+                        and all(isinstance(v, str) and v in REQUESTS | {"control", "computer"} for v in items)
                         and ("control" not in items or "mirror" in items)}
         except (OSError, ValueError, RecursionError):
             pass
         return {}
 
     def set_approvals(self, key, items):
-        if key not in self.devices or not set(items) <= REQUESTS | {"control"}:
+        if key not in self.devices or not set(items) <= REQUESTS | {"control", "computer"}:
             raise ValueError("Unknown phone or permission")
         items = frozenset(items)
         if "mirror" not in items:
@@ -133,7 +133,9 @@ class Host:
         os.replace(tmp, self.policy)
         self.approvals = updated
         for kind in old - items:
-            if kind in ("mirror", "control") and self.mirror.owner == key:
+            if self.mirror.owner == key and (
+                    (kind == "computer" and self.mirror.computer)
+                    or (kind in ("mirror", "control") and not self.mirror.computer)):
                 self.mirror.stop()
             elif self.streams.owners.get(kind) == key:
                 self.streams.stop(kind=kind)
@@ -298,7 +300,7 @@ class Host:
                     if not isinstance(thread, str) or not self.tasks.private_tabs.available(digest, thread):
                         await send(writer, {"error": "Private tab unavailable"})
                         return
-                await self.mirror.serve(self, digest, reader, writer, read, send, computer=True,
+                await self.mirror.serve(self, digest, reader, writer, read, send, grants=grants, computer=True,
                                         rounds=hello.get("rounds"), thread=thread)
                 return
             if hello.get("channel") == "mirror":
@@ -371,7 +373,8 @@ class Host:
                     catalog = await self.tasks.capabilities(digest) if permissions["agent"] else {}
                     reply["catalog"] = dict(catalog, permissions=permissions)
                     if permissions["agent"] and permissions["appsAndKeyboard"]:
-                        reply["catalog"]["computer"] = self.mirror.task is None and bool(self.mirror.approve)
+                        reply["catalog"]["computer"] = self.mirror.task is None and (
+                            bool(self.mirror.approve) or "computer" in self.approvals.get(digest, ()))
                         reply["catalog"]["privateTabs"] = True
                         reply["catalog"]["tabVision"] = reply["catalog"]["computer"]
                         thread = msg.get("thread")

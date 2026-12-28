@@ -37,6 +37,7 @@ final class Automation {
     private CheckBox direct;
     private Button computerButton;
     private ComputerPanel computer;
+    private boolean foreground = true;
     private boolean visual, canReplan;
     private String failedStage = "";
     private ChatBook book;
@@ -211,6 +212,11 @@ final class Automation {
             drawer.dismiss();
             book.open("");
             restore();
+        });
+        button(panel, "Reset Computer approvals", () -> {
+            ComputerAccess.reset(app);
+            drawer.dismiss();
+            status.setText("Computer will ask before sharing again.");
         });
         label(panel, "Recent chats", Ui.MUTED);
         ScrollView scroll = new ScrollView(app);
@@ -467,6 +473,7 @@ final class Automation {
         child = new AlertDialog.Builder(app).setTitle("Choose a provider")
                 .setItems(Planner.PROVIDERS, (d, index) -> {
                     if (index == 0) {
+                        ComputerAccess.reset(app);
                         credentials.save(0, "", "", false);
                         setProvider(0, "", "");
                     }
@@ -541,6 +548,7 @@ final class Automation {
     }
 
     void forgetProvider() {
+        ComputerAccess.reset(app);
         credentials.save(0, "", "", false);
         provider = 0;
         model = key = "";
@@ -657,29 +665,43 @@ final class Automation {
         });
     }
 
+    void foreground(boolean active) {
+        foreground = active;
+        if (!active) stopComputer();
+    }
+
     void stopComputer() {
         if (computer != null) computer.stop();
     }
 
     private void askComputer(String text) {
-        LinearLayout box = column();
+        String address = app.getSharedPreferences("devices", 0).getString("host", "");
+        if (address.isEmpty() || !foreground) {
+            status.setText("Reconnect and keep Orbix open to use Computer.");
+            return;
+        }
         boolean scoped = !book.route.isEmpty();
-        String thread = scoped ? book.id : "";
-        String progress = String.join(" / ", stages);
+        ComputerAccess access = new ComputerAccess(app, address, provider, scoped);
+        String selected = app.getPreferences(0).getString("visionModel" + provider, model);
+        if (access.saved(selected)) {
+            startComputer(text, address, selected, access.automatic(), access.extended());
+            return;
+        }
+        LinearLayout box = column();
         String disclosure = scoped ? "Share screenshots of this private browser page, the request and actions with "
                 : "Share desktop screenshots, visible control labels, this and the previous request, and actions with ";
         label(box, disclosure + Planner.PROVIDERS[provider]
                 + "? Select a vision model below. Close sensitive content first. "
-                + "Up to 13 billable image requests by default. Check every target before applying. "
+                + "Up to 13 billable image requests by default. You can stop at any time. "
                 + "Keyboard input assumes a US layout. Leaving Orbix stops the session.", Ui.TEXT);
         box.setBackgroundColor(Ui.PANEL);
         CheckBox navigate = new CheckBox(app);
-        navigate.setText("Auto-navigate this task. Allow model-selected clicks, scrolling, navigation keys and simple text from my request. A wrong click can change data.");
+        navigate.setText("Run automatically without reviewing clicks, drags, typing or shortcuts. Mistakes can change data.");
         navigate.setTextColor(Ui.MINT);
         EditText vision = new EditText(app);
         vision.setSingleLine();
         vision.setHint("Vision model ID");
-        vision.setText(app.getPreferences(0).getString("visionModel" + provider, model));
+        vision.setText(selected);
         vision.setTextColor(Ui.TEXT);
         vision.setHintTextColor(Ui.MUTED);
         box.addView(vision);
@@ -688,40 +710,53 @@ final class Automation {
         extended.setText("Long task · Up to 33 billable image requests and 10 minutes");
         extended.setTextColor(Ui.MINT);
         box.addView(extended);
+        CheckBox remember = new CheckBox(app);
+        remember.setText("Don't ask again for this laptop, provider, vision model and "
+                + (scoped ? "private pages" : "desktop") + ". Future tasks can share images automatically.");
+        remember.setTextColor(Ui.TEXT);
+        box.addView(remember);
         ScrollView scroll = new ScrollView(app);
         scroll.addView(box);
-        child = new AlertDialog.Builder(app).setTitle(scoped ? "Share private page once?" : "Use computer for this message?")
+        child = new AlertDialog.Builder(app).setTitle(scoped ? "Share private page?" : "Use Computer?")
                 .setView(scroll).setNegativeButton("Cancel", null)
-                .setPositiveButton("Share once", (d, w) -> {
-                    String address = app.getSharedPreferences("devices", 0).getString("host", "");
-                    if (address.isEmpty() || !text.equals(input.getText().toString().trim())) return;
+                .setPositiveButton("Start", (d, w) -> {
+                    if (!foreground || !address.equals(app.getSharedPreferences("devices", 0).getString("host", ""))
+                            || !text.equals(input.getText().toString().trim())) return;
                     String selectedModel = vision.getText().toString().trim();
                     if (selectedModel.isEmpty()) {
                         status.setText("Enter a vision model ID.");
                         return;
                     }
                     app.getPreferences(0).edit().putString("visionModel" + provider, selectedModel).apply();
-                    int session = generation;
-                    planning(true);
-                    computer = new ComputerPanel(app, address, navigate.isChecked(), result -> {
-                        computer = null;
-                        if (generation != session) return;
-                        planning(false);
-                        status.setText("");
-                        input.setText("");
-                        bubble(result, false);
-                        if (!scoped) {
-                            String summary = result.startsWith("Model reports completion")
-                                    ? "Vision session reported completion. Recheck current state before acting."
-                                    : "Vision session stopped. Check the desktop before continuing.";
-                            book.remember(text, summary, summary);
-                            chat.remember(text, summary);
-                        }
-                    });
-                    JSONArray last = book.messages.optJSONArray(book.messages.length() - 1);
-                    computer.start(provider, selectedModel, key, text, scoped || last == null ? "" : last.optString(0),
-                            extended.isChecked() ? 33 : 13, thread, progress);
+                    if (remember.isChecked()) access.save(selectedModel, navigate.isChecked(), extended.isChecked());
+                    startComputer(text, address, selectedModel, navigate.isChecked(), extended.isChecked());
                 }).show();
+    }
+
+    private void startComputer(String text, String address, String selectedModel, boolean automatic, boolean extended) {
+        boolean scoped = !book.route.isEmpty();
+        String thread = scoped ? book.id : "";
+        String progress = String.join(" / ", stages);
+        int session = generation;
+        planning(true);
+        computer = new ComputerPanel(app, address, automatic, result -> {
+            computer = null;
+            if (generation != session) return;
+            planning(false);
+            status.setText("");
+            input.setText("");
+            bubble(result, false);
+            if (!scoped) {
+                String summary = result.startsWith("Model reports completion")
+                        ? "Vision session reported completion. Recheck current state before acting."
+                        : "Vision session stopped. Check the desktop before continuing.";
+                book.remember(text, summary, summary);
+                chat.remember(text, summary);
+            }
+        });
+        JSONArray last = book.messages.optJSONArray(book.messages.length() - 1);
+        computer.start(provider, selectedModel, key, text, scoped || last == null ? "" : last.optString(0),
+                extended ? 33 : 13, thread, progress);
     }
 
     private void review() { review(false); }

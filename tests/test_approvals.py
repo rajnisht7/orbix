@@ -166,6 +166,53 @@ class Approvals(IsolatedAsyncioTestCase):
         self.host.approve.assert_awaited_once()
         self.assertEqual(len(self.host.devices), 2)
 
+    async def test_remember_computer_then_revoke(self):
+        h = self.host
+        await self.connect()
+        h.set_agent(self.key, True)
+        h.set_apps(self.key, True)
+        h.set_approvals(self.key, {"listen"})
+        h.mirror.approve.return_value = "remember"
+
+        async def hold(*args):
+            await asyncio.Future()
+
+        async def stopped():
+            async with asyncio.timeout(2):
+                while h.mirror.task:
+                    await asyncio.sleep(.01)
+
+        with patch("mirror.screen", return_value=SimpleNamespace(start=AsyncMock(), close=AsyncMock())), \
+                patch("computer.serve", side_effect=hold):
+            self.assertTrue((await self.connect(channel="computer", rounds=33))["computer"])
+            self.assertEqual(h.load_approvals()[self.key], {"listen", "computer"})
+            h.mirror.stop()
+            await stopped()
+            h.mirror.approve.return_value = False
+            self.assertTrue((await self.connect(channel="computer", rounds=13))["control"])
+            h.mirror.approve.assert_awaited_once()
+            h.set_approvals(self.key, {"listen"})
+            await stopped()
+            self.assertIn("declined", (await self.connect(channel="computer"))["error"])
+            self.assertEqual(h.mirror.approve.await_count, 2)
+
+    async def test_computer_grant_is_scoped(self):
+        h = self.host
+        await self.connect()
+        await self.connect(1)
+        h.set_approvals(self.key, {"computer"})
+        self.assertIn("Enable Agent", (await self.connect(channel="computer"))["error"])
+        h.set_agent(self.key, True)
+        self.assertIn("Enable Agent", (await self.connect(channel="computer"))["error"])
+        h.set_agent(self.other, True)
+        h.set_apps(self.other, True)
+        self.assertIn("declined", (await self.connect(1, channel="computer"))["error"])
+        self.assertIn("declined", (await self.connect(channel="mirror"))["error"])
+        self.assertIn("unavailable", (await self.connect(channel="computer_tab", thread="b"*32))["error"])
+        self.assertEqual(h.mirror.approve.await_count, 2)
+        h.revoke(self.key)
+        self.assertNotIn(self.key, h.load_approvals())
+
     async def test_mirror_modes(self):
         h = self.host
         await self.connect()
