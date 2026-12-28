@@ -86,3 +86,41 @@ class ComputerTest(IsolatedAsyncioTestCase):
         with patch("mirror.windows", return_value=self.windows), self.assertRaisesRegex(RuntimeError, "ended"):
             await self.run_step(self.tap)
         self.source.input.assert_not_awaited()
+
+    def test_visible_effect_excludes_noise_and_handles_color(self):
+        self.assertFalse(computer.visible_effect(frame("black"), frame("#010101")))
+        self.assertTrue(computer.visible_effect(frame("black"), frame("white")))
+        self.assertTrue(computer.changed(frame("#ff0000"), frame("#008200"), None))
+
+    async def test_stale_task_gets_fresh_observation_without_input(self):
+        self.source.frame.side_effect = [frame("black"), frame("white"), frame("white"), frame("white")]
+        send = AsyncMock()
+        read = AsyncMock(side_effect=[self.tap, dict(op="verify", serial=2)])
+        with patch("mirror.windows", return_value=self.windows):
+            await computer.serve(self.host, "a", self.source, self.reader, self.writer, read, send, 33)
+        self.assertEqual(send.await_args_list[1].args[1]["outcome"], "skipped_stale")
+        self.source.input.assert_not_awaited()
+
+    async def test_result_changed_before_verification(self):
+        self.source.frame.side_effect = [frame("black"), frame("white"), frame("white"), frame("white")]
+        send = AsyncMock()
+        read = AsyncMock(side_effect=[dict(op="verify", serial=i) for i in (1, 2)])
+        with patch("mirror.windows", return_value=self.windows):
+            await computer.serve(self.host, "a", self.source, self.reader, self.writer, read, send, 13)
+        self.assertEqual(send.await_args_list[1].args[1]["outcome"], "result_changed")
+        self.assertTrue(send.await_args.args[1]["stable"])
+
+    async def test_last_input_not_masked_by_earlier_change(self):
+        black, white = frame("black"), frame("white")
+        self.source.frame.side_effect = [black, black, white, white]
+        read = AsyncMock(side_effect=[self.tap, dict(self.tap, serial=2), dict(op="verify", serial=3)])
+        send = AsyncMock()
+        with patch("mirror.windows", return_value=self.windows), patch("computer.settle", return_value=white):
+            await computer.serve(self.host, "a", self.source, self.reader, self.writer, read, send, 13)
+        self.assertEqual(send.await_args.args[1], dict(stable=True, effect=False))
+
+    async def test_settle_returns_early_and_bounds_animation(self):
+        capture = AsyncMock(side_effect=[b"b", b"b", b"1", b"2", b"3", b"4"])
+        with patch("asyncio.sleep"):
+            self.assertEqual(await computer.settle(capture, b"a", Mock()), b"b")
+            self.assertEqual(await computer.settle(capture, b"0", Mock()), b"4")

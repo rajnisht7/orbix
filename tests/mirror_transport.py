@@ -10,6 +10,36 @@ import tkinter as tk
 from discovery import Discovery
 from server import Host
 import mirror
+from computer import sequence
+
+
+async def check_focus(root):
+    other = tk.Toplevel(root)
+    field = tk.Entry(other)
+    field.pack()
+    root.update()
+    root.focus_force()
+    root.update()
+    source = mirror.XScreen(True)
+    await source.start()
+
+    def switch():
+        field.focus_force()
+        root.update()
+
+    asyncio.get_running_loop().call_soon(switch)
+    try:
+        await source.type_keys(sequence("type", "test"), lambda: True)
+        raise AssertionError("Typed after switching windows")
+    except RuntimeError as error:
+        assert "focus changed" in str(error)
+        root.update()
+        assert not field.get()
+    finally:
+        await source.close()
+        other.destroy()
+        root.focus_force()
+        root.update()
 
 
 async def test(folder):
@@ -22,6 +52,7 @@ async def test(folder):
     root.bind("<KeyPress>", lambda event: events.append(event.keysym))
     root.update()
     root.focus_force()
+    await check_focus(root)
     host = Host(folder, None, None)
     token = secrets.token_urlsafe(32)
     key = hashlib.sha256(token.encode()).hexdigest()
@@ -29,6 +60,23 @@ async def test(folder):
     host.set_apps(key, True)
     host.set_agent(key, True)
     approvals = []
+    hits = []
+    target = tk.Frame(root, bg="#00ff00", width=90, height=70)
+
+    def move():
+        if len(hits) == 14:
+            target.place_forget()
+            return
+        x = 20 + 71 * len(hits) % (root.winfo_width() - 140)
+        y = 20 + 149 * len(hits) % (root.winfo_height() - 120)
+        target.place(x=x, y=y)
+
+    def hit(event):
+        hits.append((event.x_root, event.y_root))
+        move()
+        return "break"
+
+    target.bind("<ButtonPress>", hit)
     grants = [False, True, True]
     focused = []
     changes = asyncio.Queue()
@@ -52,6 +100,9 @@ async def test(folder):
     async def approve(name, address, computer=False):
         if computer:
             approvals.append(True)
+            if len(approvals) == 2:
+                move()
+                root.update()
             return True
         assert name == "Test" and address == "127.0.0.1"
         return grants.pop(0)
@@ -68,12 +119,19 @@ async def test(folder):
             "java", "-ea", "-cp", os.environ["PROBE_CP"], "dev.deskpilot.remote.MirrorProbe",
             stdin=asyncio.subprocess.PIPE)
         try:
-            await asyncio.wait_for(proc.communicate(f"{old}\n{port}\n".encode()), 20)
+            async with asyncio.timeout(40):
+                task = asyncio.create_task(proc.communicate(f"{old}\n{port}\n".encode()))
+                while not task.done():
+                    root.update()
+                    await asyncio.sleep(.01)
+                await task
             assert proc.returncode == 0
             root.update()
             assert not grants and host.mirror.task is None
             assert focused == ["id-79"]
-            assert approvals == [True]
+            assert approvals == [True, True]
+            assert len(set(hits)) == 14, hits
+            print("14 distinct targets reached over TLS using fresh screenshots")
             assert events[:5] == [1, "Shift_L", "H", "i", "Shift_L"], events
             assert events[5] in ("!", "exclam") and events[6] == "Return", events
             assert events[7:] == [1, 3, 5, "Control_L", "Next", "Control_L", "Prior", "Alt_L", "Tab", 1], events

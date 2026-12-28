@@ -291,7 +291,8 @@ class Host:
                                          grants=grants)
                 return
             if hello.get("channel") == "computer":
-                await self.mirror.serve(self, digest, reader, writer, read, send, computer=True)
+                await self.mirror.serve(self, digest, reader, writer, read, send, computer=True,
+                                        rounds=hello.get("rounds"))
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,

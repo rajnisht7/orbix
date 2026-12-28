@@ -48,14 +48,15 @@ final class ComputerPanel implements Computer.Listener {
         panel.setCanceledOnTouchOutside(false);
     }
 
-    void start(int provider, String model, String key, String goal) {
+    void start(int provider, String model, String key, String goal, String prior, int rounds) {
+        computer.context(prior);
         this.goal = goal;
         panel.show();
         panel.getButton(-1).setVisibility(View.GONE);
         worker = new Thread(() -> {
             String result;
             try {
-                result = computer.run(provider, model, key, goal, this);
+                result = computer.run(provider, model, key, goal, this, rounds);
             } catch (MirrorWire.Denied e) {
                 result = e.getMessage();
             } catch (JSONException e) {

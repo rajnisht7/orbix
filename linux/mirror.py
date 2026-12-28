@@ -59,6 +59,28 @@ class XScreen:
     async def stroke(self, keys):
         self.inject("key", None, keys)
 
+    async def type_keys(self, strokes, check):
+        display = c.c_void_p(self.x.XOpenDisplay(None))
+        if not display:
+            raise OSError("Display closed")
+        try:
+            window, revert = c.c_ulong(), c.c_int()
+            self.x.XGetInputFocus(display, c.byref(window), c.byref(revert))
+            initial = window.value
+            for stroke in strokes:
+                await asyncio.sleep(0)
+                self.x.XGetInputFocus(display, c.byref(window), c.byref(revert))
+                if initial < 2 or initial != window.value:
+                    raise RuntimeError("Keyboard focus changed")
+                check()
+                for code in stroke:
+                    self.xt.XTestFakeKeyEvent(display, code + 8, 1, 0)
+                for code in reversed(stroke):
+                    self.xt.XTestFakeKeyEvent(display, code + 8, 0, 0)
+                self.x.XSync(display, 0)
+        finally:
+            self.x.XCloseDisplay(display)
+
     def inject(self, op, point, stroke=None):
         display = c.c_void_p(self.x.XOpenDisplay(None))
         if not display:
@@ -232,7 +254,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -273,8 +295,9 @@ class Mirror:
             if computer:
                 from computer import serve
                 self.control = True
-                await send(writer, {"computer": True, "control": True})
-                await serve(host, digest, source, reader, writer, read, send)
+                rounds = rounds if type(rounds) is int and rounds in (13, 33) else None
+                await send(writer, {"computer": True, "control": True, "rounds": rounds})
+                await serve(host, digest, source, reader, writer, read, send, rounds)
                 return
             await send(writer, {"control": source.control, "live": live})
             self.control = source.control

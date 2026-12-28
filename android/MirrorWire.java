@@ -10,6 +10,13 @@ final class MirrorWire implements AutoCloseable {
     private SSLSocket socket;
     private DataInputStream input;
     private OutputStream output;
+    private int requested;
+    boolean feedback;
+
+    boolean computer(int rounds) throws Exception {
+        requested = rounds;
+        return start(false, true);
+    }
 
     MirrorWire(String address) {
         link = new Link(address, "Mirror", null);
@@ -28,8 +35,9 @@ final class MirrorWire implements AutoCloseable {
         socket.setSoTimeout(120000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = socket.getOutputStream();
-        JSONObject hello = request(new JSONObject().put("live", live).put("context", live).put("channel", computer ? "computer" : "mirror").put("token", link.token())
+        JSONObject hello = request(new JSONObject().put("rounds", requested).put("live", live).put("context", live).put("channel", computer ? "computer" : "mirror").put("token", link.token())
                 .toString());
+        feedback = computer && requested > 0 && hello.optInt("rounds") == requested;
         if (computer && !hello.optBoolean("computer")) throw new Denied("Update Orbix on Linux");
         if (live && !hello.optBoolean("live")) throw new Denied("Update Orbix on Linux");
         socket.setSoTimeout(12000);

@@ -11,6 +11,7 @@ public class ProviderCheck {
     private static Connection last;
     private static int response = 200;
     private static String body;
+    private static boolean trackButton;
     private static final java.util.Queue<String> replies = new java.util.ArrayDeque<>();
     private static final java.util.List<String> payloads = new java.util.ArrayList<>();
 
@@ -29,6 +30,7 @@ public class ProviderCheck {
         public OutputStream getOutputStream() { return data; }
         public InputStream getInputStream() {
             payloads.add(new String(data.toByteArray(), StandardCharsets.UTF_8));
+            if (trackButton) return new ByteArrayInputStream(buttonAction(payloads.get(payloads.size()-1)).getBytes(StandardCharsets.UTF_8));
             String reply = replies.isEmpty() ? body : replies.remove();
             return new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8));
         }
@@ -384,13 +386,40 @@ public class ProviderCheck {
         });
     }
 
+    private static String buttonAction(String payload) {
+        String image = new JSONObject(payload).getJSONArray("messages").getJSONObject(1)
+                .getJSONArray("content").getJSONObject(1).getJSONObject("image_url").getString("url");
+        byte[] jpeg = java.util.Base64.getDecoder().decode(image.substring(image.indexOf(',') + 1));
+        try {
+            var pixels = javax.imageio.ImageIO.read(new ByteArrayInputStream(jpeg));
+            int count = 0, x = 0, y = 0;
+            for (int row = 0; row < pixels.getHeight(); row += 4) {
+                for (int col = 0; col < pixels.getWidth(); col += 4) {
+                    int rgb = pixels.getRGB(col, row);
+                    if ((rgb >> 8 & 255) > 200 && (rgb >> 16 & 255) < 60) {
+                        count++;
+                        x += col;
+                        y += row;
+                    }
+                }
+            }
+            if (count == 0) return answer("{op:'done',value:'No green button left'}");
+            return answer(new JSONObject().put("op", "tap").put("x", x / count * 1000 / pixels.getWidth())
+                    .put("y", y / count * 1000 / pixels.getHeight()).toString());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     static void computer(String address) throws Exception {
         intercept();
+        replies.add(answer("invalid decision"));
         replies.add(answer("{op:'tap',x:500,y:500}"));
         replies.add(answer("{op:'type',value:'Hi!'}"));
         replies.add(answer("{op:'key',value:'ENTER'}"));
         replies.add(answer("{op:'done',value:'Finished'}"));
         try (Computer task = new Computer(address)) {
+            task.context("open a test editor");
             String result = task.run(3, "fixture", "test-only", "Enter Hi!", new Computer.Listener() {
                 public void status(String text) {}
                 public boolean approve(byte[] image, JSONObject action) {
@@ -398,9 +427,32 @@ public class ProviderCheck {
                     return true;
                 }
             });
-            assert result.contains("Finished") && replies.isEmpty();
-            assert payloads.size() == 4 && payloads.get(3).contains("ENTER");
+            assert result.contains("No visible change") && replies.isEmpty() : result;
+            assert payloads.size() == 5 && payloads.get(4).contains("ENTER");
+            assert payloads.get(1).contains("Previous response invalid");
+            assert payloads.get(0).contains("open a test editor");
             assert payloads.get(0).contains("image_url");
+        }
+        Thread.sleep(100);
+        try (Computer guard = new Computer(address)) {
+            byte[] frame = {1, 2};
+            assert !guard.repeating(frame, new JSONObject("{op:'tap',x:200,y:300}"));
+            assert !guard.repeating(frame, new JSONObject("{op:'key',value:'TAB'}"));
+            assert !guard.repeating(frame, new JSONObject("{op:'tap',x:200,y:300,navigation:true}"));
+            assert guard.repeating(frame, new JSONObject("{y:300,x:200,op:'tap'}"));
+            assert !guard.repeating(new byte[]{3}, new JSONObject("{op:'tap',x:200,y:300}"));
+        }
+        trackButton = true;
+        payloads.clear();
+        try (Computer task = new Computer(address)) {
+            String result = task.run(3, "fixture", "test-only", "Follow the green button", new Computer.Listener() {
+                public void status(String text) {}
+                public boolean approve(byte[] image, JSONObject action) { return true; }
+            }, 33);
+            assert result.contains("No green button left") : result;
+            assert payloads.size() == 15 : payloads.size();
+        } finally {
+            trackButton = false;
         }
         Thread.sleep(100);
     }

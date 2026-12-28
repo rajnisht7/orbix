@@ -73,18 +73,41 @@ async def labels(title):
 def changed(before, now, point):
     if before == now:
         return False
-    a, b = (Image.open(io.BytesIO(data)).convert("L") for data in (before, now))
+    a, b = (Image.open(io.BytesIO(data)).convert("RGB") for data in (before, now))
     if a.size != b.size:
         return True
     diff = ImageChops.difference(a, b)
     if point is not None:
         x, y = point
-        if ImageStat.Stat(diff.crop((x-24, y-24, x+24, y+24))).mean[0] > 6:
+        if max(ImageStat.Stat(diff.crop((x-24, y-24, x+24, y+24))).mean) > 6:
             return True
-    return ImageStat.Stat(diff).mean[0] > 4
+    return max(ImageStat.Stat(diff).mean) > 4
 
 
-async def serve(host, owner, source, reader, writer, read, send):
+def visible_effect(before, now):
+    if before == now:
+        return False
+    a, b = (Image.open(io.BytesIO(data)).convert("RGB") for data in (before, now))
+    if a.size != b.size:
+        return False
+    histogram = ImageChops.difference(a, b).convert("L").histogram()
+    return sum(histogram[24:]) >= 128
+
+
+async def settle(capture, before, check):
+    # Fast redraws need two matching samples. Bound the wait for animated pages.
+    previous = None
+    for delay in (.045, .055, .09, .14):
+        await asyncio.sleep(delay)
+        check()
+        current = await capture()
+        if current != before and current == previous:
+            return current
+        previous = current
+    return previous
+
+
+async def serve(host, owner, source, reader, writer, read, send, rounds=None):
     from mirror import XScreen, windows
 
     def check():
@@ -104,28 +127,49 @@ async def serve(host, owner, source, reader, writer, read, send):
             raise RuntimeError("Screen unavailable")
         return data
 
-    async with asyncio.timeout(300):
-        for serial in range(1, 14):
+    outcome = "initial"
+    ready = last_input = None
+    limit = rounds or 13
+    async with asyncio.timeout(600 if limit == 33 else 300):
+        for serial in range(1, limit + 1):
             check()
             target = await focus()
-            frame = await capture()
+            frame = ready or await capture()
+            ready = None
             with Image.open(io.BytesIO(frame)) as image:
                 width, height = image.size
             names = await labels(target[1]) if target and isinstance(source, XScreen) else []
             info = json.dumps(names, ensure_ascii=False).encode()
             check()
-            await send(writer, dict(serial=serial, size=len(frame), info=len(info), width=width, height=height))
+            await send(writer, dict(serial=serial, size=len(frame), info=len(info), width=width,
+                                    height=height, outcome=outcome))
             writer.write(info + frame)
             await writer.drain()
-            msg = await asyncio.wait_for(read(reader), 90)
+            msg = await asyncio.wait_for(read(reader), 140 if rounds else 90)
             check()
             op = msg.get("op")
-            if type(msg.get("serial")) is not int or msg["serial"] != serial or serial > 12:
+            if type(msg.get("serial")) is not int or msg["serial"] != serial:
+                raise RuntimeError("Observation expired")
+            if rounds and op == "verify":
+                fresh = await capture()
+                stable = not await asyncio.to_thread(changed, frame, fresh, None)
+                if await focus() != target:
+                    raise RuntimeError("Focus changed. Completion unconfirmed.")
+                check()
+                if stable or serial == limit:
+                    effect = last_input is None or await asyncio.to_thread(visible_effect, last_input, fresh)
+                    check()
+                    await send(writer, dict(stable=stable, effect=effect))
+                    return
+                outcome = "result_changed"
+                continue
+            if serial == limit:
                 raise RuntimeError("Observation expired")
             if not isinstance(op, str):
                 raise ValueError("Invalid operation")
             if op == "wait":
-                await asyncio.sleep(.85)
+                await asyncio.sleep(.65)
+                outcome = "waited"
                 continue
             point = pixel = keys = None
             if op in POINTER:
@@ -139,10 +183,20 @@ async def serve(host, owner, source, reader, writer, read, send):
                 if not target:
                     raise RuntimeError("Cannot verify keyboard focus")
             async with host.focus_lock:
-                if await asyncio.to_thread(changed, frame, await capture(), pixel) or await focus() != target:
-                    raise RuntimeError("Screen changed. Stopped before input.")
+                fresh = await capture()
+                different = await asyncio.to_thread(changed, frame, fresh, pixel)
+                if await focus() != target:
+                    raise RuntimeError("Focus changed. Stopped before input.")
                 check()
-                if keys:
+                if different:
+                    if not rounds:
+                        raise RuntimeError("Screen changed. Stopped before input.")
+                    outcome = "skipped_stale"
+                    continue
+                last_input = fresh
+                if keys and isinstance(source, XScreen):
+                    await source.type_keys(keys, check)
+                elif keys:
                     for i, stroke in enumerate(keys):
                         if i and (await focus() or (None,))[0] != target[0]:
                             raise RuntimeError("Keyboard focus changed")
@@ -150,4 +204,5 @@ async def serve(host, owner, source, reader, writer, read, send):
                         await source.stroke(stroke)
                 else:
                     await source.input(op, point)
-            await asyncio.sleep(.4)
+            ready = await settle(capture, fresh, check)
+            outcome = "unchanged" if ready == fresh else "screen_updated"

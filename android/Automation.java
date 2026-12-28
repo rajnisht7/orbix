@@ -619,9 +619,9 @@ final class Automation {
 
     private void askComputer(String text) {
         LinearLayout box = column();
-        label(box, "Share screenshots, visible control labels, this message and actions with "
+        label(box, "Share screenshots, visible control labels, this and the previous request, and actions with "
                 + Planner.PROVIDERS[provider] + "? Select a vision model below. Close private content first. "
-                + "Up to 13 image requests may be billed. Check every target before applying. "
+                + "Up to 13 billable image requests by default. Check every target before applying. "
                 + "Keyboard input assumes a US layout. Leaving Orbix stops the session.", Ui.TEXT);
         box.setBackgroundColor(Ui.PANEL);
         CheckBox navigate = new CheckBox(app);
@@ -635,6 +635,10 @@ final class Automation {
         vision.setHintTextColor(Ui.MUTED);
         box.addView(vision);
         box.addView(navigate);
+        CheckBox extended = new CheckBox(app);
+        extended.setText("Long task · Up to 33 billable image requests and 10 minutes");
+        extended.setTextColor(Ui.MINT);
+        box.addView(extended);
         ScrollView scroll = new ScrollView(app);
         scroll.addView(box);
         child = new AlertDialog.Builder(app).setTitle("Use computer for this message?")
@@ -661,7 +665,9 @@ final class Automation {
                         book.remember(text, summary, summary);
                         chat.remember(text, summary);
                     });
-                    computer.start(provider, selectedModel, key, text);
+                    JSONArray last = book.messages.optJSONArray(book.messages.length() - 1);
+                    computer.start(provider, selectedModel, key, text, last == null ? "" : last.optString(0),
+                            extended.isChecked() ? 33 : 13);
                 }).show();
     }
 
