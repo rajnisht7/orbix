@@ -145,6 +145,7 @@ final class Planner {
         String[] parts = value.split("\\|", 4);
         if (parts.length != 4 || !contains(BROWSERS, parts[0]) || !contains("private normal", parts[1])
                 || !contains("web youtube site home", parts[2]) || parts[3].trim().isEmpty()
+                || (parts[2].matches("web|youtube") && parts[3].trim().equals("-"))
                 || (parts[2].equals("site") && !contains(SITES, parts[3]))
                 || (parts[2].equals("home") && !parts[3].equals("-")))
             throw new IllegalArgumentException("Invalid browser plan. Use a supported browser and a site name or search query.");
@@ -350,6 +351,8 @@ final class Planner {
         if (((action.equals("site") || action.equals("close_site")) && !contains(SITES, v)) || (action.equals("shortcut") && !contains(SHORTCUTS, v)))
             throw new IllegalArgumentException("Unsupported site or browser shortcut.");
         if (action.equals("browse")) browserParts(v);
+        if (("web_search".equals(action) || "youtube_search".equals(action)) && v.equals("-"))
+            throw new IllegalArgumentException("A search needs a query. Use Computer for visible results.");
         if (action.equals("key")) {
             v = v.toUpperCase(Locale.ROOT).replace("ARROW", "").replace(" ", "");
             if (!contains(NAVIGATION, v)) throw new IllegalArgumentException("Unknown navigation key");

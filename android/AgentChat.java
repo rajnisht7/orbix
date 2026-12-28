@@ -259,6 +259,7 @@ final class AgentChat {
         if (routing) system += " Choose tools yourself. Use answer for questions or clarification. For explicit actionable requests, "
                 + "derive a plan from the live catalog. Inspect unknown state before deciding. Missing a named operation does not by itself block the goal. "
                 + "Consider composing permitted operations, using recheck for decisions that depend on results. "
+                + "Selecting, playing or clicking an existing result requires computer. Never search again, invent a query or use '-' for a search. "
                 + "If interaction needs seeing the UI, request computer when available instead of giving manual instructions. "
                 + "Respect denied permissions, user limits and private scope across all routes. "
                 + "For multi-part goals use run with continueOnScreen=true to open or focus the requested app or site first. "
@@ -404,6 +405,13 @@ final class AgentChat {
                                     && (op.matches("click|scroll|move_pointer") || op.matches("key|hotkey")
                                     && !v.matches("(?i)ALT[+]F4|F11")))
                                 return new JSONObject().put("computer", true);
+                        }
+                        if (routing && proposed != null && proposed.length() == 1 && args.optInt("delay") == 0
+                                && args.optString("trigger").isEmpty() && !Boolean.TRUE.equals(recheck)
+                                && !Boolean.TRUE.equals(visual) && proposed.getJSONObject(0).optString("when", "always").equals("always")
+                                && proposed.getJSONObject(0).optString("action").matches("browse|youtube_search|web_search|play|site")) {
+                            JSONObject screen = ScreenGoal.route(input, destination, catalog);
+                            if (screen != null) return screen;
                         }
                         JSONObject plan = continueIn(destination, args, catalog, input);
                         if (routing && destination.isEmpty() && !Planner.PRIVATE.matcher(input).find())

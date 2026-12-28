@@ -24,6 +24,8 @@ final class Computer implements AutoCloseable {
             + "Only use the previous request to resolve references. Never repeat it. "
             + "Reply with one JSON object only. For a left click, right click or wheel use op tap, right, up or down "
             + "and integer x,y from 0 to 1000 relative to the whole image, top left 0,0 and bottom right 1000,1000. "
+            + "For pointer positioning without clicking use op move with x,y. Never click when asked only to move. "
+            + "For a numbered video use the current results, excluding ads and Shorts. Never repeat the search. "
             + "For drag use op drag with integer x,y and endX,endY in the same range. "
             + "For a shortcut use op key and value such as CTRL+L, META+E, TAB or ENTER. For text use op type "
             + "and value up to 120 printable ASCII characters. Use op wait for loading. "
@@ -52,10 +54,11 @@ final class Computer implements AutoCloseable {
     private static JSONObject body(int provider, String model, String goal, JSONArray history, JSONArray labels,
                                    byte[] frame, String prior, String outcome) throws JSONException {
         boolean claude = provider == 2;
+        String rules = ScreenGoal.pointer(goal) ? RULES + " This goal only positions the cursor. Use move, wait or stop." : RULES;
         JSONObject body = new JSONObject().put("model", model).put("max_tokens", 512);
         JSONArray messages = new JSONArray();
-        if (claude) body.put("system", RULES);
-        else messages.put(new JSONObject().put("role", "system").put("content", RULES));
+        if (claude) body.put("system", rules);
+        else messages.put(new JSONObject().put("role", "system").put("content", rules));
         if (provider == 1) {
             body.remove("max_tokens");
             body.put("max_completion_tokens", 1024).put("store", false);
@@ -91,7 +94,7 @@ final class Computer implements AutoCloseable {
         String op = item.getString("op");
         boolean navigation = op.equals("tap") && item.opt("navigation") instanceof Boolean;
         boolean drag = op.equals("drag");
-        if (drag && item.length() == 5 || op.matches("tap|right|up|down") && item.length() == (navigation ? 4 : 3)) {
+        if (drag && item.length() == 5 || op.matches("tap|right|up|down|move") && item.length() == (navigation ? 4 : 3)) {
             for (String field : drag ? new String[]{"x", "y", "endX", "endY"} : new String[]{"x", "y"}) {
                 if (!(item.get(field) instanceof Integer) || item.getInt(field) < 0 || item.getInt(field) > 1000)
                     throw new JSONException("Invalid position");
@@ -167,6 +170,29 @@ final class Computer implements AutoCloseable {
             pending = null;
             JSONArray labels = new JSONArray(new String(wire.payload(header.getInt("info")), StandardCharsets.UTF_8));
             byte[] frame = wire.payload(header.getInt("size"));
+            if (serial == 1 && !wire.thread.isEmpty()) {
+                int index = ScreenGoal.video(goal);
+                boolean waitForEnd = ScreenGoal.downAtEnd(goal);
+                if (waitForEnd && !header.optBoolean("pageMedia"))
+                    return "Update Linux to wait for playback in a private page.";
+                if (header.optBoolean("pageMedia") && (index > 0 || waitForEnd)) {
+                    JSONObject media = new JSONObject().put("serial", serial)
+                            .put("op", waitForEnd ? "down_at_end" : "play_result");
+                    if (index > 0) media.put("index", index);
+                    if (!listener.approve(frame, media)) return "Stopped before page input.";
+                    check();
+                    listener.status(waitForEnd ? "Waiting for video end" : "Checking video " + index);
+                    wire.send(media.toString());
+                    JSONObject result;
+                    do {
+                        result = wire.header();
+                        check();
+                    } while (result.optBoolean("waiting"));
+                    if (!result.optBoolean("visual")) return result.getString("mediaResult");
+                    header = null;
+                    continue;
+                }
+            }
             header = null;
             JSONObject action;
             while (true) {
@@ -192,6 +218,8 @@ final class Computer implements AutoCloseable {
             }
             check();
             String op = action.getString("op");
+            if (ScreenGoal.pointer(goal) && !op.matches("move|wait|stop"))
+                return "No pointer movement confirmed. Stopped before clicking.";
             if (op.equals("done")) {
                 if (wire.feedback) {
                     listener.status("Checking final screen");
@@ -218,6 +246,10 @@ final class Computer implements AutoCloseable {
             pending = action;
             listener.status("Applying " + op + " · " + serial);
             wire.send(new JSONObject(action.toString()).put("serial", serial).toString());
+            if (op.equals("move")) {
+                header = wire.header();
+                if (header.optBoolean("moved")) return "Pointer movement sent without clicking.";
+            }
         }
         return "Request limit reached. Check the desktop before continuing.";
     }

@@ -202,11 +202,13 @@ class ScopedInputTest(IsolatedAsyncioTestCase):
                                apps={"phone"}, agents={"phone"}, devices={"phone"})
         screen = TabScreen(host, "phone", "chat")
         screen.session = "page"
-        tab.call.return_value = {"frameTree": {"frame": {"loaderId": "new"}}}
+        tab.call.return_value = {"frameTree": {"frame": {"loaderId": "new", "url": "https://example.org/results"}}}
         with self.assertRaisesRegex(RuntimeError, "changed"):
-            await screen.apply(("id", "old"), "type", None, "test")
+            await screen.apply(("id", "old", "https://example.org/results"), "type", None, "test")
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            await screen.apply(("id", "new", "https://example.org/other"), "key", None, "DOWN")
         with self.assertRaisesRegex(RuntimeError, "in-page"):
-            await screen.apply(("id", "new"), "key", None, "ALT+F4")
+            await screen.apply(await screen.focus(), "key", None, "ALT+F4")
         self.assertTrue(all(c.args[0] == "Page.getFrameTree" for c in tab.call.await_args_list))
 
     async def test_drag_releases_button_on_stop(self):

@@ -134,6 +134,9 @@ class Portal:
         self.check()
         if point:
             await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
+            if op == "move":
+                self.check()
+                return
             if op in ("up", "down"):
                 await self.notify("PointerAxisDiscrete", "ui", 0, -1 if op == "up" else 1)
             else:

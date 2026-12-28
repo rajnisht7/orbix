@@ -62,6 +62,42 @@ public class ComputerConsentTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
+    private void followUp(String text) throws Exception {
+        new ChatBook(app, 3).bind("brave|youtube");
+        chat = new Automation(app, message -> assertTrue(message.contains("capabilities")));
+        Field key = Automation.class.getDeclaredField("key");
+        key.setAccessible(true);
+        key.set(chat, "fixture");
+        chat.show(true);
+        ((EditText)get(chat, "input")).setText(text);
+        ((View)get(chat, "submit")).performClick();
+        JSONObject catalog = new JSONObject("{computer:true,tabVision:true,tools:{private_window:['close']}}");
+        Method prepare = Automation.class.getDeclaredMethod("prepare", JSONObject.class);
+        prepare.setAccessible(true);
+        prepare.invoke(chat, new JSONObject().put("serial", get(chat, "catalogRequest")).put("catalog", catalog));
+        ((Thread)get(chat, "planner")).join(5000);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void existingVideoUsesPrivateComputer() throws Exception {
+        followUp("play the second youtube video");
+        AlertDialog dialog = (AlertDialog)get(chat, "child");
+        assertEquals("Start", dialog.getButton(-1).getText().toString());
+        choose(false);
+        chat.close();
+    }
+
+    @Test public void desktopRequestStaysADraft() throws Exception {
+        String request = "drag mouse to battery icon";
+        followUp(request);
+        assertNull(get(chat, "child"));
+        ((View)get(chat, "chatAction")).performClick();
+        assertEquals("", new ChatBook(app, 3).route);
+        assertEquals(request, ((EditText)get(chat, "input")).getText().toString());
+        assertNull(get(chat, "computer"));
+        chat.close();
+    }
+
     @Test public void rememberAndReset() throws Exception {
         open();
         choose(true);

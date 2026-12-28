@@ -11,7 +11,7 @@ from dbus_next.aio import MessageBus
 from tabs import Strip, call
 from windows import kwin
 
-POINTER = {"tap", "right", "up", "down", "drag"}
+POINTER = {"move", "tap", "right", "up", "down", "drag"}
 PLAIN = "1234567890-=[]\\;',./` "
 SHIFT = '!@#$%^&*()_+{}|:"<>?~'
 KEYS = "1 2 3 4 5 6 7 8 9 0 MINUS EQUAL LEFTBRACE RIGHTBRACE BACKSLASH SEMICOLON APOSTROPHE COMMA DOT SLASH GRAVE SPACE".split()
@@ -174,7 +174,7 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
             info = json.dumps(names, ensure_ascii=False).encode()
             check()
             await send(writer, dict(serial=serial, size=len(frame), info=len(info), width=width,
-                                    height=height, outcome=outcome))
+                                    height=height, outcome=outcome, pageMedia=scoped))
             writer.write(info + frame)
             await writer.drain()
             msg = await asyncio.wait_for(read(reader), 140 if rounds else 90)
@@ -182,6 +182,18 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
             op = msg.get("op")
             if type(msg.get("serial")) is not int or msg["serial"] != serial:
                 raise RuntimeError("Observation expired")
+            if scoped and serial == 1 and op in ("play_result", "down_at_end"):
+                from page_media import run
+                async def pulse():
+                    check()
+                    await send(writer, {"waiting": True})
+                result = await run(source, target, msg, check, pulse, 570 if limit == 33 else 270)
+                check()
+                if result is None:
+                    await send(writer, {"visual": True})
+                    continue
+                await send(writer, {"mediaResult": result})
+                return
             if rounds and op == "verify":
                 fresh = await capture()
                 stable = not await asyncio.to_thread(changed, frame, fresh, None)
@@ -224,7 +236,7 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
                     raise RuntimeError("Cannot verify keyboard focus")
             async with host.focus_lock:
                 fresh = await capture()
-                different = await asyncio.to_thread(changed, frame, fresh, pixel)
+                different = op != "move" and await asyncio.to_thread(changed, frame, fresh, pixel)
                 if end and not different:
                     different = await asyncio.to_thread(changed, frame, fresh, end_pixel)
                 if point and size != source.size:
@@ -251,6 +263,9 @@ async def serve(host, owner, source, reader, writer, read, send, rounds=None):
                     await source.stroke(keys[0])
                 else:
                     await source.input(op, point)
+            if op == "move":
+                await send(writer, {"moved": True})
+                return
             ready = await settle(capture, fresh, check)
             outcome = "unchanged" if ready == fresh else "screen_updated"
             if scoped:

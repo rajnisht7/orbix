@@ -57,7 +57,7 @@ public class ProviderCheck {
         return answer(json);
     }
 
-    private static String tool(int provider, String name, String args) throws Exception {
+    static String tool(int provider, String name, String args) throws Exception {
         JSONObject call = new JSONObject().put("id", "call1");
         if (provider == 2) return new JSONObject().put("content", new JSONArray().put(call.put("type","tool_use")
                 .put("name", name).put("input", new JSONObject(args)))).toString();
@@ -685,6 +685,26 @@ public class ProviderCheck {
             } catch (IllegalArgumentException expected) {}
         }
         assert last == null;
+        JSONObject ui = new JSONObject("{computer:true,routeActions:true,tabVision:true}");
+        String thread = "brave|youtube";
+        for (String goal : new String[]{"play the second youtube video", "click on sign on on YouTube tab",
+                "now play the third video currently opened on tmkoc searched tab",
+                "press down button as soon as the video playing video end", "dusra video chalao"}) {
+            assert DesktopRequest.tryPlan(goal, thread, ui, 3).getBoolean("computer") : goal;
+        }
+        assert ScreenGoal.route("drag mouse to battery icon", thread, ui).getBoolean("desktopChat");
+        assert ScreenGoal.route("drag mouse to battery icon", "", ui).getBoolean("computer");
+        assert ScreenGoal.route("press down when video ends", "", catalog.put("routeActions", true))
+                .getString("trigger").equals("media_end");
+        for (String goal : new String[]{"don't play the second video", "play video for 2 hours",
+                "play episode 2 video", "play the third video then pause", "play second video after 5 minutes"})
+            assert ScreenGoal.video(goal) == 0 : goal;
+        for (String bad : new String[]{"brave|private|youtube|-", "chrome|normal|web|-"}) {
+            try {
+                Planner.validate(new JSONObject().put("action", "browse").put("value", bad));
+                throw new AssertionError("Empty search accepted");
+            } catch (IllegalArgumentException expected) {}
+        }
         routing();
         recovery();
         for (int p = 1; p <= 4; p++) {

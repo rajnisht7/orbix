@@ -71,7 +71,7 @@ class TabScreen:
 
     async def identity(self):
         frame = (await self.send("Page.getFrameTree"))["frameTree"]["frame"]
-        return self.target, frame["loaderId"]
+        return self.target, frame["loaderId"], frame.get("url")
 
     async def focus(self):
         async with self.tab.lock:
@@ -124,6 +124,8 @@ class TabScreen:
             elif op in ("up", "down"):
                 await self.send("Input.dispatchMouseEvent", type="mouseWheel", x=point[0], y=point[1],
                                 deltaX=0, deltaY=420 if op == "down" else -420)
+            elif op == "move":
+                await self.send("Input.dispatchMouseEvent", type="mouseMoved", x=point[0], y=point[1])
             elif op in ("tap", "right"):
                 for event in ("mousePressed", "mouseReleased"):
                     await self.send("Input.dispatchMouseEvent", type=event, x=point[0], y=point[1],

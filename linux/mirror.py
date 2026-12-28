@@ -107,6 +107,8 @@ class XScreen:
         try:
             if point:
                 self.xt.XTestFakeMotionEvent(display, -1, *point, 0)
+                if op == "move":
+                    return
                 event = self.xt.XTestFakeButtonEvent
                 keys = [BUTTONS[op]]
             else:

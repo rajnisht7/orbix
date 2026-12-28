@@ -22,6 +22,8 @@ def parse(value):
     browser, mode, kind, target = fields
     if browser not in BROWSERS or mode not in ("private", "normal") or not target.strip():
         raise ValueError("Invalid browser, mode or target")
+    if kind in ("web", "youtube") and target.strip() == "-":
+        raise ValueError("Missing search query")
     if kind == "site" and target in SITES:
         url = SITES[target]
     elif kind == "home" and target == "-":

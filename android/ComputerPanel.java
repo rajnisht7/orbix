@@ -118,10 +118,13 @@ final class ComputerPanel implements Computer.Listener {
         }
         String description = action.has("value") ? op + " · " + action.getString("value")
                 : op + " at the marked position";
+        if (op.equals("play_result")) description = "play video " + action.getInt("index") + " on this page";
+        if (op.equals("down_at_end")) description = "press Down once when the current video ends";
+        final String review = "Review " + description;
         CompletableFuture<Boolean> response = new CompletableFuture<>();
         main.post(() -> {
             if (closed) return;
-            progress.setText("Review " + description);
+            progress.setText(review);
             screen.setImageBitmap(image);
             Button button = panel.getButton(-1);
             button.setVisibility(View.VISIBLE);

@@ -878,7 +878,16 @@ final class Automation {
                     if (plan.has("reply")) {
                         String reply = plan.optString("reply");
                         bubble(reply, false);
-                        if (catalog.optBoolean("computer") && stages.isEmpty() && target.isEmpty())
+                        if (plan.optBoolean("desktopChat")) {
+                            String thread = book.id;
+                            chatAction = button(bubbles, "Copy request to new desktop chat", () -> {
+                                if (!thread.equals(book.id) || !submit.isEnabled() || input.length() != 0
+                                        || !editing.isEmpty() || !watching.isEmpty()) return;
+                                book.open("");
+                                restore();
+                                input.setText(text);
+                            });
+                        } else if (catalog.optBoolean("computer") && stages.isEmpty() && target.isEmpty())
                             offerRetry("Try with computer", text, true);
                         offerPrivateControls(catalog);
                         status.setText(live.summary().isEmpty() ? "Chat reply · No task sent" : live.summary() + " · No task sent");

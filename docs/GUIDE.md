@@ -203,6 +203,10 @@ Keep the Linux host running. Each phone can have four managed windows. Deleting 
 
 ### Computer mode
 
+In a managed private Chromium tab, search YouTube first, then ask “Play the second video”. Orbix counts loaded standard video results in page order, skips ads and Shorts, and checks the selected video ID and playback progress. If the layout is unfamiliar it can use vision. “Press Down when the video ends” watches one visible playing video while Computer stays connected. Changing the page or losing the video cancels the wait. This works within the session time limit.
+
+For desktop icons, use a regular chat and ask “Move the mouse to the battery icon”. A private chat can only see its page. The desktop chat shortcut copies just your request into a new draft. Review it before sending.
+
 1. Update both apps. On Linux enable **Agent** and **Apps & keyboard**. Stop an existing Mirror session. Check the display requirements under Mirror.
 2. Open chat on Android. Enter a specific goal such as “In the open calculator, click 7, plus, 5 and equals, then tell me the result.” Send normally. The planner can choose an enabled action, ask to see the screen, or launch a target and continue visually after success. A plain reply can trigger one extra planning call within the same budget. Tap **Computer** to request vision directly.
 3. Select a model that accepts image input with your current provider and key. This model ID is remembered separately. The normal chat model test checks tool calls only. Close sensitive content and notifications before tapping **Start**. On Linux, check **Always allow this phone** before choosing **Allow** to remember desktop and private page access. You can also change **Approvals** > **Computer** for that phone. Turning it off ends active Computer control. On Wayland select the intended monitor in the portal.

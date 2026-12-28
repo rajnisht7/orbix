@@ -40,6 +40,10 @@ final class DesktopRequest {
     }
 
     static JSONObject tryPlan(String text, String route, JSONObject catalog, int provider) throws Exception {
+        if (provider != 0) {
+            JSONObject screen = ScreenGoal.route(text, route, catalog);
+            if (screen != null) return screen;
+        }
         try {
             return plan(text, route, catalog);
         } catch (IllegalArgumentException | JSONException error) {

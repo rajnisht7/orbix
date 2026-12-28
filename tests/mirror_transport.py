@@ -22,6 +22,9 @@ async def check_focus(root):
     root.update()
     source = mirror.XScreen(True)
     await source.start()
+    await source.input("move", [83, 57])
+    root.update()
+    assert root.winfo_pointerxy() == (83, 57)
 
     def switch():
         field.focus_force()
