@@ -394,6 +394,9 @@ class Mirror:
                         await source.pointer.close()
                         source.pointer = None
 
+            if self.extended and source.control and independent:
+                await source.connect_panel(self.audio_output)
+
         setup = asyncio.create_task(prepare())
         closed = asyncio.create_task(reader.read(1))
         try:

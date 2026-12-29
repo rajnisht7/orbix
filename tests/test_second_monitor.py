@@ -270,17 +270,15 @@ class NativePanel(TestCase):
         resume = asyncio.Event()
         finished = asyncio.Event()
 
-        async def call(msg):
-            msg._marshall()
-            events.append((msg.member, msg.body[2:]))
-            if msg.member == "NotifyTouchDown":
+        async def send(op, point):
+            events.append((op, point))
+            if op == "press":
                 started.set()
                 await resume.wait()
-            if msg.member == "NotifyTouchUp":
+            if op == "release":
                 finished.set()
-            return SimpleNamespace(message_type=MessageType.METHOD_RETURN)
 
-        display.bus.call = call
+        display.panel = SimpleNamespace(send=send)
         live = mirror.Live(display, None)
         delivery = asyncio.create_task(live.deliver_touch())
         try:
@@ -302,9 +300,9 @@ class NativePanel(TestCase):
                     resume.set()
                     await finished.wait()
                     self.assertEqual(events, [
-                        ("NotifyTouchDown", [44, 0, i % w, i % h]),
-                        ("NotifyTouchMotion", [44, 0, x, y]),
-                        ("NotifyTouchUp", [0])])
+                        ("press", [i % w, i % h]),
+                        ("move", [x, y]),
+                        ("release", None)])
         finally:
             delivery.cancel()
             await asyncio.gather(delivery, return_exceptions=True)
@@ -317,6 +315,7 @@ class NativePanel(TestCase):
         display.independent = True
         display.bus = Mock(connected=True)
         display.node = 19
+        panel = display.panel = Mock(send=AsyncMock())
         display.notify = AsyncMock()
         for op in ("tap", "right", "down", "move", "window"):
             with self.assertRaises(ValueError):
@@ -326,5 +325,34 @@ class NativePanel(TestCase):
         with self.assertRaises(ValueError):
             await display.input("press", [2, 4])
         await display.close()
-        self.assertEqual([c.args for c in display.notify.await_args_list],
-                         [("TouchDown", "uudd", 19, 0, 55., 28.), ("TouchUp", "u", 0)])
+        panel.close.assert_called_once()
+        panel.send.assert_awaited_once_with("press", [55, 28])
+        display.notify.assert_not_called()
+
+
+class PanelRouting(TestCase):
+    def test_scaled_layouts_and_ambiguous_outputs(self):
+        from panel_input import target, translate
+        for i in range(2052):
+            w, h = 800 + i % 711, 520 + i % 457
+            pc = (0, 0, 1920, 1080)
+            bounds = (1920, i % 306, w, h)
+            outputs = [(b"pc", pc), (b"phone", bounds)]
+            region = target(outputs, b"phone")
+            self.assertEqual(translate(region, (960, 540), (959, 539)),
+                             (1920 + w - 1, bounds[1] + h - 1))
+            self.assertEqual(translate(region, (960, 540), (0, 0)), bounds[:2])
+            for extra in ([(b"phone", bounds)], [(b"clone", bounds)]):
+                with self.assertRaises(RuntimeError):
+                    target(outputs + extra, b"phone")
+            with self.assertRaises(RuntimeError):
+                target(outputs[:1], b"phone")
+
+    def test_inconsistent_stream(self):
+        panel = portal.Portal(True, "light")
+        panel.independent = True
+        panel.mapping = "Virtual-1"
+        panel.call = AsyncMock()
+        with self.assertRaises(RuntimeError):
+            asyncio.run(panel.connect_panel("Virtual-2"))
+        panel.call.assert_not_called()

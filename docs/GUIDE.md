@@ -48,6 +48,8 @@ The webcam outputs 640 x 480 at up to 30 FPS. Portrait images have side borders.
 
 Update both apps. Use a Wayland desktop with a ScreenCast portal that offers virtual displays, an embedded cursor and stream dimensions. See the [Mirror dependencies](#mirror) below. Touch also needs the RemoteDesktop portal. X11 and portals limited to existing windows or screens cannot create this display.
 
+Independent touch needs libei (CachyOS or Arch: `sudo pacman -S --needed libei`, Debian: `sudo apt install libei1`) and a portal supporting ConnectToEIS. Orbix matches the virtual stream with its input region and accounts for the display offset and scale. If the region is missing or ambiguous, independent input stops. Reconnect after changing the screen layout. For display only, clear Request touch control.
+
 1. Connect the phone and stop any active Mirror or Computer session. Open **A/V** and tap **Second monitor**.
 2. Choose a profile. **Independent touch** is on by default with **Request touch control**. Leave it on to keep the mouse on its current display. Clear touch for a read-only display. Tap **Extend**.
 3. Choose **Allow touch** or **View only** on Linux when prompted. For saved approvals, enable **Allow mirror and display input** for touch. Grant touchscreen access in independent mode or pointer access in shared mode. Select a virtual output if the system shows a picker. Orbix cancels if it cannot verify a single virtual display. It never substitutes an existing screen.
@@ -434,6 +436,6 @@ Updated peers negotiate 10 ms audio blocks. Linux caps unacknowledged blocks and
 
 ### Checking independent touch
 
-Run `scripts/check.sh` and `tests/robolectric/run.sh` in the CI environment. The panel probe uses real loopback TLS, simulated touch events and small synthetic JPEGs. It excludes actual display and Wi-Fi latency.
+Run `scripts/check.sh` and `tests/robolectric/run.sh` in the CI environment. Install libeis1 on Debian for the simulator. The panel probe uses real loopback TLS, libei and libeis with a simulated two-output desktop and small synthetic JPEGs. It excludes actual display and Wi-Fi latency.
 
 For a hardware check, park the mouse over a laptop target. Swipe a scrollable Wayland app on the phone, then move the mouse slightly and verify its position. Repeat with the pointer parked on the virtual display. Test both screen orientations and fractional scaling. Check that release, switching apps and closing the viewer end the contact. Try Light if the network cannot keep up with Smooth.

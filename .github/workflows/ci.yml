@@ -20,7 +20,7 @@ jobs:
       - name: Install build and test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus-daemon libglib2.0-bin python3-venv python3-tk python3-dev build-essential xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good pulseaudio pulseaudio-utils
+          sudo apt-get install -y dbus-daemon libglib2.0-bin python3-venv python3-tk python3-dev build-essential xvfb xauth xclip libxtst6 libei1 libeis1 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good pulseaudio pulseaudio-utils
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

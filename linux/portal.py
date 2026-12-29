@@ -69,6 +69,7 @@ class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
         self.independent = False
+        self.panel = self.mapping = None
         self.held = False
         self.rate = 0
         self.next_send = 0
@@ -158,6 +159,7 @@ class Portal:
         streams = values["streams"].value
         if self.profile:
             self.node, self.size = virtual_stream(streams)
+            self.mapping = getattr(streams[0][1].get("mapping_id"), "value", None)
             width, height, self.rate, quality = encoding(self.size, self.profile)
             filters = video_filters(width, height, quality)
         else:
@@ -201,10 +203,23 @@ class Portal:
     async def notify(self, kind, signature, *args):
         await self.call(REMOTE, "Notify" + kind, "oa{sv}" + signature, [self.session, {}, *args])
 
+    async def connect_panel(self, output):
+        from panel_input import PanelInput, UNAVAILABLE
+        if not self.independent or not self.control or not self.profile:
+            raise RuntimeError(UNAVAILABLE)
+        if self.mapping and output and self.mapping != output:
+            raise RuntimeError(UNAVAILABLE)
+        name = self.mapping or output
+        if not isinstance(name, str) or not name or "\x00" in name:
+            raise RuntimeError(UNAVAILABLE)
+        self.panel = PanelInput(name, self.size)
+        response = await self.call(REMOTE, "ConnectToEIS", "oa{sv}", [self.session, {}])
+        await self.panel.connect(response.unix_fds[response.body[0]])
+
     async def release(self):
         if self.held:
             if self.independent:
-                await self.notify("TouchUp", "u", 0)
+                await self.panel.send("release", None)
             else:
                 await self.notify("PointerButton", "iu", 272, 0)
             self.held = False
@@ -219,9 +234,8 @@ class Portal:
                 raise ValueError("Invalid touchscreen input")
             if self.held != (op == "move"):
                 raise ValueError("Invalid contact sequence")
+            await self.panel.send(op, point)
             self.held = True
-            await self.notify("TouchDown" if op == "press" else "TouchMotion",
-                              "uudd", self.node, 0, *map(float, point))
             return
         if self.held and op != "move":
             await self.release()
@@ -297,6 +311,10 @@ class Portal:
                     await self.notify(kind, "iu", key, 0)
 
     async def close(self):
+        if self.panel:
+            self.panel.close()
+            self.panel = None
+            self.held = False
         with contextlib.suppress(Exception):
             await self.release()
         if self.pointer:
