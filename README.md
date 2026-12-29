@@ -14,7 +14,7 @@ Use your phone as a touchpad, switch windows, share a screenshot or ask Orbix to
 
 [Install](#install) · [Pair](#pair-your-phone) · [User guide](docs/GUIDE.md) · [Build and test](CONTRIBUTING.md) · [Publish a release](docs/RELEASING.md)
 
-Save a [routine](docs/GUIDE.md#routines) for one tap or a daily schedule. The opt-in [notification bridge](docs/GUIDE.md#notification-bridge) shows selected phone alerts on Linux and forwards new Plasma alerts to Android. Replies depend on app support. Replying to desktop notifications requires the optional Plasma widget.
+Save a [routine](docs/GUIDE.md#routines) for one tap or a daily schedule. The opt-in [notification bridge](docs/GUIDE.md#notification-bridge) sends new KDE Plasma alerts to the Android bell inbox. Supported replies and actions need the optional Plasma widget. Orbix does not read phone notifications.
 
 ## Install
 

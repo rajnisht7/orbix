@@ -109,53 +109,22 @@ class NotificationWindow:
         self.bridge = host.notifications
         self.win = win = tk.Toplevel(parent, bg=BG, padx=18, pady=16)
         win.title("Orbix · Notifications")
-        win.geometry("560x510")
+        win.geometry("510x240")
         label(win, host.devices[owner], 16, bold=True).pack(fill="x")
         row = tk.Frame(win, bg=BG)
         row.pack(fill="x", pady=8)
-        label(row, "Share alerts with this phone for this Linux session").pack(side="left")
+        label(row, "Send laptop alerts to this phone for this session").pack(side="left")
         self.switch = Switch(row, self.toggle)
         self.switch.pack(side="right")
-        label(win, "Phone apps you select can share messages here. Desktop alerts can contain sensitive text.",
+        label(win, "Laptop alerts can contain sensitive text. Use the bell in Orbix on Android. The Plasma widget enables supported actions and replies.",
               10, MUTED, wraplength=490, justify="left").pack(fill="x")
         self.state = label(win, "", 10, MINT, wraplength=490, justify="left")
         self.state.pack(fill="x", pady=8)
-        self.box = tk.Listbox(win, bg=PANEL, fg=INK, selectbackground=DIM, selectforeground=MINT,
-                              bd=0, highlightthickness=0, exportselection=False)
-        self.box.pack(fill="both", expand=True)
-        self.box.bind("<<ListboxSelect>>", lambda event: self.select())
-        self.detail = label(win, "", 11, wraplength=490, justify="left")
-        self.detail.pack(fill="x", pady=8)
-        self.entry = tk.Entry(win, bg=TILE, fg=INK, insertbackground=INK)
-        self.entry.pack(fill="x", ipady=6)
-        self.send = button(win, "Send reply", self.reply)
-        self.send.pack(anchor="e", pady=6)
-        self.items, self.current = {}, None
         self.refresh()
 
     def toggle(self):
         if self.owner in self.host.devices:
             self.bridge.enable(self.owner, self.owner not in self.bridge.enabled)
-
-    def select(self):
-        indices = self.box.curselection()
-        key = list(self.items)[indices[0]] if indices else None
-        if self.current != key:
-            self.entry.delete(0, "end")
-        self.current = key
-        item = self.items.get(key)
-        self.send.configure(state="normal" if item and item[3] else "disabled")
-        self.detail.configure(text=(item[1] + "\n" + item[2]) if item else "Choose a notification")
-
-    def reply(self):
-        channel = self.bridge.sessions.get(self.owner)
-        if channel:
-            try:
-                channel.reply(self.current, self.entry.get())
-                self.entry.delete(0, "end")
-                self.send.configure(state="disabled")
-            except ValueError as exc:
-                self.state.configure(text=str(exc))
 
     def refresh(self):
         if self.owner not in self.host.devices:
@@ -164,18 +133,9 @@ class NotificationWindow:
         enabled = self.owner in self.bridge.enabled
         self.switch.set(enabled)
         channel = self.bridge.sessions.get(self.owner)
-        status = channel.status if channel else "Start the bridge on your phone"
+        status = "Connected" if channel else "Start the bridge on your phone"
         widget = " · Reply widget online" if self.bridge.widget() else ""
         self.state.configure(text=(status + "\n" + self.bridge.source + widget) if enabled else "Off")
-        items = dict(reversed(list(channel.phone.items()))) if channel else {}
-        if items != self.items:
-            self.items = items
-            self.box.delete(0, "end")
-            for i, (key, item) in enumerate(items.items()):
-                self.box.insert("end", item[0] + " · " + item[1])
-                if key == self.current:
-                    self.box.selection_set(i)
-            self.select()
         self.win.after(350, self.refresh)
 
 

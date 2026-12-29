@@ -32,16 +32,31 @@ public final class NotificationRelay extends Service {
             current.disconnect();
         } else stop(current);
     }
-    private Set<String> packages;
+    static final String OPEN = "dev.deskpilot.remote.LAPTOP_ALERTS";
+    static AlertsPanel visible;
+    boolean unread;
+    private final Map<String, Long> deadlines = new HashMap<>();
+
+    static void showOn(AlertsPanel panel) {
+        visible = panel;
+        if (current != null) current.manager.cancel(72);
+        panel.refresh();
+    }
+
+    private static void changed() {
+        if (visible != null) visible.refresh();
+    }
+
+    void read() {
+        unread = false;
+        manager.cancel(72);
+    }
+
     private NotificationManager manager;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
-    static boolean allowed(String pkg) {
-        return current != null && current.outgoing != null && current.packages.contains(pkg);
-    }
-
-    static boolean offer(String packet) {
+    private static boolean offer(String packet) {
         if (current == null || current.outgoing == null) return false;
         if (current.outgoing.offer(packet)) return true;
         current.disconnect();
@@ -56,10 +71,14 @@ public final class NotificationRelay extends Service {
         app.stopService(new Intent(app, NotificationRelay.class));
     }
 
-    static void start(Activity app, String host, Set<String> apps) {
-        Intent i = new Intent(app, NotificationRelay.class).putExtra("host", host)
-                .putStringArrayListExtra("packages", new ArrayList<>(apps));
-        app.startForegroundService(i);
+    static void start(Activity app, String host) {
+        app.startForegroundService(new Intent(app, NotificationRelay.class).putExtra("host", host));
+    }
+
+    private PendingIntent openInbox() {
+        Intent open = new Intent(this, Remote.class).setAction(OPEN)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(this, 72, open, PendingIntent.FLAG_IMMUTABLE);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -71,16 +90,17 @@ public final class NotificationRelay extends Service {
         }
         manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Laptop notifications", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel("orbix-listening", "Connection", NotificationManager.IMPORTANCE_LOW));
         PendingIntent stop = PendingIntent.getService(this, 0, new Intent(this, NotificationRelay.class)
                 .setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
-        startForeground(71, new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("Orbix notification bridge").setOngoing(true)
+        startForeground(71, new Notification.Builder(this, "orbix-listening").setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("Listening for laptop notifications").setContentIntent(openInbox()).setOnlyAlertOnce(true).setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build());
         if (worker != null) return START_NOT_STICKY;
         address = intent.getStringExtra("host");
-        packages = new HashSet<>(intent.getStringArrayListExtra("packages"));
         current = this;
         status = "Connecting";
+        changed();
         worker = new Thread(this::connect, "Orbix notifications");
         worker.start();
         return START_NOT_STICKY;
@@ -89,13 +109,15 @@ public final class NotificationRelay extends Service {
     private void disconnect() {
         outgoing = null;
         if (connection != null) connection.shutdown();
-        if (PhoneAlerts.listener != null) PhoneAlerts.listener.clearSession();
         clear();
     }
 
     private void clear() {
-        for (String id : inbox.keySet()) manager.cancel(id, 72);
         inbox.clear();
+        deadlines.clear();
+        main.removeCallbacks(expire);
+        read();
+        changed();
     }
 
     @Override public void onDestroy() {
@@ -105,6 +127,7 @@ public final class NotificationRelay extends Service {
             disconnect();
             current = null;
             status = "Off";
+            changed();
         }
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -134,7 +157,7 @@ public final class NotificationRelay extends Service {
                     if (current != this || connection != link || stopped) return;
                     status = "Connected";
                     outgoing = queue;
-                    if (PhoneAlerts.listener != null) PhoneAlerts.listener.refresh();
+                    changed();
                 });
                 Thread sender = new Thread(() -> {
                     try {
@@ -168,8 +191,8 @@ public final class NotificationRelay extends Service {
             }
             main.post(() -> {
                 if (current == this && connection == link) {
-                    disconnect();
                     status = "Reconnecting";
+                    disconnect();
                 }
             });
             try { Thread.sleep(1000L * backoff); } catch (InterruptedException done) { return; }
@@ -183,62 +206,86 @@ public final class NotificationRelay extends Service {
         return rows;
     }
 
-    boolean respond(String id, CharSequence answer) {
-        if (current != this || stopped || getSystemService(KeyguardManager.class).isDeviceLocked()) return false;
-        JSONObject row = inbox.get(id);
-        if (row == null || !row.optBoolean("reply") || answer == null || answer.length() > 500
-                || answer.toString().trim().isEmpty()) return false;
-        if (!offer("{\"op\":\"reply\",\"id\":" + JSONObject.quote(id)
-                + ",\"text\":" + JSONObject.quote(answer.toString()) + "}")) return false;
-        inbox.remove(id);
-        manager.cancel(id, 72);
-        return true;
+    private final Runnable expire = this::expireActions;
+
+    private void expireActions() {
+        main.removeCallbacks(expire);
+        long now = SystemClock.elapsedRealtime();
+        deadlines.values().removeIf(at -> at <= now);
+        if (!deadlines.isEmpty())
+            main.postDelayed(expire, Math.max(1, Collections.min(deadlines.values()) - now));
+        changed();
     }
 
-    private void receive(JSONObject packet) {
-        String id = packet.optString("id");
-        switch (packet.optString("op")) {
-            case "reply":
-                if (!id.matches("[a-f0-9]{32}")) break;
-                boolean ok = PhoneAlerts.listener != null && PhoneAlerts.listener.reply(id, packet.optString("text"));
-                offer("{\"op\":\"result\",\"id\":\"" + id + "\",\"ok\":" + ok + "}");
-                break;
-            case "result":
-                Toast.makeText(this, packet.optBoolean("ok") ? "Reply handed to Plasma" : "Reply not confirmed", Toast.LENGTH_LONG).show();
-                break;
-            case "clear": clear(); break;
-            case "remove": inbox.remove(id); manager.cancel(id, 72); break;
-            case "post":
-                if (!id.matches("[a-f0-9]{32}") || inbox.size() >= 40) break;
-                inbox.put(id, packet);
-                main.postDelayed(() -> inbox.remove(id), 600000);
-                String body = packet.optString("title") + "\n" + packet.optString("body");
-                Notification.Builder b = new Notification.Builder(this, CHANNEL)
-                        .setSmallIcon(android.R.drawable.stat_notify_chat)
-                        .setContentTitle("Laptop · " + packet.optString("app"))
-                        .setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
-                        .setVisibility(Notification.VISIBILITY_SECRET).setTimeoutAfter(600000);
-                if (packet.optBoolean("reply")) {
-                    Intent i = new Intent(this, Reply.class).setAction(id);
-                    int flags = PendingIntent.FLAG_ONE_SHOT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                    Notification.Action.Builder action = new Notification.Action.Builder(null, "Reply",
-                            PendingIntent.getBroadcast(this, 0, i, flags))
-                            .addRemoteInput(new RemoteInput.Builder("reply").setLabel("Reply on laptop").build());
-                    if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true);
-                    b.addAction(action.build());
-                }
-                manager.notify(id, 72, b.build());
-                break;
+    boolean contains(String id) { return inbox.containsKey(id); }
+
+    boolean active(String id) {
+        Long until = deadlines.get(id);
+        return current == this && !stopped && until != null && until > SystemClock.elapsedRealtime();
+    }
+
+    void dismiss(String id) {
+        deadlines.remove(id);
+        inbox.remove(id);
+        if (inbox.isEmpty()) read();
+        changed();
+    }
+
+    boolean send(String id, String action, String text) {
+        JSONObject row = inbox.get(id);
+        if (row == null || !active(id) || getSystemService(KeyguardManager.class).isDeviceLocked()) return false;
+        try {
+            JSONObject packet = new JSONObject().put("id", id);
+            if (action.isEmpty()) {
+                if (!row.optBoolean("reply") || text.trim().isEmpty() || text.length() > 500) return false;
+                packet.put("op", "reply").put("text", text);
+            } else {
+                JSONObject actions = row.optJSONObject("actions");
+                if (actions == null || !actions.has(action)) return false;
+                packet.put("op", "action").put("action", action);
+            }
+            if (!offer(packet.toString())) return false;
+            dismiss(id);
+            return true;
+        } catch (JSONException invalid) {
+            return false;
         }
     }
 
-    public static final class Reply extends BroadcastReceiver {
-        @Override public void onReceive(Context context, Intent intent) {
-            if (current == null || context.getSystemService(KeyguardManager.class).isDeviceLocked()) return;
-            String id = intent.getAction();
-            Bundle data = RemoteInput.getResultsFromIntent(intent);
-            CharSequence answer = data == null ? null : data.getCharSequence("reply");
-            current.respond(id, answer);
+    void receive(JSONObject packet) {
+        String id = packet.optString("id");
+        switch (packet.optString("op")) {
+            case "result":
+                if (visible != null)
+                    Toast.makeText(this, packet.optBoolean("ok") ? "Sent to Plasma" : "Action not confirmed", Toast.LENGTH_LONG).show();
+                break;
+            case "clear":
+                clear();
+                break;
+            case "remove":
+                deadlines.remove(id);
+                changed();
+                break;
+            case "post":
+                if (!id.matches("[a-f0-9]{32}") || inbox.containsKey(id)) return;
+                if (inbox.size() >= 40) {
+                    String oldest = inbox.keySet().iterator().next();
+                    inbox.remove(oldest);
+                    deadlines.remove(oldest);
+                }
+                inbox.put(id, packet);
+                deadlines.put(id, SystemClock.elapsedRealtime() + 600000);
+                unread = true;
+                expireActions();
+                if (visible == null && manager.areNotificationsEnabled()) {
+                    Notification alert = new Notification.Builder(this, CHANNEL)
+                            .setSmallIcon(android.R.drawable.stat_notify_chat)
+                            .setContentTitle("Orbix").setContentText("You have a new notification")
+                            .setContentIntent(openInbox()).setAutoCancel(true)
+                            .setVisibility(Notification.VISIBILITY_PRIVATE).build();
+                    manager.notify(72, alert);
+                }
+                break;
         }
     }
 }

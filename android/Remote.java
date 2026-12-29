@@ -16,6 +16,7 @@ public final class Remote extends Activity implements Link.Listener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private Link link;
+    private AlertsPanel alerts;
     private int connectionEpoch;
     private boolean rediscovered;
     private LinearLayout page, controls;
@@ -185,7 +186,7 @@ public final class Remote extends Activity implements Link.Listener {
                     if (agent.isEnabled()) automation.routines.show();
                     else toast("Reconnect to manage routines");
                 }
-                else if (which == 3) AlertsPanel.show(this);
+                else if (which == 3) alerts.show();
                 else new AlertDialog.Builder(this).setTitle("Forget this laptop?")
                     .setMessage("Local chats and the saved provider key will be removed. You will need a new pairing code to connect again.")
                     .setNegativeButton("Cancel", null)
@@ -232,9 +233,7 @@ public final class Remote extends Activity implements Link.Listener {
         controls.setOrientation(LinearLayout.VERTICAL);
         page.addView(controls);
         LinearLayout brand = line(controls, 60);
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(getResources().getIdentifier("icon", "drawable", getPackageName()));
-        brand.addView(mark, dp(44), dp(44));
+        alerts = new AlertsPanel(this, brand);
         LinearLayout identity = new LinearLayout(this);
         identity.setGravity(Gravity.CENTER_VERTICAL);
         identity.setOrientation(LinearLayout.VERTICAL);
@@ -591,6 +590,7 @@ public final class Remote extends Activity implements Link.Listener {
 
     protected void onResume() {
         super.onResume();
+        alerts.refresh();
         automation.foreground(true);
         clips.resume();
     }
@@ -717,6 +717,12 @@ public final class Remote extends Activity implements Link.Listener {
 
     public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        if (code == 730) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+                alerts.permissionGranted();
+            else toast("Allow Orbix notifications to receive laptop alerts");
+            return;
+        }
         if (code == Streams.REQUEST) {
             streams.permission(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
             return;
@@ -746,12 +752,30 @@ public final class Remote extends Activity implements Link.Listener {
         } else super.onBackPressed();
     }
 
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        if (NotificationRelay.OPEN.equals(intent.getAction())) {
+            setIntent(intent);
+            if (NotificationRelay.visible == alerts) openAlerts();
+        }
+    }
+
+    private void openAlerts() {
+        if (NotificationRelay.OPEN.equals(getIntent().getAction())) {
+            setIntent(new android.content.Intent(this, Remote.class));
+            alerts.show();
+        }
+    }
+
     protected void onStart() {
         super.onStart();
+        NotificationRelay.showOn(alerts);
+        openAlerts();
         reconnect();
     }
 
     protected void onStop() {
+        if (NotificationRelay.visible == alerts) NotificationRelay.visible = null;
         disconnect();
         if (scanning) scanned(null);
         super.onStop();

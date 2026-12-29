@@ -32,10 +32,7 @@ def token():
 class Session:
     def __init__(self, writer):
         self.writer = writer
-        self.phone = {}
         self.desktop = {}
-        self.pending = set()
-        self.status = "Connected"
 
     def emit(self, **packet):
         if self.writer.is_closing():
@@ -44,38 +41,6 @@ class Session:
             self.writer.close()
             return
         self.writer.write(json.dumps(packet, ensure_ascii=False).encode() + b"\n")
-
-    def post(self, msg):
-        key = msg.get("id")
-        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
-            raise ValueError("Invalid notification ID")
-        op = msg.get("op")
-        if op == "remove":
-            self.phone.pop(key, None)
-        elif op == "result" and key in self.pending:
-            self.pending.remove(key)
-            self.status = "Reply handed to phone app" if msg.get("ok") is True else "Reply unavailable or expired"
-        elif op == "post":
-            title, body = text(msg.get("title"), 120), text(msg.get("body"), 480)
-            if sensitive(title, body) or not (title or body):
-                return
-            self.phone[key] = (text(msg.get("app"), 60), title, body, msg.get("reply") is True)
-            if len(self.phone) > LIMIT:
-                del self.phone[next(iter(self.phone))]
-        else:
-            raise ValueError("Unknown notification operation")
-
-    def reply(self, key, message):
-        row = self.phone.get(key)
-        if not row or not row[3] or not message.strip() or len(message) > 500 or self.writer.is_closing():
-            raise ValueError("Reply unavailable. Use 1 to 500 characters.")
-        self.phone[key] = (*row[:3], False)
-        if len(self.pending) >= LIMIT:
-            self.writer.close()
-            raise ValueError("Too many replies awaiting confirmation")
-        self.pending.add(key)
-        self.status = "Waiting for phone"
-        self.emit(op="reply", id=key, text=message)
 
 
 class Bridge:
@@ -105,7 +70,6 @@ class Bridge:
     def drop(self, owner, session):
         if self.sessions.get(owner) is session:
             del self.sessions[owner]
-        session.phone.clear()
         session.desktop.clear()
         for pending in (self.queue, self.sent):
             for key, item in list(pending.items()):
@@ -148,23 +112,44 @@ class Bridge:
                        for key in ("x-kde-private", "x-kde-sensitive", "sensitive"))):
             return
         can_reply = "inline-reply" in actions[::2] and self.widget()
+        buttons = {}
+        if self.widget():
+            for name, label in zip(actions[::2], actions[1::2]):
+                if (not name or len(name) > 100 or not name.isprintable()
+                        or name in ("inline-reply", "settings", "configure")):
+                    continue
+                label = "Open on laptop" if name == "default" else text(label, 60)
+                if label:
+                    buttons[name] = label
+                if len(buttons) == 8:
+                    break
         for session in self.sessions.values():
             if len(session.desktop) >= LIMIT:
                 old = next(iter(session.desktop))
                 del session.desktop[old]
                 session.emit(op="remove", id=old)
             key = token()
-            session.desktop[key] = (number, title, can_reply, time.monotonic())
-            session.emit(op="post", id=key, app=text(app, 60), title=title, body=content, reply=can_reply)
+            session.desktop[key] = (number, title, can_reply, time.monotonic(), buttons)
+            session.emit(op="post", id=key, app=text(app, 60), title=title, body=content, reply=can_reply, actions=buttons)
 
-    def answer(self, session, key, message):
+    def answer(self, session, key, message=None, *, action=None):
         item = session.desktop.get(key) if isinstance(key, str) else None
-        if (not self.widget() or not item or not item[2] or time.monotonic() - item[3] > 600
-                or not isinstance(message, str) or not message.strip() or len(message) > 500):
+        if not self.widget() or not item or time.monotonic() - item[3] > 600:
+            session.emit(op="result", ok=False)
+            return
+        job = dict(number=item[0], title=item[1], id=key)
+        if action is not None:
+            if not isinstance(action, str) or action not in item[4]:
+                session.emit(op="result", ok=False)
+                return
+            job["action"] = action
+        elif item[2] and isinstance(message, str) and message.strip() and len(message) <= 500:
+            job["text"] = message
+        else:
             session.emit(op="result", ok=False)
             return
         self.remove(item[0])
-        self.queue[key] = (session, dict(number=item[0], title=item[1], text=message, id=key), time.monotonic())
+        self.queue[key] = (session, job, time.monotonic())
 
     def poll(self, ack, ok):
         self.last_poll = time.monotonic()
@@ -201,8 +186,11 @@ class Bridge:
                     session.emit(op="pong")
                 elif msg.get("op") == "reply":
                     self.answer(session, msg.get("id"), msg.get("text"))
+                elif msg.get("op") == "action":
+                    self.answer(session, msg.get("id"), action=msg.get("action", ""))
                 else:
-                    session.post(msg)
+                    await send(writer, dict(op="denied"))
+                    return
                 await writer.drain()
         finally:
             self.drop(owner, session)
@@ -224,7 +212,7 @@ class Bridge:
             else:
                 return
             return Message.new_method_return(msg)
-        if msg.interface == BRIDGE and msg.path == "/Bridge" and msg.member == "Poll" and msg.signature == "sb":
+        if msg.interface == BRIDGE and msg.path == "/Bridge" and msg.member == "PollActions" and msg.signature == "sb":
             self.expire()
             return Message.new_method_return(msg, "s", [self.poll(*msg.body)])
 

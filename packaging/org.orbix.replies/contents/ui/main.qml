@@ -58,10 +58,22 @@ PlasmoidItem {
             if (feed.data(index, NM.Notifications.IdRole) !== job.number)
                 continue
             const title = String(feed.data(index, NM.Notifications.SummaryRole))
-            if (title.trim().replace(/\s+/g, " ").slice(0, 120) !== job.title
-                    || !feed.data(index, NM.Notifications.HasReplyActionRole))
+            if (title.trim().replace(/\s+/g, " ").slice(0, 120) !== job.title)
                 return false
-            feed.reply(index, job.text, NM.Notifications.None)
+            if (job.action === "default") {
+                if (!feed.data(index, NM.Notifications.HasDefaultActionRole))
+                    return false
+                feed.invokeDefaultAction(index, NM.Notifications.None)
+            } else if (job.action) {
+                const names = feed.data(index, NM.Notifications.ActionNamesRole)
+                if (!names || names.indexOf(job.action) < 0)
+                    return false
+                feed.invokeAction(index, job.action, NM.Notifications.None)
+            } else {
+                if (!feed.data(index, NM.Notifications.HasReplyActionRole))
+                    return false
+                feed.reply(index, job.text, NM.Notifications.None)
+            }
             return true
         }
         return false
@@ -76,7 +88,7 @@ PlasmoidItem {
             root.busy = true
             DBus.SessionBus.asyncCall({
                 service: root.service, path: "/Bridge",
-                iface: "org.orbix.NotificationBridge", member: "Poll",
+                iface: "org.orbix.NotificationBridge", member: "PollActions",
                 signature: "sb", arguments: [root.ack, root.accepted]
             }, result => {
                 try {

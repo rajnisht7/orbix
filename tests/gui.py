@@ -98,17 +98,11 @@ async def dashboard(folder):
     from orbix import NotificationWindow
     view = NotificationWindow(window, host, "abcdef")
     channel = host.notifications.sessions["abcdef"] = Session(Writer())
-    channel.post(dict(op="post", id="a"*32, title="Team", body="Hello", app="Chat", reply=True))
+    host.notifications.enabled.add("abcdef")
     view.refresh()
-    view.box.selection_set(0)
-    view.select()
-    view.entry.insert(0, "Ready")
-    view.send.invoke()
-    view.send.invoke()
-    assert channel.writer.data == [dict(op="reply", id="a"*32, text="Ready")]
-    channel.post(dict(op="remove", id="a"*32))
-    view.refresh()
-    assert not view.current
+    assert "Connected" in view.state.cget("text")
+    assert not any(isinstance(child, (tk.Entry, tk.Listbox)) for child in children(view.win))
+    assert not channel.writer.data
     host.notifications.close()
     view.win.destroy()
     ui.policy_tab.invoke()

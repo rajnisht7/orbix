@@ -84,10 +84,10 @@ Each phone can save 32 routines of up to ten steps. Private windows and direct l
 ## Notification bridge
 
 1. Select your paired phone in Orbix on Linux. Open **Notifications** and enable sharing for this session. Desktop approval presets do not grant this access.
-2. On Android open **Device → Notifications**. Grant notification posting permission. To share phone messages, open **Allow phone notifications** and grant Orbix notification access in Android settings. Return and reopen the panel. Select apps that have posted alerts. Leave all unchecked to receive laptop alerts only.
-3. Tap **Start bridge**. The Linux inbox shows active and new alerts from selected phone apps. Select a message to reply. Android apps must provide a usable free-text notification action. Some conversations, group summaries, locked actions and hidden notifications cannot be answered.
-4. New KDE Plasma notifications appear in the Android notification shade and the Orbix panel. Other Linux desktops can still receive phone alerts. Desktop replies require the optional Plasma 6 widget below and an app that supports inline replies.
-5. Stop from Android's ongoing notification, the Android panel or the Linux switch. Restarting Linux Orbix resets sharing. If Android loses listener access, restore it in settings. Reopen the panel to refresh the app list.
+2. Tap the bell at the top left of Orbix on Android, then **Start**. Allow Orbix to post notifications if prompted. This does not grant access to other phone notifications.
+3. While Orbix is visible, a red dot marks unread alerts. Opening the bell clears the dot. The open inbox updates directly. While Orbix is in the background, Android shows one generic alert. Tap it to open the same inbox.
+4. Tap a message for details. **Remove locally** removes only the phone copy. With the widget connected, eligible alerts also offer a reply field or supported action buttons. Confirm desktop actions before sending. Closed alerts remain readable with actions disabled.
+5. Stop from the inbox, ongoing Android connection notification or Linux switch. Disconnecting clears the inbox. Background delivery needs the running Android service and a connected KDE Plasma desktop. After a force stop or reboot, start listening again. There is no offline backlog.
 
 ### Optional Plasma replies
 
@@ -97,9 +97,9 @@ Use a Plasma 6 desktop with the workspace D-Bus and notification manager QML mod
 kpackagetool6 -t Plasma/Applet -i /usr/share/orbix/org.orbix.replies
 ```
 
-For source builds substitute the absolute path to `packaging/org.orbix.replies`. The portable archive includes `org.orbix.replies` at its root. Add **Orbix Replies** to your desktop and click **Connect Orbix Replies** after enabling sharing. Wait for **Reply widget online** in the Linux inbox. Only new alerts with a live reply action offer **Reply**. Reconnect the widget after restarting Orbix.
+If you installed an earlier widget, use `-u` instead of `-i` and reload the widget. For source builds substitute the absolute path to `packaging/org.orbix.replies`. The portable archive includes `org.orbix.replies` at its root. Add **Orbix Replies** to your desktop and click **Connect Orbix Replies** after enabling sharing. Wait for **Reply widget online** in the Linux inbox. Only new alerts with a live reply action offer **Reply**. Reconnect the widget after restarting Orbix.
 
-The bridge keeps up to 40 entries per direction in memory. Replies are limited to 500 characters. Desktop reply tokens expire after ten minutes. A handoff confirms a request to the app or Plasma. It cannot confirm delivery to a recipient. Check the conversation if an acknowledgement is missing.
+The phone keeps the latest 40 entries in memory. Action availability depends on what the application and Plasma still expose. The bridge shows up to eight named actions, including the default action when available. Replies are limited to 500 characters. Desktop reply tokens expire after ten minutes. A handoff confirms a request to the app or Plasma. It cannot confirm delivery to a recipient. Check the conversation if an acknowledgement is missing.
 
 ## Agent controls and recovery
 

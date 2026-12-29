@@ -42,92 +42,130 @@ public class BridgeTest {
         assertEquals("media_end", Planner.local("when media ends suspend").getString("trigger"));
     }
 
-    @SuppressWarnings("unchecked")
-    @Test public void roundTrip() throws Exception {
-        Application app = RuntimeEnvironment.getApplication();
-        PhoneAlerts listener = Robolectric.buildService(PhoneAlerts.class).create().get();
-        NotificationRelay relay = Robolectric.buildService(NotificationRelay.class).create().get();
-        java.util.concurrent.ArrayBlockingQueue<String> queue = new java.util.concurrent.ArrayBlockingQueue<>(8);
-        set(relay, "packages", java.util.Collections.singleton(app.getPackageName()));
-        set(relay, "outgoing", queue);
-        set(relay, "manager", app.getSystemService(NotificationManager.class));
-        NotificationRelay.current = relay;
-        try {
-            PendingIntent send = PendingIntent.getBroadcast(app, 44, new Intent("test.message")
-                    .setPackage(app.getPackageName()), PendingIntent.FLAG_MUTABLE);
-            Notification.Action reply = new Notification.Action.Builder(null, "Reply", send)
-                    .addRemoteInput(new RemoteInput.Builder("answer").build()).build();
-            java.lang.reflect.Field field = PhoneAlerts.class.getDeclaredField("replies");
-            field.setAccessible(true);
-            ((java.util.Map<String,Notification.Action>)field.get(listener)).put("one", reply);
-            assertTrue(listener.reply("one", "नमस्ते"));
-            assertFalse(listener.reply("one", "again"));
-            Intent sent = Shadows.shadowOf(app).getBroadcastIntents().stream()
-                    .filter(i -> "test.message".equals(i.getAction())).findFirst().get();
-            assertEquals("नमस्ते", RemoteInput.getResultsFromIntent(sent).getString("answer"));
-            String id = "a".repeat(32);
-            JSONObject packet = new JSONObject().put("op", "post").put("id", id)
-                    .put("app", "Desktop").put("title", "Team").put("body", "Ready?").put("reply", true);
-            java.lang.reflect.Method receive = NotificationRelay.class.getDeclaredMethod("receive", JSONObject.class);
-            receive.setAccessible(true);
-            receive.invoke(relay, packet);
-            Notification received = Shadows.shadowOf(app.getSystemService(NotificationManager.class)).getNotification(id, 72);
-            assertEquals(Notification.VISIBILITY_SECRET, received.visibility);
-            Intent response = new Intent().setAction(id);
-            android.os.Bundle values = new android.os.Bundle();
-            values.putCharSequence("reply", "Ready");
-            RemoteInput.addResultsToIntent(received.actions[0].getRemoteInputs(), response, values);
-            NotificationRelay.Reply receiver = new NotificationRelay.Reply();
-            receiver.onReceive(app, response);
-            receiver.onReceive(app, response);
-            assertEquals(1, queue.size());
-            JSONObject answer = new JSONObject(queue.remove());
-            assertEquals("Ready", answer.getString("text"));
-            assertEquals(id, answer.getString("id"));
-        } finally {
-            NotificationRelay.current = null;
-        }
-    }
+    private NotificationRelay relay;
+    private NotificationManager manager;
+    private final java.util.concurrent.ArrayBlockingQueue<String> queue = new java.util.concurrent.ArrayBlockingQueue<>(8);
 
-    private static void set(Object service, String field, Object value) throws Exception {
-        java.lang.reflect.Field member = service.getClass().getDeclaredField(field);
+    private Object field(Object target, String name) throws Exception {
+        java.lang.reflect.Field member = target.getClass().getDeclaredField(name);
         member.setAccessible(true);
-        member.set(service, value);
+        return member.get(target);
     }
 
-    @Test public void onlyFreeTextReplies() {
-        Application app = RuntimeEnvironment.getApplication();
-        Intent intent = new Intent("reply").setPackage(app.getPackageName());
-        for (int i = 0; i < 16; i++) {
-            PendingIntent send = PendingIntent.getBroadcast(app, i, intent,
-                    (i & 1) == 0 ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE);
-            RemoteInput input = new RemoteInput.Builder("answer").setAllowFreeFormInput((i & 2) == 0)
-                    .setChoices(new String[]{"Yes"}).build();
-            Notification.Action action = new Notification.Action.Builder(null, "Reply", send)
-                    .setAuthenticationRequired((i & 4) != 0)
-                    .setSemanticAction((i & 8) == 0 ? Notification.Action.SEMANTIC_ACTION_REPLY
-                            : Notification.Action.SEMANTIC_ACTION_DELETE).addRemoteInput(input).build();
-            Notification n = new Notification.Builder(app, "test").addAction(action).build();
-            assertEquals("flags " + i, i == 0, PhoneAlerts.replyAction(n) != null);
+    @Before public void prepare() throws Exception {
+        manager = RuntimeEnvironment.getApplication().getSystemService(NotificationManager.class);
+        relay = Robolectric.buildService(NotificationRelay.class).create().get();
+        for (String name : new String[]{"manager", "outgoing"}) {
+            java.lang.reflect.Field member = NotificationRelay.class.getDeclaredField(name);
+            member.setAccessible(true);
+            member.set(relay, name.equals("manager") ? manager : queue);
         }
+        NotificationRelay.current = relay;
+        NotificationRelay.visible = null;
     }
 
-    @Test public void privacyAndSchedules() throws Exception {
-        Notification n = new Notification();
+    @After public void cleanup() {
+        NotificationRelay.visible = null;
+        relay.onDestroy();
+        manager.cancelAll();
+    }
+
+    private JSONObject message(int i) throws Exception {
+        return new JSONObject().put("op", "post").put("app", "Chat").put("id", String.format(java.util.Locale.ROOT,"%032x", i))
+                .put("title", "Private title").put("body", "Sensitive text").put("reply", true)
+                .put("actions", new JSONObject().put("done", "Done"));
+    }
+
+    @Test public void backgroundTapAndForegroundDot() throws Exception {
+        relay.receive(message(1));
+        Notification n = Shadows.shadowOf(manager).getNotification(72);
+        assertEquals("You have a new notification", n.extras.getString(Notification.EXTRA_TEXT));
+        assertEquals("Orbix", n.extras.getString(Notification.EXTRA_TITLE));
+        assertNull(n.actions);
+        Intent open = Shadows.shadowOf(n.contentIntent).getSavedIntent();
+        assertEquals(NotificationRelay.OPEN, open.getAction());
+        assertEquals(Remote.class.getName(), open.getComponent().getClassName());
+        assertTrue(relay.unread);
+        org.robolectric.android.controller.ActivityController<Remote> session =
+                Robolectric.buildActivity(Remote.class, open).setup();
+        AlertsPanel panel = NotificationRelay.visible;
+        AlertDialog dialog = (AlertDialog)field(panel, "panel");
+        assertTrue(dialog.isShowing());
+        assertFalse(relay.unread);
+        assertNull(Shadows.shadowOf(manager).getNotification(72));
+        relay.receive(message(2));
+        assertEquals(3, ((android.widget.LinearLayout)field(panel, "rows")).getChildCount());
+        assertFalse(relay.unread);
+        dialog.dismiss();
+        relay.receive(message(3));
+        android.view.View dot = (android.view.View) field(panel, "dot");
+        assertEquals(android.view.View.VISIBLE, dot.getVisibility());
+        assertNull(Shadows.shadowOf(manager).getNotification(72));
+        ((android.view.View)field(panel, "bell")).performClick();
+        assertEquals(android.view.View.GONE, dot.getVisibility());
+        ((AlertDialog)field(panel, "panel")).dismiss();
+        session.pause().stop();
+        relay.receive(message(4));
+        assertNotNull(Shadows.shadowOf(manager).getNotification(72));
+        session.get().onNewIntent(new Intent().setAction(NotificationRelay.OPEN));
+        session.restart().start().resume();
+        assertTrue(((AlertDialog)field(panel, "panel")).isShowing());
+        assertFalse(relay.unread);
+        ((AlertDialog)field(panel, "panel")).dismiss();
+        session.pause().stop().destroy();
+    }
+
+    @Test public void backgroundPrivacy() throws Exception {
+        Activity app = Robolectric.buildActivity(Activity.class).setup().get();
+        AlertsPanel panel = new AlertsPanel(app, new android.widget.LinearLayout(app));
         for (int i = 0; i < 2050; i++) {
-            n.flags = 0;
-            n.visibility = Notification.VISIBILITY_PRIVATE;
-            String title = "Message " + Integer.toString(i, 36);
-            assertTrue(PhoneAlerts.shareable(n, title, "hello"));
-            assertFalse(PhoneAlerts.shareable(n, title, "Your code is " + (123400 + i)));
-            n.visibility = Notification.VISIBILITY_SECRET;
-            assertFalse(PhoneAlerts.shareable(n, title, "hello"));
-            n.visibility = Notification.VISIBILITY_PUBLIC;
-            n.flags = Notification.FLAG_GROUP_SUMMARY;
-            assertFalse(PhoneAlerts.shareable(n, title, "hello"));
-            assertEquals("After " + (i+1) + " s", Routines.schedule(new JSONObject().put("delay", i+1)));
+            NotificationRelay.visible = null;
+            relay.receive(message(i));
+            Notification n = Shadows.shadowOf(manager).getNotification(72);
+            assertEquals("You have a new notification", n.extras.getString(Notification.EXTRA_TEXT));
+            assertEquals(NotificationRelay.OPEN, Shadows.shadowOf(n.contentIntent).getSavedIntent().getAction());
+            assertEquals("Orbix", n.extras.getString(Notification.EXTRA_TITLE));
+            assertNull(n.actions);
+            NotificationRelay.showOn(panel);
+            assertNull(Shadows.shadowOf(manager).getNotification(72));
+            assertTrue(relay.unread);
+            relay.read();
+            assertFalse(relay.unread);
         }
-        assertEquals("Daily at 09:30 · laptop time", Routines.schedule(new JSONObject().put("at", "09:30")));
-        assertEquals("Manual", Routines.schedule(new JSONObject()));
+    }
+
+    @Test public void inboxSequences() throws Exception {
+        Activity app = Robolectric.buildActivity(Activity.class).setup().get();
+        NotificationRelay.visible = new AlertsPanel(app, new android.widget.LinearLayout(app));
+        for (int i = 0; i < 2050; i++) {
+            JSONObject packet = message(i);
+            String id = packet.getString("id");
+            relay.receive(packet);
+            relay.receive(packet);
+            assertTrue(relay.unread);
+            assertNull(Shadows.shadowOf(manager).getNotification(72));
+            assertSame(packet, relay.alerts().get(0));
+            assertFalse(relay.send(id, "unknown", ""));
+            assertFalse(relay.send(id, "", " "));
+            assertFalse(relay.send(id, "", "x".repeat(501)));
+            if (i % 3 == 0) {
+                relay.receive(new JSONObject().put("op","remove").put("id",id));
+                assertFalse(relay.send(id, "", "expired"));
+            } else {
+                boolean reply = i % 3 == 1;
+                assertTrue(relay.send(id, reply ? "" : "done", "नमस्ते " + i));
+                JSONObject sent = new JSONObject(queue.remove());
+                assertEquals(id, sent.getString("id"));
+                assertEquals(reply ? "reply" : "action", sent.getString("op"));
+                assertEquals(reply ? "नमस्ते " + i : "done", sent.getString(reply ? "text" : "action"));
+                assertFalse(relay.send(id, "", "duplicate"));
+            }
+            assertTrue(queue.isEmpty());
+            assertTrue(relay.alerts().size() <= 40);
+            relay.read();
+        }
+        assertEquals(40, relay.alerts().size());
+        relay.receive(new JSONObject().put("op", "clear"));
+        assertTrue(relay.alerts().isEmpty());
     }
 }

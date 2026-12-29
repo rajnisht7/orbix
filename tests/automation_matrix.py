@@ -1,4 +1,4 @@
-"""Exercise the scheduler, desktop discovery and both notification directions."""
+"""Exercise the scheduler, desktop discovery and laptop alerts."""
 import asyncio
 import json
 import tempfile
@@ -36,19 +36,10 @@ def alerts():
         writer = Writer()
         phone = bridge.sessions["a"] = Session(writer)
         peer = bridge.sessions["b"] = Session(Writer())
-        key = f"{i:032x}"
         body = "क्या हाल है?"
         title = "Room " + "-".join(str(i))
-        phone.post(dict(op="post", id=key, app="Chat", title=title, body=body, reply=True))
-        assert phone.phone[key][1:3] == (title, body) and not peer.phone
-        phone.reply(key, body)
-        assert writer.data.pop() == dict(op="reply", id=key, text=body)
-        phone.post(dict(op="result", id=key, ok=i % 2 == 0))
-        assert not phone.pending and not phone.phone[key][3]
-        phone.post(dict(op="remove", id=key))
-        assert not phone.phone
         bridge.poll("", False)
-        args = [i+1, "Chat", 0, "", title, body, ["inline-reply", "Reply"], {}, 0]
+        args = [i+1, "Chat", 0, "", title, body, ["inline-reply", "Reply", "done", "Done", "default", ""], {}, 0]
         bridge.notify(args)
         stale = writer.data[-1]["id"]
         bridge.notify(args)
@@ -64,12 +55,23 @@ def alerts():
         bridge.answer(phone, key, body)
         assert not bridge.poll(key, True) and writer.data[-1] == dict(op="result", ok=True)
         assert not bridge.sent
+        bridge.notify(args)
+        packet = writer.data[-1]
+        assert packet["actions"] == {"default": "Open on laptop", "done": "Done"}
+        key = packet["id"]
+        bridge.answer(phone, key, action="not-advertised")
+        bridge.answer(peer, key, action="done")
+        assert not bridge.queue
+        action = "done" if i % 2 else "default"
+        bridge.answer(phone, key, action=action)
+        assert json.loads(bridge.poll("", False)) == dict(number=i+1, title=title, id=key, action=action)
+        assert not bridge.poll(key, True)
         args[5] = str(100000 + i)
         bridge.notify(args)
         assert not phone.desktop
         bridge.close()
         assert writer.closed
-    print(f"{CASES} two-way alert sequences passed")
+    print(f"{CASES} laptop alert, reply and action sequences passed")
 
 
 async def run(folder):
