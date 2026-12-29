@@ -316,6 +316,14 @@ class Host:
                 await self.mirror.serve(self, digest, reader, writer, read, send, grants=grants, computer=True,
                                         rounds=hello.get("rounds"), thread=thread)
                 return
+            if hello.get("channel") == "extend":
+                profile = hello.get("profile")
+                if not isinstance(profile, str):
+                    await send(writer, {"error": "Choose a display profile"})
+                    return
+                await self.mirror.serve(self, digest, reader, writer, read, send, live=True,
+                                        grants=grants, profile=profile, touch=hello.get("touch", False))
+                return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
                                         hello.get("context") is True, grants=grants)

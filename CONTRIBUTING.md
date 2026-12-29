@@ -8,7 +8,7 @@ On Ubuntu 24.04 with the standard repositories enabled, install the following.
 
 ```sh
 sudo apt update
-sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg
+sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt
@@ -39,3 +39,9 @@ For a quick unit test run, use `PYTHONPATH=linux python3 -m unittest discover -s
 - Run live media and desktop probes only in a disposable session. They can switch windows, send input or change playback.
 
 The automation matrix exercises generated inputs across the scheduler, GIO action discovery, launcher failures, progress and laptop alerts, actions and replies. Use Node 18 or newer for the widget's model fixture. The D-Bus test runs on a disposable session bus and emulates the Plasma notification service. To validate a release on real devices, test a non-sensitive laptop conversation and confirm recipient delivery of a phone reply. Check the bell while visible and tap an Android alert while the app is in the background. Replace and dismiss notifications before replying, revoke access while connected, restart Plasma and repeat with two paired phones.
+
+## Second monitor checks
+
+The main suite streams a moving GStreamer pattern over loopback TLS using the real host and Java client. Set `ORBIX_DISPLAY_SOAK=1` when running `bash scripts/check.sh` to receive 2,052 frames per profile. The portal and input sink are simulated. Inter-frame gaps include client processing and exclude the initial deliberate stall. They do not measure display latency.
+
+Before release, use a paired physical phone and a Wayland compositor. Check that a new output appears, drag a window between displays, and confirm the original desktop stays independent. Exercise both touch settings, cursor alignment, profile changes, zoom and rotation. Deny the picker, revoke access and disconnect Wi-Fi during playback. Confirm the extra output disappears and Mirror still works. Check motion on the phone and compare both screens with a high-speed camera for latency.

@@ -237,6 +237,8 @@ class Live:
         while True:
             message = await asyncio.wait_for(read(reader), 15)
             op = message.get("op")
+            if getattr(self.source, "profile", None) and op not in ("ack", *BUTTONS):
+                raise ValueError("Only pointer input is available on this display")
             if op == "ack":
                 self.slots.release()
             elif self.source.control and op in ("windows", "focus"):
@@ -268,14 +270,14 @@ class Mirror:
     def __init__(self):
         self.owner = self.control = None
         self.task = self.main = self.approve = self.dismiss = None
-        self.stopping = self.computer = False
+        self.stopping = self.computer = self.extended = False
 
     def stop(self, writer=None):
         if self.task and not self.stopping and (writer is None or self.main is writer):
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -283,6 +285,16 @@ class Mirror:
         if main is None or digest not in host.devices or (not self.approve and not saved) or self.task:
             await send(writer, {"error": "Mirror unavailable or already in use"})
             return
+        if profile is not None:
+            from portal import Portal, PROFILES
+            if not isinstance(profile, str) or profile not in PROFILES or not live or computer or type(touch) is not bool:
+                await send(writer, {"error": "Invalid second monitor options"})
+                return
+            if not (os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland"):
+                await send(writer, {"error": "Second monitor needs Wayland. Use Mirror on X11."})
+                return
+            context = False
+        self.extended = profile is not None
         self.computer = computer
         self.owner = digest
         self.main, self.task = main, asyncio.current_task()
@@ -307,13 +319,18 @@ class Mirror:
                     elif decision is not True:
                         raise RuntimeError("Computer control declined")
             elif "mirror" in grants:
-                mode = "control" in grants
+                mode = "control" in grants and (not self.extended or touch)
+            elif self.extended:
+                scope = "extend_touch" if touch else "extend"
+                mode = await asyncio.wait_for(self.approve(host.devices[digest], ip, scope), 45)
+                if mode is not None:
+                    mode = touch and mode is True
             else:
                 mode = await asyncio.wait_for(self.approve(host.devices[digest], ip), 45)
             if mode is None:
                 raise RuntimeError("Sharing declined")
             if source is None:
-                source = screen(mode)
+                source = Portal(mode, profile) if self.extended else screen(mode)
             await asyncio.wait_for(source.start(), 65)
 
         setup = asyncio.create_task(prepare())
@@ -332,7 +349,10 @@ class Mirror:
                 await send(writer, {"computer": True, "control": True, "rounds": rounds, "tabOnly": thread is not None})
                 await serve(host, digest, source, reader, writer, read, send, rounds)
                 return
-            await send(writer, {"control": source.control, "live": live})
+            reply = {"control": source.control, "live": live}
+            if self.extended:
+                reply.update(extended=True, profile=profile, width=source.size[0], height=source.size[1])
+            await send(writer, reply)
             self.control = source.control
             if live:
                 await Live(source, writer, context).run(reader, read)
@@ -371,4 +391,4 @@ class Mirror:
             finally:
                 self.owner = self.control = None
                 self.task = self.main = None
-                self.stopping = self.computer = False
+                self.stopping = self.computer = self.extended = False

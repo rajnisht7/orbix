@@ -12,7 +12,7 @@ Close the Linux window and choose **Background** to hide it while keeping connec
 
 Select a paired phone on Linux and open **Approvals**. By default Orbix asks before each refresh request, laptop audio stream, webcam, microphone or screen share. Turn on individual switches or **Auto-approve reconnect and streams**. Turning the master switch off clears those choices. Computer access has its own switch. These settings survive restarts and work in the background. Unpairing clears them. New phones always need approval.
 
-**Screen mirror** starts view-only unless you also enable **Allow control while mirroring**. With automatic mirror approval off, the Share prompt offers control for that session only. Device access switches such as Power and Clipboard remain separate. Android permissions, Linux camera setup and Wayland screen selection still apply.
+**Mirror and second monitor** starts view-only unless you also enable **Allow mirror and display input**. The second monitor also requires an explicit touch request on Android. With automatic mirror approval off, the Share prompt offers control for that session only. Device access switches such as Power and Clipboard remain separate. Android permissions, Linux camera setup and Wayland screen selection still apply.
 
 Approval windows close after your decision. Open the Linux dashboard to see sessions for all phones in the sidebar. **Stop** ends one session without changing its approval setting. Turning off an automatic stream permission ends that stream. Removing automatic mirror control ends the share so you can restart in view-only mode.
 
@@ -43,6 +43,25 @@ Both audio features use PulseAudio or PipeWire with pipewire-pulse. Check `pactl
 If desktop authorization is unavailable, use `sudo modprobe v4l2loopback devices=1 card_label=Orbix exclusive_caps=1` for the first device this boot. If the module is already loaded, use `sudo v4l2loopback-ctl add -n Orbix -x 1` to add a device. Check `dkms status` if module loading fails. Then choose **Refresh** or start a new request if it expired.
 
 The webcam outputs 640 x 480 at up to 30 FPS. Portrait images have side borders. Stop and restart to change lenses.
+
+## Second monitor
+
+Update both apps. Use a Wayland desktop with a ScreenCast portal that offers virtual displays, an embedded cursor and stream dimensions. See the [Mirror dependencies](#mirror) below. Touch also needs the RemoteDesktop portal. X11 and portals limited to existing windows or screens cannot create this display.
+
+1. Connect the phone and stop any active Mirror or Computer session. Open **A/V** and tap **Second monitor**.
+2. Choose a profile. Landscape is on by default. Leave **Request taps and scrolling** off for a read-only display. Tap **Extend**.
+3. Approve on Linux if asked. Select a virtual output if the system shows a picker. Orbix cancels if it cannot verify a single virtual display. It never substitutes an existing screen.
+4. Open Linux Display Settings to check which side the phone is on. Arrange the displays side by side. Drag a window by its title bar across the matching edge with your laptop mouse. An empty desktop is normal before moving a window.
+5. Pinch to zoom and drag to pan. With touch approved, tap to click, hold to right-click or swipe vertically at **Fit** to scroll. Input uses the laptop's shared pointer.
+6. Tap **•••** for rotation, **Fit** and **Close**. **Hide** restores the full display. Closing, leaving Orbix, disconnecting or pressing **Stop** on Linux ends the virtual session. Move important windows back first. Your desktop handles window placement after removal.
+
+| Profile | Maximum stream size in landscape | Frame rate target | Best for |
+| --- | --- | --- | --- |
+| Smooth | 1280 × 800 | 60 fps | Everyday use |
+| Sharp | 1920 × 1200 | 30 fps | Text and documents |
+| Light | 960 × 600 | 60 fps | Slower networks and phones |
+
+The compositor chooses the desktop size. Orbix fits the stream inside the selected limits without upscaling. Rotating the viewer changes the phone orientation only. The stream uses JPEG over the local TLS connection. Frame rate depends on the desktop refresh rate, motion, encoding, network and phone. If motion stutters, close the viewer and restart with Light. For sound, start **Laptop audio** separately.
 
 ## Mirror
 

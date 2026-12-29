@@ -57,6 +57,21 @@ def check():
                 next(w for w in children(dialog) if isinstance(w, tk.Checkbutton)).invoke()
             next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
             assert await decision == expected
+        for scope, touch, choice, expected in [("extend", False, "Allow", False),
+                                                ("extend_touch", False, "Allow", False),
+                                                ("extend_touch", True, "Allow", True),
+                                                ("extend_touch", True, "Deny", None)]:
+            decision = asyncio.create_task(active[0].mirror.approve("Phone", "127.0.0.1", scope))
+            await asyncio.sleep(.08)
+            dialog = next(w for w in children(root) if isinstance(w, tk.Toplevel)
+                          and w.title() == "Second monitor · Orbix")
+            boxes = [w for w in children(dialog) if isinstance(w, tk.Checkbutton)]
+            assert len(boxes) == int(scope == "extend_touch")
+            if touch:
+                boxes[0].invoke()
+            next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
+            assert await decision is expected
+            assert not dialog.winfo_exists()
         streams = active[0].streams
         for kind, choice in (("listen", "Allow"), ("camera", "Deny"), ("mic", "Allow")):
             decision = asyncio.create_task(streams.approve(kind, "Phone", "127.0.0.1"))
@@ -145,9 +160,11 @@ async def dashboard(folder):
         host.streams.active[kind] = 1, task
         host.streams.owners[kind] = "abcdef"
         host.streams.ready.add(kind)
+    host.mirror.extended = True
     host.mirror.owner, host.mirror.task, host.mirror.control = "abcdef", tasks[-1], False
     ui.update()
     window.update()
+    assert any("text" in w.keys() and w.cget("text") == "Second monitor" for w in children(ui.live))
     stops = [w for w in children(ui.live) if isinstance(w, ttk.Button)]
     assert len(stops) == 4 and all(w.winfo_ismapped() for w in stops)
     assert ui.devices.winfo_height() >= 42
@@ -158,6 +175,7 @@ async def dashboard(folder):
     host.streams.active.clear()
     host.streams.owners.clear()
     host.streams.ready.clear()
+    host.mirror.extended = False
     host.mirror.owner = host.mirror.task = None
     ui.update()
     ui.access_tab.invoke()

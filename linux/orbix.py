@@ -411,8 +411,8 @@ class Dashboard:
                 ("listen", "Laptop audio"),
                 ("mic", "Phone microphone"),
                 ("camera", "Phone webcam"),
-                ("mirror", "Screen mirror"),
-                ("control", "Allow control while mirroring")]:
+                ("mirror", "Mirror and second monitor"),
+                ("control", "Allow mirror and display input")]:
             row = tk.Frame(self.policy, bg=PANEL, padx=14, pady=6)
             row.pack(fill="x", pady=(0, 3))
             switch = Switch(row, lambda k=key: self.change_rule(k))
@@ -492,7 +492,8 @@ class Dashboard:
                 self.stop_session(k, t)
 
             button(row, "Stop", stop, "Stop.TButton").pack(side="right")
-            label(row, TITLES.get(kind, "Screen mirror"), 9, MINT, True).pack(fill="x")
+            display = "Second monitor" if mirror.extended else "Screen mirror"
+            label(row, TITLES.get(kind, display), 9, MINT, True).pack(fill="x")
             label(row, f"{host.devices.get(key, '')[:14]} · {mode}", 9, MUTED).pack(fill="x")
 
     def stop_session(self, kind, task):
@@ -750,18 +751,25 @@ async def run_desktop(ip, port, background, folder, instance):
     async def ask_share(name, address, computer=False):
         nonlocal sharing
         sharing = box = tk.Toplevel(root, bg=PANEL, padx=16, pady=12)
-        box.title("Mirror · Orbix")
+        extended = computer in ("extend", "extend_touch")
+        box.title("Second monitor · Orbix" if extended else "Mirror · Orbix")
         box.attributes("-topmost", True)
         box.resizable(False, False)
         answer = asyncio.get_running_loop().create_future()
-        title = label(box, "Allow computer use?" if computer else "Share your screen?", 15, bold=True)
+        question = "Create a second monitor?" if extended else "Allow computer use?" if computer else "Share your screen?"
+        title = label(box, question, 15, bold=True)
         title.pack(fill="x")
         label(box, f"{name}  ·  {address}", 10, MINT).pack(fill="x", pady=6)
         controls = tk.BooleanVar(box, False)
         options = tk.Frame(box, bg=PANEL)
         options.pack(fill="x")
         remember = tk.BooleanVar(box, False)
-        if computer == "tab":
+        if extended:
+            label(box, "Drag windows onto the new display. Close the viewer to remove it.", 10, INK).pack(pady=8)
+            if computer == "extend_touch":
+                tk.Checkbutton(options, text="Allow taps and scrolling on the new display", variable=controls,
+                               bg=PANEL, fg=INK, selectcolor=BG).pack(pady=6)
+        elif computer == "tab":
             label(box, "Share this chat's private browser page with the phone's model provider?\nIt can click, scroll and type in that page. Stop from the Mirror panel.", 10, INK).pack(pady=8)
             controls.set(True)
         elif computer:
@@ -776,7 +784,7 @@ async def run_desktop(ip, port, background, folder, instance):
             if not answer.done():
                 answer.set_result(mode)
 
-        if computer:
+        if computer and not extended:
             tk.Checkbutton(box, text="Always allow this phone for desktop and private page control",
                            variable=remember, bg=PANEL, fg=INK, activebackground=PANEL,
                            activeforeground=INK, selectcolor=BG).pack(before=options, pady=6)

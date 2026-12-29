@@ -22,8 +22,53 @@ def token():
     return "orbix" + secrets.token_hex(10)
 
 
+VIRTUAL = 4
+EMBEDDED = 2
+POINTER = 2
+PROFILES = {
+    # Long edge, short edge, frame limit and JPEG quality.
+    "smooth": (1280, 800, 60, 72),
+    "sharp": (1920, 1200, 30, 86),
+    "light": (960, 600, 60, 60),
+}
+
+
+def encoding(size, profile):
+    width, height = size
+    wide, short, rate, quality = PROFILES[profile]
+    if width < height:
+        wide, short = short, wide
+    scale = min(wide / width, short / height, 1)
+    w, h = (max(2, int(n * scale / 2) * 2) for n in size)
+    return w, h, rate, quality
+
+
+def virtual_stream(streams):
+    if len(streams) != 1:
+        raise RuntimeError("Choose exactly one virtual display")
+    node, info = streams[0]
+    if type(node) is not int or not 0 < node < 0xffffffff:
+        raise RuntimeError("Invalid virtual display stream")
+    if "source_type" not in info or info["source_type"].value != VIRTUAL:
+        raise RuntimeError("The portal did not confirm a virtual display. No screen shared.")
+    size = info["size"].value if "size" in info else ()
+    if not isinstance(size, (list, tuple)) or len(size) != 2 or not all(type(n) is int and 2 <= n <= 16384 for n in size):
+        raise RuntimeError("Invalid virtual display dimensions")
+    return node, size
+
+
+def video_filters(width, height, quality):
+    return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
+            "!", "videoconvertscale", "n-threads=2", "add-borders=false",
+            "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
+            "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
+
+
 class Portal:
-    def __init__(self, control):
+    def __init__(self, control, profile=None):
+        self.profile = profile
+        self.rate = 0
+        self.next_send = 0
         self.control = control
         self.bus = self.session = self.process = self.pump = None
         self.frame_ready = asyncio.Event()
@@ -81,32 +126,49 @@ class Portal:
             member="AddMatch", signature="s", body=[match]))
         if result.message_type == MessageType.ERROR:
             raise RuntimeError("Cannot listen to the desktop portal")
+        if self.profile:
+            caps = await self.call("org.freedesktop.DBus.Properties", "GetAll", "s", [CAST])
+            available = caps.body[0]
+            if not getattr(available.get("AvailableSourceTypes"), "value", 0) & VIRTUAL:
+                raise RuntimeError("No virtual display support. Use a Wayland session with a compatible ScreenCast portal.")
+            if not getattr(available.get("AvailableCursorModes"), "value", 0) & EMBEDDED:
+                raise RuntimeError("The portal cannot include the desktop pointer in the second monitor.")
         interface = REMOTE if self.control else CAST
         values = await self.request(interface, "CreateSession", [], {"session_handle_token": Variant("s", token())})
         self.session = values["session_handle"].value
+        devices = POINTER if self.profile else 3
         if self.control:
-            await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", 3)})
-        await self.request(CAST, "SelectSources", [self.session], {"types": Variant("u", 1)})
+            await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", devices)})
+        options = {"types": Variant("u", VIRTUAL if self.profile else 1)}
+        if self.profile:
+            options.update(cursor_mode=Variant("u", EMBEDDED), multiple=Variant("b", False))
+        await self.request(CAST, "SelectSources", [self.session], options)
         values = await self.request(interface, "Start", [self.session, ""], {})
-        if self.control and values["devices"].value & 3 != 3:
-            raise RuntimeError("Keyboard and pointer access required. Try view only.")
-        self.node, info = values["streams"].value[0]
-        if "size" not in info:
-            raise RuntimeError("The portal did not provide display dimensions")
-        self.size = info["size"].value
-        width, height = self.size
-        scale = min(1280 / width, 800 / height, 1)
-        width, height = (max(2, int(n * scale / 2) * 2) for n in self.size)
+        if self.control and getattr(values.get("devices"), "value", 0) & devices != devices:
+            raise RuntimeError("Input access not granted. Try view only.")
+        streams = values["streams"].value
+        if self.profile:
+            self.node, self.size = virtual_stream(streams)
+            width, height, self.rate, quality = encoding(self.size, self.profile)
+            filters = video_filters(width, height, quality)
+        else:
+            self.node, info = streams[0]
+            if "size" not in info:
+                raise RuntimeError("The portal did not provide display dimensions")
+            self.size = info["size"].value
+            width, height = self.size
+            scale = min(1280 / width, 800 / height, 1)
+            width, height = (max(2, int(n * scale / 2) * 2) for n in self.size)
+            filters = ["!", "queue", "leaky=downstream", "max-size-buffers=1",
+                       "!", "videorate", "drop-only=true", "max-rate=30",
+                       "!", "videoconvert", "!", "videoscale", "!",
+                       f"video/x-raw,format=I420,width={width},height={height}",
+                       "!", "jpegenc", "quality=60", "!", "fdsink", "fd=1", "sync=false"]
         result = await self.call(CAST, "OpenPipeWireRemote", "oa{sv}", [self.session, {}])
         fd = result.unix_fds[result.body[0]]
         try:
             self.process = await asyncio.create_subprocess_exec(
-                "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", f"path={self.node}",
-                "!", "queue", "leaky=downstream", "max-size-buffers=1",
-                "!", "videorate", "drop-only=true", "max-rate=30",
-                "!", "videoconvert", "!", "videoscale", "!",
-                f"video/x-raw,format=I420,width={width},height={height}",
-                "!", "jpegenc", "quality=60", "!", "fdsink", "fd=1", "sync=false",
+                "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", f"path={self.node}", *filters,
                 pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, limit=2**21)
         finally:
             os.close(fd)
@@ -169,6 +231,14 @@ class Portal:
             await asyncio.wait_for(self.frame_ready.wait(), 1.5)
         except TimeoutError:
             pass
+        if self.rate:
+            # Sample the newest frame after pacing, including the last change before idle.
+            clock = asyncio.get_running_loop().time
+            delay = self.next_send - clock()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            period = 1 / self.rate
+            self.next_send = max(self.next_send + period, clock() + period * .75)
         self.frame_ready.clear()
         self.check()
         return self.latest
@@ -192,12 +262,17 @@ class Portal:
         if self.pump:
             self.pump.cancel()
             await asyncio.gather(self.pump, return_exceptions=True)
-        if self.process:
-            with contextlib.suppress(ProcessLookupError):
-                self.process.kill()
-            await self.process.wait()
-        if self.bus:
-            if self.session and self.bus.connected:
-                with contextlib.suppress(Exception):
-                    await self.call(SESSION, "Close", path=self.session)
-            self.bus.disconnect()
+        try:
+            if self.process:
+                with contextlib.suppress(ProcessLookupError):
+                    self.process.kill()
+                # Drain stdout in case the producer filled the pipe.
+                await self.process.communicate()
+        finally:
+            if self.bus:
+                try:
+                    if self.session and self.bus.connected:
+                        with contextlib.suppress(Exception):
+                            await self.call(SESSION, "Close", path=self.session)
+                finally:
+                    self.bus.disconnect()

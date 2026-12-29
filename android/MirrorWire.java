@@ -11,6 +11,7 @@ final class MirrorWire implements AutoCloseable {
     private DataInputStream input;
     private OutputStream output;
     private int requested;
+    private final DisplayMode display;
     boolean feedback;
     String thread = "";
 
@@ -20,6 +21,11 @@ final class MirrorWire implements AutoCloseable {
     }
 
     MirrorWire(String address) {
+        this(address, null);
+    }
+
+    MirrorWire(String address, DisplayMode display) {
+        this.display = display;
         link = new Link(address, "Mirror", null);
     }
 
@@ -36,9 +42,16 @@ final class MirrorWire implements AutoCloseable {
         socket.setSoTimeout(120000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = socket.getOutputStream();
-        JSONObject hello = request(new JSONObject().put("rounds", requested).put("live", live).put("context", live).put("thread", thread)
-                .put("channel", computer ? (thread.isEmpty() ? "computer" : "computer_tab") : "mirror").put("token", link.token())
-                .toString());
+        JSONObject message = new JSONObject().put("token", link.token());
+        if (display != null) {
+            message.put("channel", "extend").put("profile", display.profile).put("touch", display.touch);
+        } else {
+            message.put("rounds", requested).put("live", live).put("context", live).put("thread", thread)
+                    .put("channel", computer ? (thread.isEmpty() ? "computer" : "computer_tab") : "mirror");
+        }
+        JSONObject hello = request(message.toString());
+        if (display != null && !display.matches(hello))
+            throw new Denied("Second monitor unavailable. Update Orbix on Linux.");
         feedback = computer && requested > 0 && hello.optInt("rounds") == requested;
         if (computer && !thread.isEmpty() && !hello.optBoolean("tabOnly"))
             throw new Denied("Private page sharing unavailable");
@@ -78,9 +91,13 @@ final class MirrorWire implements AutoCloseable {
     }
 
     byte[] payload(int size) throws IOException {
+        return payload(size, null);
+    }
+
+    byte[] payload(int size, byte[] buffer) throws IOException {
         if (size <= 0 || size > 2097152) throw new IOException("Invalid size");
-        byte[] frame = new byte[size];
-        input.readFully(frame);
+        byte[] frame = buffer != null && buffer.length >= size ? buffer : new byte[size];
+        input.readFully(frame, 0, size);
         return frame;
     }
 

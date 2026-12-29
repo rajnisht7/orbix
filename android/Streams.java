@@ -20,17 +20,21 @@ final class Streams {
     final Button launcher;
     private AlertDialog panel;
     private CheckBox front;
+    private Button monitor;
     private boolean selfie = true;
     private String address;
     private int pending = -1;
 
-    Streams(Activity activity) {
+    private final DisplayMode.Start extend;
+
+    Streams(Activity activity, DisplayMode.Start extend) {
+        this.extend = extend;
         this.activity = activity;
         launcher = Ui.button(activity, "A/V", this::show);
         launcher.setTextSize(13);
         Ui.tint(launcher, Ui.CARD, Ui.MINT);
         launcher.setEnabled(false);
-        launcher.setContentDescription("Audio, microphone and webcam");
+        launcher.setContentDescription("Audio, webcam, microphone and second monitor");
     }
 
     void connected(String saved) {
@@ -49,6 +53,13 @@ final class Streams {
         hint.setText("Approve on Linux if prompted. Laptop audio continues in the background. Keep Orbix open for the mic and camera. "
                 + "In your laptop app, choose Orbix_Microphone or your selected virtual camera.");
         body.addView(hint);
+        monitor = Ui.button(activity, "Second monitor", () -> {
+            if (address == null || pending >= 0) return;
+            panel.dismiss();
+            DisplayMode.choose(activity, extend);
+        });
+        Ui.tint(monitor, Ui.CARD, Ui.MINT);
+        body.addView(monitor, -1, Ui.dp(activity, 52));
         for (int i = 0; i < buttons.length; i++) {
             int slot = i;
             buttons[i] = Ui.button(activity, "", () -> toggle(slot));
@@ -79,7 +90,10 @@ final class Streams {
             buttons[i].setText(LABELS[i] + "  ·  " + (running ? state + " · Stop" : "Start"));
             Ui.tint(buttons[i], Ui.CARD, running ? Ui.MINT : Ui.TEXT);
         }
-        if (panel != null) front.setEnabled(active[2] == null);
+        if (panel != null) {
+            front.setEnabled(active[2] == null);
+            monitor.setEnabled(pending < 0);
+        }
         launcher.setText(count == 0 ? "A/V" : "A/V · " + count);
         if (active[1] != null || active[2] != null) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

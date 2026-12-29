@@ -166,7 +166,7 @@ class Portal(IsolatedAsyncioTestCase):
 
             bus.add_message_handler.side_effect = listen
             bus.call = AsyncMock(side_effect=respond)
-            proc = Mock(stdout=asyncio.StreamReader(), wait=AsyncMock())
+            proc = Mock(stdout=asyncio.StreamReader(), communicate=AsyncMock())
             proc.stdout.feed_data(b"first\xff\xd9second\xff\xd9")
             with patch("portal.MessageBus", return_value=bus), patch("portal.shutil.which", return_value="gst"), \
                     patch("portal.asyncio.create_subprocess_exec", return_value=proc) as start:

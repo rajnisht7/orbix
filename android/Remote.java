@@ -256,7 +256,14 @@ public final class Remote extends Activity implements Link.Listener {
         refresh.setContentDescription("Refresh connection");
         refresh.setTooltipText("Refresh connection");
         refresh.setVisibility(prefs.contains("host") ? View.VISIBLE : View.GONE);
-        streams = new Streams(this);
+        streams = new Streams(this, mode -> {
+            if (link == null || !mirror.isEnabled()) {
+                toast("Reconnect to the laptop first");
+                return;
+            }
+            viewer = new MirrorView(this, prefs.getString("host", ""), null, null, mode);
+            viewer.show();
+        });
         brand.addView(streams.launcher, dp(60), dp(46));
         brand.addView(refresh, dp(48), dp(46));
         brand.addView(device, dp(76), dp(46));

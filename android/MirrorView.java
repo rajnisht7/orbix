@@ -17,8 +17,12 @@ import org.json.JSONObject;
 
 final class MirrorView {
     private final Activity activity;
+    private final int originalOrientation;
     private final Dialog dialog;
     private final MirrorWire wire;
+    private final DisplayMode display;
+    private final LinearLayout head;
+    private final Button reveal;
     private final ImageView image;
     private final TextView state;
     private final Button rotateButton, previous, next;
@@ -33,8 +37,14 @@ final class MirrorView {
     private Thread sender;
 
     MirrorView(Activity activity, String address, Runnable apps, Runnable keyboard) {
+        this(activity, address, apps, keyboard, null);
+    }
+
+    MirrorView(Activity activity, String address, Runnable apps, Runnable keyboard, DisplayMode display) {
         this.activity = activity;
-        wire = new MirrorWire(address);
+        this.display = display;
+        originalOrientation = activity.getRequestedOrientation();
+        wire = new MirrorWire(address, display);
         dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
         Window window = dialog.getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -46,9 +56,9 @@ final class MirrorView {
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        LinearLayout head = new LinearLayout(activity);
+        head = new LinearLayout(activity);
         state = new TextView(activity);
-        state.setText("Approve if asked");
+        state.setText(display == null ? "Approve if asked" : "Approve on Linux");
         state.setTextColor(Ui.MINT);
         state.setGravity(Gravity.CENTER);
         state.setTextSize(12);
@@ -58,16 +68,25 @@ final class MirrorView {
         head.addView(Ui.button(activity, "Fit", () -> zoom(1 / viewport.zoom)), Ui.dp(activity, 44), -1);
         head.addView(Ui.button(activity, "+", () -> zoom(1.5f)), Ui.dp(activity, 42), -1);
         head.addView(Ui.button(activity, "Close", this::close), Ui.dp(activity, 58), -1);
+        if (display != null) head.addView(Ui.button(activity, "Hide", () -> toolbar(false)), Ui.dp(activity, 54), -1);
         panel.addView(head, -1, Ui.dp(activity, 48));
 
         image = new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.MATRIX);
-        image.setContentDescription("Laptop screen. Pinch to zoom and drag to pan.");
+        image.setContentDescription((display == null ? "Laptop screen" : "Second monitor") + ". Pinch to zoom and drag to pan.");
         image.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             viewport.layout(r - l, b - t, viewport.imageW, viewport.imageH);
             position();
         });
-        panel.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout canvas = new FrameLayout(activity);
+        canvas.addView(image, -1, -1);
+        reveal = Ui.button(activity, "•••", () -> toolbar(true));
+        reveal.setContentDescription("Show display controls");
+        reveal.setAlpha(.65f);
+        reveal.setVisibility(View.GONE);
+        canvas.addView(reveal, new FrameLayout.LayoutParams(Ui.dp(activity, 48), Ui.dp(activity, 48),
+                Gravity.TOP | Gravity.END));
+        panel.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         tools = new LinearLayout(activity);
         tools.setVisibility(View.GONE);
         add("Windows", () -> command("windows"));
@@ -82,6 +101,13 @@ final class MirrorView {
         gestures();
         dialog.setContentView(panel);
         dialog.setOnDismissListener(d -> stop());
+    }
+
+    private void toolbar(boolean show) {
+        head.setVisibility(show ? View.VISIBLE : View.GONE);
+        reveal.setVisibility(show ? View.GONE : View.VISIBLE);
+        dialog.getWindow().getDecorView().setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_VISIBLE
+                : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
     }
 
     private void rotate() {
@@ -189,6 +215,7 @@ final class MirrorView {
 
     void show() {
         dialog.show();
+        if (display != null && display.landscape) rotate();
         new Thread(this::stream, "Orbix mirror").start();
     }
 
@@ -215,13 +242,18 @@ final class MirrorView {
             activity.runOnUiThread(() -> {
                 if (closed) return;
                 control = granted;
-                if (granted) tools.setVisibility(View.VISIBLE);
+                if (granted && display == null) tools.setVisibility(View.VISIBLE);
+                if (display != null) toolbar(false);
                 state.setText(granted ? "Control" : "View only");
             });
             sender = new Thread(this::sendInput, "Orbix mirror input");
             sender.start();
+            byte[] buffer = new byte[0];
+            BitmapFactory.Options options = new BitmapFactory.Options();
             while (!closed) {
                 JSONObject header = connection.header();
+                if (display != null && !header.has("size"))
+                    throw new MirrorWire.Denied("Unexpected display message");
                 if (header.has("tabs")) {
                     boolean enabled = header.getBoolean("tabs");
                     activity.runOnUiThread(() -> { if (!closed) tabs(enabled); });
@@ -231,18 +263,22 @@ final class MirrorView {
                     windows(new JSONObject(new String(connection.payload(header.getInt("windows")), StandardCharsets.UTF_8)));
                     continue;
                 }
-                byte[] bytes = connection.payload(header.getInt("size"));
-                BitmapFactory.Options options = new BitmapFactory.Options();
+                int size = header.getInt("size");
+                buffer = connection.payload(size, buffer);
                 options.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                if (options.outWidth <= 0 || options.outWidth > 1280
-                        || options.outHeight <= 0 || options.outHeight > 800) break;
+                BitmapFactory.decodeByteArray(buffer, 0, size, options);
+                int w = options.outWidth, h = options.outHeight;
+                if (display != null ? !display.accepts(w, h) : w <= 0 || w > 1280 || h <= 0 || h > 800)
+                    throw new MirrorWire.Denied("Invalid display frame");
                 options.inJustDecodeBounds = false;
-                options.inPreferredConfig = Bitmap.Config.RGB_565;
-                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                options.inPreferredConfig = display != null && display.profile.equals("sharp")
+                        ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
+                Bitmap bitmap = BitmapFactory.decodeByteArray(buffer, 0, size, options);
                 if (bitmap == null) break;
                 bitmap.setDensity(Bitmap.DENSITY_NONE);
-                if (latest.getAndSet(bitmap) == null) image.postOnAnimation(this::present);
+                Bitmap skipped = latest.getAndSet(bitmap);
+                if (skipped == null) image.postOnAnimation(this::present);
+                else skipped.recycle();
                 connection.send("{\"op\":\"ack\"}");
             }
         } catch (MirrorWire.Denied denied) {
@@ -253,7 +289,7 @@ final class MirrorView {
         } finally {
             if (sender != null) sender.interrupt();
         }
-        ended("Screen sharing ended");
+        ended(display == null ? "Screen sharing ended" : "Second monitor disconnected");
     }
 
     private void ended(String reason) {
@@ -268,7 +304,7 @@ final class MirrorView {
         if (closed) return;
         closed = true;
         control = false;
-        if (landscape) rotate();
+        if (activity.getRequestedOrientation() != originalOrientation) activity.setRequestedOrientation(originalOrientation);
         if (picker != null) picker.dismiss();
         latest.set(null);
         image.setImageDrawable(null);

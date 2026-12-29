@@ -18,4 +18,4 @@ for jar in "$deps"/*.jar; do cp="$cp:$jar"; done
 javac --release 17 -encoding UTF-8 -cp "$cp" -d "$out" tests/robolectric/*.java tests/android/*.java
 export PYTHONPATH="$PWD/linux${PYTHONPATH:+:$PYTHONPATH}"
 xvfb-run -a python3 tests/android/exchange.py java -ea -Drobolectric.offline=true -Drobolectric.usePreinstrumentedJars=false \
-    -Drobolectric.dependency.dir="$deps" -cp "$cp" org.junit.runner.JUnitCore dev.deskpilot.remote.BridgeTest dev.deskpilot.remote.ComputerConsentTest dev.deskpilot.remote.OrbixScreenTest
+    -Drobolectric.dependency.dir="$deps" -cp "$cp" org.junit.runner.JUnitCore dev.deskpilot.remote.BridgeTest dev.deskpilot.remote.ComputerConsentTest dev.deskpilot.remote.OrbixScreenTest dev.deskpilot.remote.DisplayTest
