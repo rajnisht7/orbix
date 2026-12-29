@@ -22,7 +22,7 @@ def bindings():
                      "device_ref", "device_touch_new", "unref", "event_unref",
                      "device_unref", "touch_unref"):
             bind(name, ptr)
-        for name in ("dispatch", "seat_bind_capabilities", "touch_up", "touch_cancel",
+        for name in ("dispatch", "seat_bind_capabilities", "touch_up",
                      "device_stop_emulating"):
             bind(name, None)
         for name in ("region_get_x", "region_get_y", "region_get_width", "region_get_height"):
@@ -38,6 +38,12 @@ def bindings():
         bind("device_frame", None, c.c_uint64)
         bind("touch_down", None, real, real)
         bind("touch_motion", None, real, real)
+        # Older libei only supports lifting the contact.
+        lib.native_cancel = hasattr(lib, "ei_touch_cancel")
+        if lib.native_cancel:
+            bind("touch_cancel", None)
+        else:
+            lib.ei_touch_cancel = lib.ei_touch_up
         return lib
     except (OSError, AttributeError) as exc:
         raise RuntimeError("Independent touch requires recent libei. Install libei or libei1.") from exc
@@ -74,6 +80,7 @@ class PanelInput:
         self.ready = asyncio.Event()
         self.ctx = self.fd = self.device = self.contact = None
         self.failed = False
+        self.reason = "Touch layout changed or missing. Reconnect the second monitor."
         self.sequence = 0
 
     async def connect(self, fd):
@@ -93,7 +100,7 @@ class PanelInput:
 
     def check(self):
         if self.failed or not self.device:
-            raise RuntimeError("Touch layout changed or missing. Reconnect the second monitor.")
+            raise RuntimeError(self.reason)
 
     def dispatch(self):
         if not self.ctx or self.failed:
@@ -132,6 +139,10 @@ class PanelInput:
             return
         if self.device:
             raise RuntimeError(UNAVAILABLE)
+        # 1.2.1 checks every region instead of accepting a match in any region.
+        if len(regions) > 1 and not api.native_cancel:
+            self.reason = "Update libei for multiple outputs or disable Independent touch."
+            raise RuntimeError(self.reason)
         self.bounds = target(regions, self.mapping)
         self.device = api.ei_device_ref(device)
         self.ready.set()

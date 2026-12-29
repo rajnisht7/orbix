@@ -261,7 +261,10 @@ public final class Remote extends Activity implements Link.Listener {
                 toast("Reconnect to the laptop first");
                 return;
             }
-            viewer = new MirrorView(this, prefs.getString("host", ""), null, null, mode);
+            viewer = new MirrorView(this, prefs.getString("host", ""), null, () -> {
+                if (appsAllowed) keyboard.show();
+                else toast("Enable Apps & keyboard on Linux");
+            }, mode);
             viewer.show();
         });
         brand.addView(streams.launcher, dp(60), dp(46));

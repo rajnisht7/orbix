@@ -151,4 +151,98 @@ public class DisplayTest {
             }
         }
     }
+
+    private void tap(ImageView image, int x, int y) {
+        long now = android.os.SystemClock.uptimeMillis();
+        for (int a : new int[]{0, 1}) {
+            MotionEvent event = MotionEvent.obtain(now, now + a, a, x, y, 0);
+            image.dispatchTouchEvent(event);
+            event.recycle();
+        }
+    }
+
+    @Test public void mirrorOverlay() throws Exception {
+        String address = "deskpilot1|127.0.0.1|1|" + "a".repeat(64) + "|" + "x".repeat(43);
+        MirrorView view = new MirrorView(app, address, () -> {}, () -> {});
+        ((Dialog) field(view, "dialog")).show();
+        View head = (View) field(view, "head");
+        LinearLayout tools = (LinearLayout) field(view, "tools");
+        ImageView image = (ImageView) field(view, "image");
+        java.util.Queue<?> queue = (java.util.Queue<?>) field(view, "commands");
+        ((Viewport) field(view, "viewport")).layout(800, 450, 800, 450);
+        var clock = Shadows.shadowOf(Looper.getMainLooper());
+        assertEquals(View.GONE, head.getVisibility());
+        assertSame(image.getParent(), head.getParent());
+        assertSame(image.getParent(), tools.getParent());
+        assertEquals(3, tools.getChildCount());
+        assertEquals("Windows", ((Button) tools.getChildAt(0)).getText());
+        assertEquals("Apps", ((Button) tools.getChildAt(1)).getText());
+        assertEquals("Keys", ((Button) tools.getChildAt(2)).getText());
+        tap(image, 80, 70);
+        assertEquals(View.VISIBLE, head.getVisibility());
+        assertEquals(View.GONE, tools.getVisibility());
+        clock.idleFor(java.time.Duration.ofMillis(10300));
+        assertEquals(View.GONE, head.getVisibility());
+        Field flag = MirrorView.class.getDeclaredField("control");
+        flag.setAccessible(true);
+        flag.setBoolean(view, true);
+        tap(image, 50, 50);
+        assertTrue(queue.isEmpty());
+        assertEquals(View.VISIBLE, tools.getVisibility());
+        clock.idleFor(java.time.Duration.ofMillis(9800));
+        ((Viewport) field(view, "viewport")).layout(800, 450, 800, 450);
+        tap(image, 90, 65);
+        assertEquals(1, queue.size());
+        clock.idleFor(java.time.Duration.ofMillis(9999));
+        assertEquals(View.VISIBLE, head.getVisibility());
+        clock.idleFor(java.time.Duration.ofMillis(250));
+        assertEquals(View.GONE, tools.getVisibility());
+        assertEquals(View.GONE, head.getVisibility());
+        ((Viewport) field(view, "viewport")).layout(800, 450, 800, 450);
+        for (int i = 0; i < 2052; i++) {
+            queue.clear();
+            tap(image, 1 + i * 43 % 798, 1 + i * 53 % 448);
+            assertEquals(View.VISIBLE, head.getVisibility());
+            assertTrue(queue.isEmpty());
+            tap(image, 1 + i * 19 % 798, 1 + i * 37 % 448);
+            assertEquals(1, queue.size());
+            assertEquals("tap", new JSONObject(queue.remove().toString()).getString("op"));
+            var hide = MirrorView.class.getDeclaredMethod("hideControls");
+            hide.setAccessible(true);
+            hide.invoke(view);
+        }
+        view.close();
+    }
+
+    @Test public void extendedKeysFollowToolbarAndAccess() throws Exception {
+        String address = "deskpilot1|127.0.0.1|1|" + "a".repeat(64) + "|" + "x".repeat(43);
+        int[] opens = {0};
+        var toolbar = MirrorView.class.getDeclaredMethod("toolbar", boolean.class);
+        toolbar.setAccessible(true);
+        Field flag = MirrorView.class.getDeclaredField("control");
+        flag.setAccessible(true);
+        for (String profile : new String[]{"light", "smooth", "sharp"}) {
+            MirrorView view = new MirrorView(app, address, null, () -> opens[0]++,
+                    new DisplayMode(profile, true, false, true, true));
+            ((Dialog) field(view, "dialog")).show();
+            LinearLayout tools = (LinearLayout) field(view, "tools");
+            assertEquals(1, tools.getChildCount());
+            Button keys = (Button) tools.getChildAt(0);
+            assertEquals("Keys", keys.getText());
+            for (int i = 0; i < 684; i++) {
+                int before = opens[0];
+                flag.setBoolean(view, false);
+                toolbar.invoke(view, true);
+                assertEquals(View.GONE, tools.getVisibility());
+                flag.setBoolean(view, true);
+                toolbar.invoke(view, true);
+                assertEquals(View.VISIBLE, tools.getVisibility());
+                keys.performClick();
+                assertEquals(before + 1, opens[0]);
+                toolbar.invoke(view, false);
+                assertEquals(View.GONE, tools.getVisibility());
+            }
+            view.close();
+        }
+    }
 }

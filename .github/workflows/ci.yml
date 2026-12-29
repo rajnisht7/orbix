@@ -27,6 +27,8 @@ jobs:
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Prepare isolated multi-output input libraries
+        run: bash scripts/ci-panel-libs.sh
       - name: Run Linux, Android build, JVM, TLS and clipboard checks
         run: bash scripts/check.sh
       - name: Check Android chat and private browser interactions

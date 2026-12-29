@@ -71,6 +71,7 @@ public final class MirrorProbe {
                 view.frame("{\"op\":\"window\"}");
             }
             try (MirrorWire view = new MirrorWire(address)) {
+                view.watchTabs = true;
                 assert view.start(true);
                 JSONObject packet = view.header();
                 assert ImageIO.read(new ByteArrayInputStream(view.payload(packet.getInt("size")))) != null;

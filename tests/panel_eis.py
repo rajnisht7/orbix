@@ -3,6 +3,7 @@ import asyncio
 import ctypes as c
 import statistics
 import time
+import sys
 from types import SimpleNamespace
 
 from portal import Portal, REMOTE
@@ -98,7 +99,7 @@ class Desktop:
 
 
 async def exercise(pc, phone):
-    server = Desktop([(b"eDP-1", pc), (b"Virtual-1", phone)])
+    server = Desktop(([(b"eDP-1", pc)] if pc else []) + [(b"Virtual-1", phone)])
     panel = Portal(True, "light")
     panel.independent = True
     panel.bus = SimpleNamespace(connected=True, disconnect=lambda: None)
@@ -147,6 +148,9 @@ async def exercise(pc, phone):
 
 async def run():
     async with asyncio.timeout(60):
+        if sys.argv[1:] == ["--single"]:
+            await exercise(None, (0, 0, 1280, 720))
+            return
         for pc, phone in [
             ((0, 0, 1920, 1080), (1920, 125, 1280, 720)),
             ((800, 0, 1920, 1080), (0, 0, 800, 1280)),

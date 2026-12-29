@@ -28,7 +28,10 @@ final class MirrorView {
     private boolean browserAvailable;
     private final ImageView image;
     private final TextView state;
-    private final Button rotateButton, previous, next;
+    private final Button rotateButton;
+    private final Runnable hideControls = this::fadeControls;
+    private final Runnable finishHide = this::hideControls;
+    private boolean fading;
     private final LinearLayout tools;
     private final Viewport viewport = new Viewport();
     private final Matrix transform = new Matrix();
@@ -74,7 +77,7 @@ final class MirrorView {
         head.addView(Ui.button(activity, "+", () -> zoom(1.5f)), Ui.dp(activity, 42), -1);
         head.addView(Ui.button(activity, "Close", this::close), Ui.dp(activity, 58), -1);
         if (display != null) head.addView(Ui.button(activity, "Hide", () -> toolbar(false)), Ui.dp(activity, 54), -1);
-        panel.addView(head, -1, Ui.dp(activity, 48));
+        if (display != null) panel.addView(head, -1, Ui.dp(activity, 48));
 
         image = new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.MATRIX);
@@ -104,26 +107,68 @@ final class MirrorView {
         panel.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         tools = new LinearLayout(activity);
         tools.setVisibility(View.GONE);
-        add("Windows", () -> command("windows"));
-        previous = add("Prev tab", () -> command("prev"));
-        next = add("Next tab", () -> command("next"));
-        tabs(false);
-        if (apps != null) {
-            add("Apps", apps);
-            add("Keys", keyboard);
+        if (display == null) {
+            add("Windows", () -> command("windows"));
+            if (apps != null) add("Apps", apps);
+            head.setBackgroundColor(Ui.BG);
+            tools.setBackgroundColor(Ui.BG);
+            head.setClickable(true);
+            tools.setClickable(true);
+            canvas.addView(head, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.TOP));
+            hideControls();
         }
-        panel.addView(tools, -1, Ui.dp(activity, 48));
+        if (keyboard != null) add("Keys", keyboard);
+        canvas.addView(tools, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.BOTTOM));
+        if (display == null) {
+            for (LinearLayout row : new LinearLayout[]{head, tools}) {
+                for (int i = 0; i < row.getChildCount(); i++)
+                    row.getChildAt(i).setOnTouchListener((v, e) -> {
+                        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) resetControls();
+                        return false;
+                    });
+            }
+        }
         gestures();
         dialog.setContentView(panel);
         dialog.setOnDismissListener(d -> stop());
     }
 
     private void toolbar(boolean show) {
+        tools.setVisibility(show && control && tools.getChildCount() > 0 ? View.VISIBLE : View.GONE);
         browserButton.setVisibility(show && browserAvailable ? View.VISIBLE : View.GONE);
         head.setVisibility(show ? View.VISIBLE : View.GONE);
         reveal.setVisibility(show ? View.GONE : View.VISIBLE);
         dialog.getWindow().getDecorView().setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_VISIBLE
                 : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+    }
+
+    private void resetControls() {
+        if (display != null || closed) return;
+        head.removeCallbacks(hideControls);
+        head.removeCallbacks(finishHide);
+        if (fading) {
+            head.animate().cancel();
+            tools.animate().cancel();
+            fading = false;
+        }
+        head.setAlpha(1);
+        tools.setAlpha(1);
+        head.setVisibility(View.VISIBLE);
+        tools.setVisibility(control ? View.VISIBLE : View.GONE);
+        head.postDelayed(hideControls, 10000);
+    }
+
+    private void fadeControls() {
+        if (closed) return;
+        fading = true;
+        head.animate().alpha(0).setDuration(180).start();
+        tools.animate().alpha(0).setDuration(180).start();
+        head.postDelayed(finishHide, 180);
+    }
+
+    private void hideControls() {
+        head.setVisibility(View.GONE);
+        tools.setVisibility(View.GONE);
     }
 
     private void rotate() {
@@ -158,6 +203,11 @@ final class MirrorView {
             public boolean onDown(MotionEvent event) { distance = 0; return true; }
             public boolean onSingleTapUp(MotionEvent event) {
                 if (!multi && speaker != null && !closed) speaker.reveal();
+                if (display == null) {
+                    boolean hidden = fading || head.getVisibility() != View.VISIBLE;
+                    resetControls();
+                    if (hidden) return true;
+                }
                 pointer("tap", event);
                 return true;
             }
@@ -205,12 +255,6 @@ final class MirrorView {
         Button button = Ui.button(activity, label, action);
         tools.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
         return button;
-    }
-
-    private void tabs(boolean enabled) {
-        int visibility = enabled && control ? View.VISIBLE : View.GONE;
-        previous.setVisibility(visibility);
-        next.setVisibility(visibility);
     }
 
     private void command(String op) {
@@ -289,7 +333,7 @@ final class MirrorView {
                 if (direct && panelTouch != null)
                     image.setContentDescription("Independent touch. Swipe to scroll, pinch to zoom.");
                 else if (direct) image.setContentDescription("Touch to move, tap to click, hold and slide to drag. Two fingers to scroll or pan.");
-                if (granted && display == null) tools.setVisibility(View.VISIBLE);
+                if (display == null && head.getVisibility() == View.VISIBLE) resetControls();
                 if (speaker != null) {
                     speaker.connected = true;
                     browserAvailable = connection.phoneBrowser;
@@ -316,11 +360,7 @@ final class MirrorView {
                 }
                 if (display != null && !header.has("size"))
                     throw new MirrorWire.Denied("Unexpected display message");
-                if (header.has("tabs")) {
-                    boolean enabled = header.getBoolean("tabs");
-                    activity.runOnUiThread(() -> { if (!closed) tabs(enabled); });
-                    continue;
-                }
+                if (header.has("tabs")) continue;
                 if (header.has("windows")) {
                     windows(new JSONObject(new String(connection.payload(header.getInt("windows")), StandardCharsets.UTF_8)));
                     continue;
@@ -365,6 +405,10 @@ final class MirrorView {
     private void stop() {
         if (closed) return;
         closed = true;
+        head.removeCallbacks(hideControls);
+        head.removeCallbacks(finishHide);
+        head.animate().cancel();
+        tools.animate().cancel();
         control = false;
         if (panelTouch != null) panelTouch.cancel();
         if (speaker != null) speaker.close();
