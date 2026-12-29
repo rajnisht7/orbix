@@ -246,13 +246,14 @@ class Bridge:
                 if bus:
                     bus.remove_message_handler(self.dispatch)
                     bus.disconnect()
-                if asyncio.current_task() is not self.worker:
-                    return
-                self.plasma = ""
-                self.last_poll = 0
-                for session in self.sessions.values():
-                    session.desktop.clear()
-                    session.emit(op="clear")
-                self.queue.clear()
-                self.sent.clear()
+                if asyncio.current_task() is self.worker:
+                    self.plasma = ""
+                    self.last_poll = 0
+                    for session in self.sessions.values():
+                        session.desktop.clear()
+                        session.emit(op="clear")
+                    self.queue.clear()
+                    self.sent.clear()
+            if asyncio.current_task() is not self.worker:
+                return
             await asyncio.sleep(5)

@@ -26,6 +26,15 @@ INK, MUTED, MINT, DIM = "#f4f7fc", "#a1aec2", "#74ebcc", "#143c39"
 FONT = "Sans"
 
 
+_pending = set()
+
+
+def background(coro):
+    task = asyncio.create_task(coro)
+    _pending.add(task)
+    task.add_done_callback(_pending.discard)
+
+
 def local_ip():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         try:
@@ -198,7 +207,7 @@ class LinksWindow:
         if self.items.curselection():
             url = self.urls[self.items.curselection()[0]]
             if messagebox.askyesno("Open link?", url, parent=self.win):
-                asyncio.create_task(self.launch(url))
+                background(self.launch(url))
 
     async def launch(self, url):
         try:
@@ -289,7 +298,7 @@ class ClipboardWindow:
     def save(self):
         item = self.selection()
         if item:
-            asyncio.create_task(self.write(item))
+            background(self.write(item))
 
     async def write(self, item):
         async with self.host.clipboard.lock:
@@ -412,8 +421,9 @@ class Dashboard:
                 ("mic", "Phone microphone"),
                 ("camera", "Phone webcam"),
                 ("mirror", "Mirror and second monitor"),
+                ("restore", "Remember Wayland sharing permission"),
                 ("control", "Allow mirror and display input")]:
-            row = tk.Frame(self.policy, bg=PANEL, padx=14, pady=6)
+            row = tk.Frame(self.policy, bg=PANEL, padx=14, pady=4)
             row.pack(fill="x", pady=(0, 3))
             switch = Switch(row, lambda k=key: self.change_rule(k))
             switch.pack(side="right")
@@ -458,7 +468,7 @@ class Dashboard:
         grants = self.host.approvals.get(key, frozenset())
         if kind == "all":
             updated = grants - REQUESTS if REQUESTS <= grants else grants | REQUESTS
-        elif kind == "control" and "mirror" not in grants:
+        elif kind in ("control", "restore") and "mirror" not in grants:
             return
         else:
             updated = grants ^ {kind}
@@ -640,13 +650,14 @@ class Dashboard:
                 self.name.configure(text=host.devices[key])
                 for kind, switch in self.rules.items():
                     switch.set(REQUESTS <= grants if kind == "all" else kind in grants)
-                control = self.rules["control"].master
-                if "mirror" in grants:
-                    control.pack(fill="x", pady=(0, 3), before=self.hint)
-                else:
-                    control.pack_forget()
-                self.hint.configure(text="Computer lets this phone send desktop and private page images to its provider and control input. Settings survive restarts. "
-                                    + ("Mirror control allows clicks, scrolling and window or tab switching."
+                for kind in ("restore", "control"):
+                    row = self.rules[kind].master
+                    if "mirror" in grants:
+                        row.pack(fill="x", pady=(0, 3), before=self.hint)
+                    else:
+                        row.pack_forget()
+                self.hint.configure(text="Computer shares screen images with the provider and allows input. "
+                                    + ("Wayland may still ask the first time or after access expires."
                                        if "mirror" in grants else "Choose view or control when sharing your screen."))
                 self.connection.configure(text=("CONNECTED" if online else "OFFLINE") + "   /   " + key[:6].upper(),
                                           fg=MINT if online else MUTED)

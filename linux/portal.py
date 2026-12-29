@@ -69,6 +69,8 @@ class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
         self.independent = False
+        self.restore_path = None
+        self.capabilities = {}
         self.panel = self.mapping = None
         self.held = False
         self.rate = 0
@@ -79,6 +81,49 @@ class Portal:
         self.latest = None
         self.pointer = None
         self.closed = False
+
+    def remember(self, host, key):
+        if not self.profile:
+            scope = "mirror-input" if self.control else "mirror-view"
+        elif not self.control:
+            scope = "extend-view"
+        else:
+            scope = "extend-touch" if self.independent else "extend-pointer"
+        self.restore_path = host.share_path(key, scope)
+
+    async def properties(self, interface):
+        if interface not in self.capabilities:
+            reply = await self.call("org.freedesktop.DBus.Properties", "GetAll", "s", [interface])
+            self.capabilities[interface] = reply.body[0]
+        return self.capabilities[interface]
+
+    async def persistence(self, interface):
+        path = self.restore_path
+        if path is None:
+            return {}
+        try:
+            caps = await self.properties(interface)
+            minimum = 2 if interface == REMOTE else 4
+            if getattr(caps.get("version"), "value", 0) < minimum:
+                return {}
+            options = {"persist_mode": Variant("u", 2)}
+            if path.exists():
+                with path.open("rb") as saved:
+                    raw = saved.read(4097)
+                path.unlink()
+                if raw and len(raw) <= 4096 and b"\0" not in raw:
+                    options["restore_token"] = Variant("s", raw.decode())
+            return options
+        except (OSError, UnicodeError, RuntimeError, TimeoutError):
+            return {}
+
+    def save_restore(self, values):
+        value = getattr(values.get("restore_token"), "value", None)
+        if isinstance(value, str) and value and len(value.encode()) <= 4096:
+            with contextlib.suppress(OSError):
+                with self.restore_path.open("x") as out:
+                    os.fchmod(out.fileno(), 0o600)
+                    out.write(value)
 
     async def call(self, interface, member, signature="", body=None, path=ROOT):
         result = await asyncio.wait_for(self.bus.call(Message(
@@ -132,8 +177,7 @@ class Portal:
         if result.message_type == MessageType.ERROR:
             raise RuntimeError("Cannot listen to the desktop portal")
         if self.profile:
-            caps = await self.call("org.freedesktop.DBus.Properties", "GetAll", "s", [CAST])
-            available = caps.body[0]
+            available = await self.properties(CAST)
             if not getattr(available.get("AvailableSourceTypes"), "value", 0) & VIRTUAL:
                 raise RuntimeError("No virtual display support. Use a Wayland session with a compatible ScreenCast portal.")
             if not getattr(available.get("AvailableCursorModes"), "value", 0) & EMBEDDED:
@@ -144,12 +188,15 @@ class Portal:
         devices = POINTER if self.profile else 3
         if self.independent:
             devices = TOUCHSCREEN
-            caps = await self.call("org.freedesktop.DBus.Properties", "GetAll", "s", [REMOTE])
-            if not getattr(caps.body[0].get("AvailableDeviceTypes"), "value", 0) & devices:
+            caps = await self.properties(REMOTE)
+            if not getattr(caps.get("AvailableDeviceTypes"), "value", 0) & devices:
                 raise RuntimeError("No touchscreen portal. Turn off independent touch to use the shared mouse.")
-        if self.control:
-            await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", devices)})
+        persistence = await self.persistence(interface)
         options = {"types": Variant("u", VIRTUAL if self.profile else 1)}
+        if self.control:
+            await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", devices), **persistence})
+        else:
+            options.update(persistence)
         if self.profile:
             options.update(cursor_mode=Variant("u", EMBEDDED), multiple=Variant("b", False))
         await self.request(CAST, "SelectSources", [self.session], options)
@@ -175,6 +222,8 @@ class Portal:
                        "!", "videoconvert", "!", "videoscale", "!",
                        f"video/x-raw,format=I420,width={width},height={height}",
                        "!", "jpegenc", "quality=60", "!", "fdsink", "fd=1", "sync=false"]
+        if persistence:
+            self.save_restore(values)
         result = await self.call(CAST, "OpenPipeWireRemote", "oa{sv}", [self.session, {}])
         fd = result.unix_fds[result.body[0]]
         try:

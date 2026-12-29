@@ -10,7 +10,16 @@ Use your phone as a touchpad, switch windows, share a screenshot or ask Orbix to
   <img src="docs/screenshots/linux.png" width="69%" alt="Linux dashboard with access switches for a paired phone">
 </p>
 
-*Linux dashboard with a sample device. Android previews are from a pre-release build.*
+<details>
+<summary>Touchpad settings and screen sharing permissions</summary>
+
+<p align="center">
+  <img src="docs/screenshots/settings.png" width="26%" alt="Android touchpad settings with inverted scrolling enabled">
+  <img src="docs/screenshots/approvals.png" width="69%" alt="Linux approvals for screen sharing, Wayland and input">
+</p>
+</details>
+
+*Captured with the Android app in Robolectric and the Linux dashboard on X11, using a test phone and sample readings. The development build includes changes since the last release.*
 
 [Install](#install) · [Pair](#pair-your-phone) · [User guide](docs/GUIDE.md) · [Build and test](CONTRIBUTING.md) · [Publish a release](docs/RELEASING.md)
 
@@ -45,7 +54,7 @@ If the pointer or keyboard does nothing, check [virtual input permissions](docs/
 | [Second monitor](docs/GUIDE.md#second-monitor) | Extend a compatible Wayland desktop onto your phone. Drag windows across, zoom and use independent touch or a shared mouse. On Plasma 6, choose phone or laptop audio for second-screen apps. |
 | [Mirror](docs/GUIDE.md#mirror) | View the laptop on your phone. Choose view-only or interactive sharing on Linux. |
 | [Audio and video](docs/GUIDE.md#audio-and-video) | Listen to laptop audio on your phone or use the phone as a microphone and webcam. |
-| Input | Point, click, scroll with two fingers, go full screen or use a keyboard with arrow keys. |
+| Input | Point, click, scroll with two fingers, invert scrolling in Settings, go full screen or use a keyboard with arrow keys. |
 | Desktop | Search installed apps, launch one, switch windows and select browser tabs on supported desktops. |
 | Media | View the current title, adjust volume, mute, pause and seek on players that report a timeline. |
 | [Continuity](docs/GUIDE.md#continuity) | Share links, save pages offline and continue a YouTube video on your phone. |

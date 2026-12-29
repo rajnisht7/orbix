@@ -44,11 +44,21 @@ public class Probe implements Link.Listener {
         if (client.isAlive() || states != expected) throw new AssertionError("states: " + states);
     }
 
-    public static void main(String[] args) throws Exception {
-        BufferedImage image = ImageIO.read(new File(args[0]));
+    private static String decode(File file) throws Exception {
+        BufferedImage image = ImageIO.read(file);
         int w = image.getWidth(), h = image.getHeight();
         RGBLuminanceSource source = new RGBLuminanceSource(w, h, image.getRGB(0, 0, w, h, null, 0, w));
-        String code = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText();
+        // The fixture is a single, aligned QR with a quiet zone.
+        return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source)),
+                java.util.Collections.singletonMap(DecodeHintType.PURE_BARCODE, true)).getText();
+    }
+
+    public static void main(String[] args) throws Exception {
+        String code = decode(new File(args[0]));
+        for (int i = 1; i < args.length; i += 2) {
+            if (!decode(new File(args[i])).equals(args[i + 1]))
+                throw new AssertionError("QR payload mismatch");
+        }
         Probe probe = new Probe();
         probe.run(code.replace(code.split("\\|")[3], new String(new char[64]).replace('\0', '0')), 0);
         probe.run(code, 4);

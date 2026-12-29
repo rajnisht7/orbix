@@ -11,6 +11,7 @@ final class Touchpad {
     private final int slop, step;
     private final BiConsumer<String, String> send;
     private float lastX, lastY, wheel;
+    boolean invertScroll;
     private boolean multiple, moved;
 
     Touchpad(int slop, int step, BiConsumer<String, String> send, MotionSink pointer) {
@@ -37,7 +38,7 @@ final class Touchpad {
         lastY = center;
         int ticks = (int) wheel;
         if (ticks != 0) {
-            send.accept("scroll", ",\"y\":" + ticks);
+            send.accept("scroll", ",\"y\":" + (invertScroll ? -ticks : ticks));
             wheel -= ticks;
             moved = true;
         }

@@ -90,6 +90,7 @@ public class BridgeTest {
                 Robolectric.buildActivity(Remote.class, open).setup();
         AlertsPanel panel = NotificationRelay.visible;
         Dialog dialog = (Dialog)field(panel, "panel");
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         assertTrue(dialog.isShowing());
         assertFalse(relay.unread);
         assertNull(Shadows.shadowOf(manager).getNotification(72));
@@ -129,11 +130,13 @@ public class BridgeTest {
     }
 
     @Test public void fullPageInboxAndReply() throws Exception {
+        RuntimeEnvironment.getApplication().getApplicationInfo().setEnableOnBackInvokedCallback(true);
         Activity app = Robolectric.buildActivity(Activity.class).setup().get();
         AlertsPanel panel = new AlertsPanel(app, new android.widget.LinearLayout(app));
         NotificationRelay.showOn(panel);
         panel.show();
         Dialog dialog = (Dialog)field(panel, "panel");
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         android.view.Window window = dialog.getWindow();
         assertEquals(-1, window.getAttributes().width);
         assertEquals(-1, window.getAttributes().height);
@@ -175,7 +178,11 @@ public class BridgeTest {
         assertEquals("done", new JSONObject(queue.remove()).getString("action"));
         relay.receive(message(44));
         rows.getChildAt(0).performClick();
-        dialog.onBackPressed();
+        android.window.WindowOnBackInvokedDispatcher dispatcher =
+                (android.window.WindowOnBackInvokedDispatcher) window.getDecorView().findOnBackInvokedDispatcher();
+        android.window.OnBackInvokedCallback detail = dispatcher.getTopCallback();
+        detail.onBackInvoked();
+        assertNotSame(detail, dispatcher.getTopCallback());
         assertTrue(dialog.isShowing());
         assertNull(find(rows, "Send reply"));
         rows.getChildAt(0).performClick();

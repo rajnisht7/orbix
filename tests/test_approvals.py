@@ -6,7 +6,7 @@ import ssl
 import tempfile
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from server import Host, REQUESTS, read, send
 
@@ -217,11 +217,15 @@ class Approvals(IsolatedAsyncioTestCase):
         h = self.host
         await self.connect()
         for control in (False, True):
-            h.set_approvals(self.key, REQUESTS | ({"control"} if control else set()))
-            source = SimpleNamespace(start=AsyncMock(), close=AsyncMock(), control=control)
+            h.set_approvals(self.key, REQUESTS | ({"control", "restore"} if control else set()))
+            source = SimpleNamespace(start=AsyncMock(), close=AsyncMock(), control=control, remember=Mock())
             with patch("mirror.screen", return_value=source) as capture:
                 self.assertIs((await self.connect(channel="mirror"))["control"], control)
                 capture.assert_called_once_with(control)
+                if control:
+                    source.remember.assert_called_once_with(h, self.key)
+                else:
+                    source.remember.assert_not_called()
                 self.assertIs(h.mirror.control, control)
                 h.set_approvals(self.key, {"mirror"} if control else set())
                 async with asyncio.timeout(2):

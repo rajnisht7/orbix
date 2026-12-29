@@ -2,6 +2,10 @@
 
 Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi network. The Linux host runs in your desktop session.
 
+## Touchpad settings
+
+Tap **Settings** beside the battery and CPU readings. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
+
 ## Background and startup
 
 Close the Linux window and choose **Background** to hide it while keeping connections and scheduled tasks alive. Launch Orbix again to restore the dashboard. **Cancel** keeps the window open. **Quit** stops the host, including any screen share. Use **Quit** before updating.
@@ -13,6 +17,8 @@ Close the Linux window and choose **Background** to hide it while keeping connec
 Select a paired phone on Linux and open **Approvals**. By default Orbix asks before each refresh request, laptop audio stream, webcam, microphone or screen share. Turn on individual switches or **Auto-approve reconnect and streams**. Turning the master switch off clears those choices. Computer access has its own switch. These settings survive restarts and work in the background. Unpairing clears them. New phones always need approval.
 
 **Mirror and second monitor** starts view-only unless you also enable **Allow mirror and display input**. The second monitor also requires an explicit touch request on Android. With automatic mirror approval off, the Share prompt offers control for that session only. Device access switches such as Power and Clipboard remain separate. Android permissions, Linux camera setup and Wayland screen selection still apply.
+
+On Wayland, enable **Remember Wayland sharing permission** under **Mirror and second monitor** to ask the desktop to reuse your choice. Approve the first system prompt and choose to remember it if offered. Support depends on the desktop. A portal can ask again after a display change, expiry or denial. View-only, pointer and independent touch sessions use separate permissions. Orbix forgets the saved choices when you change the input permission, disable remembering, turn off automatic sharing or unpair. This does not authorize Computer mode.
 
 Approval windows close after your decision. Open the Linux dashboard to see sessions for all phones in the sidebar. **Stop** ends one session without changing its approval setting. Turning off an automatic stream permission ends that stream. Removing automatic mirror control ends the share so you can restart in view-only mode.
 
@@ -309,7 +315,7 @@ Open **Apps** on Android. Each section has search and a refresh button.
 
 ### Browser support
 
-No browser extension or native messaging helper is required. Remove the old DeskPilot Tabs extension from your browser if you installed it with 0.5. Orbix no longer connects to it.
+No browser extension or native messaging helper is required. Remove the old DeskPilot Tabs extension from your browser if you installed it with an older DeskPilot version. Orbix no longer connects to it.
 
 Open **Apps → Tabs**, pick a window and tap a title to switch. Orbix tries the Linux AT-SPI tab strip first. If unavailable, the fallback uses the virtual keyboard to briefly cycle tabs and read the changing window caption. Keep the browser focused while the list loads. This can wake sleeping tabs, trigger page activity and change which tabs count as recently used. The scan tries to return to the starting title.
 

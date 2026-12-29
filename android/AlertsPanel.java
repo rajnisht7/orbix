@@ -76,12 +76,15 @@ final class AlertsPanel {
         view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
     }
 
+    private final BackHandler detailBack = new BackHandler();
+
     void show() {
         if (panel != null && panel.isShowing()) {
             showList();
             return;
         }
         listPosition = 0;
+        detailBack.clear();
         selection = null;
         panel = new Dialog(app, android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() {
@@ -132,6 +135,7 @@ final class AlertsPanel {
         scroll.addView(rows, -1, -2);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         panel.setContentView(page);
+        panel.setOnDismissListener(dialog -> { if (dialog == panel) detailBack.clear(); });
         panel.show();
         window.setLayout(-1, -1);
         refresh();
@@ -146,6 +150,7 @@ final class AlertsPanel {
             app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(
                     panel.getCurrentFocus().getWindowToken(), 0);
         }
+        detailBack.clear();
         selection = null;
         refresh();
         scroll.post(() -> scroll.scrollTo(0, listPosition));
@@ -239,6 +244,7 @@ final class AlertsPanel {
         String id = row.optString("id");
         if (relay != NotificationRelay.current || !relay.contains(id)) return;
         selection = id;
+        detailBack.update(panel.getWindow(), true, this::showList);
         listPosition = scroll.getScrollY();
         title.setVisibility(View.INVISIBLE);
         back.setText("‹ Back");

@@ -379,6 +379,8 @@ class Mirror:
                 source = Portal(mode, profile) if self.extended else screen(mode)
             if self.extended and mode and independent:
                 source.independent = True
+            if not computer and saved and "restore" in grants and hasattr(source, "remember"):
+                source.remember(host, digest)
             before = None
             if self.extended:
                 from display_audio import outputs

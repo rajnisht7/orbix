@@ -188,6 +188,54 @@ public class OrbixScreenTest {
         controller.pause().stop().destroy();
     }
 
+    @Test public void predictiveBackRestoresDefault() {
+        // Config.NONE skips the opt-in from the app manifest.
+        org.robolectric.RuntimeEnvironment.getApplication().getApplicationInfo()
+                .setEnableOnBackInvokedCallback(true);
+        ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).setup();
+        Remote activity = controller.get();
+        android.window.WindowOnBackInvokedDispatcher dispatcher =
+                (android.window.WindowOnBackInvokedDispatcher) activity.getWindow()
+                        .getDecorView().findOnBackInvokedDispatcher();
+        android.window.OnBackInvokedCallback original = dispatcher.getTopCallback();
+        for (int i = 0; i < 4; i++) {
+            ((Button) field(activity, "expandButton")).performClick();
+            assertNotSame(original, dispatcher.getTopCallback());
+            dispatcher.getTopCallback().onBackInvoked();
+            assertSame(original, dispatcher.getTopCallback());
+            assertTrue(((View) field(activity, "controls")).isShown());
+            assertFalse(activity.isFinishing());
+        }
+        controller.pause().stop().destroy();
+    }
+
+    @Test public void touchpadPreferences() {
+        ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).setup();
+        Remote activity = controller.get();
+        Touchpad pad = (Touchpad) field(activity, "padInput");
+        assertFalse(pad.invertScroll);
+        find((View) field(activity, "controls"), "Settings").performClick();
+        AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        android.widget.ListView list = dialog.getListView();
+        list.performItemClick(list.getChildAt(0), 0, 0);
+        assertTrue(pad.invertScroll);
+        dialog.dismiss();
+        controller.recreate();
+        activity = controller.get();
+        pad = (Touchpad) field(activity, "padInput");
+        assertTrue(pad.invertScroll);
+        find((View) field(activity, "controls"), "Settings").performClick();
+        dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        list = dialog.getListView();
+        assertTrue(list.isItemChecked(0));
+        list.performItemClick(list.getChildAt(0), 0, 0);
+        assertFalse(pad.invertScroll);
+        dialog.dismiss();
+        controller.pause().stop().destroy();
+    }
+
     @Test public void touchpadAndPlayer() throws Exception {
         ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).setup();
         Remote activity = controller.get();
@@ -201,7 +249,10 @@ public class OrbixScreenTest {
         View controls = (View) field(activity, "controls");
         ((Button) field(activity, "expandButton")).performClick();
         assertEquals(View.GONE, controls.getVisibility());
+        Object back = field(activity, "back");
+        assertNotNull(field(back, "remove"));
         activity.onBackPressed();
+        assertNull(field(back, "remove"));
         assertEquals(View.VISIBLE, controls.getVisibility());
         ((Button) field(activity, "media")).performClick();
         JSONObject track = new JSONObject().put("type", "media").put("title", "Morning light")

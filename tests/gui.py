@@ -135,6 +135,9 @@ async def dashboard(folder):
     assert "computer" not in host.approvals["abcdef"]
     assert ui.rules["mirror"].state and not ui.rules["control"].state
     assert ui.rules["control"].winfo_ismapped()
+    assert ui.rules["restore"].winfo_ismapped()
+    toggle("restore")
+    assert "restore" in host.load_approvals()["abcdef"]
     toggle("control")
     assert "control" in host.approvals["abcdef"]
     toggle("mic")

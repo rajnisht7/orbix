@@ -204,8 +204,31 @@ public final class Remote extends Activity implements Link.Listener {
             }).show();
     }
 
+    private final BackHandler back = new BackHandler();
+
+    private void updateBack() {
+        back.update(getWindow(), expanded || scanning, this::onBackPressed);
+    }
+
+    private void loadPadSettings() {
+        SharedPreferences options = getSharedPreferences("touchpad", MODE_PRIVATE);
+        padInput.invertScroll = options.getBoolean("scroll", false);
+    }
+
+    private void settings() {
+        String[] labels = {"Invert two-finger scrolling"};
+        new AlertDialog.Builder(this).setTitle("Touchpad settings")
+                .setMultiChoiceItems(labels, new boolean[]{padInput.invertScroll}, (dialog, index, enabled) -> {
+                    getSharedPreferences("touchpad", MODE_PRIVATE).edit()
+                            .putBoolean("scroll", enabled).apply();
+                    padInput.invertScroll = enabled;
+                })
+                .setPositiveButton("Done", null).show();
+    }
+
     private void expand(boolean on) {
         expanded = on;
+        updateBack();
         controls.setVisibility(on ? View.GONE : View.VISIBLE);
         expandButton.setText(on ? "Exit full screen" : "Full screen");
         getWindow().getDecorView().setSystemUiVisibility(on ?
@@ -272,7 +295,10 @@ public final class Remote extends Activity implements Link.Listener {
         brand.addView(device, dp(76), dp(46));
         summary = text("Battery   -      CPU   -      RAM   -", 12, Ui.MUTED);
         summary.setGravity(Gravity.CENTER);
-        controls.addView(summary, -1, dp(34));
+        LinearLayout info = line(controls, 44);
+        fill(info, summary);
+        Button settings = button("Settings", this::settings);
+        info.addView(settings, dp(82), -1);
 
         LinearLayout sliders = new LinearLayout(this);
         sliders.setOrientation(LinearLayout.VERTICAL);
@@ -342,6 +368,7 @@ public final class Remote extends Activity implements Link.Listener {
         padInput = new Touchpad(Math.max(1, dp(1) / 2), dp(16), this::send, (x, y) -> {
             if (link != null) link.move(x, y);
         });
+        loadPadSettings();
         pad.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(e);
             return touch(e);
@@ -614,6 +641,7 @@ public final class Remote extends Activity implements Link.Listener {
 
     protected void onDestroy() {
         alerts.close();
+        back.clear();
         clips.destroy();
         super.onDestroy();
     }
@@ -723,6 +751,7 @@ public final class Remote extends Activity implements Link.Listener {
         LaptopAudio.stop(this);
         disconnect();
         scanning = true;
+        updateBack();
         setContentView(new ScannerView(this));
     }
 
@@ -750,6 +779,7 @@ public final class Remote extends Activity implements Link.Listener {
     void scanned(String qr) {
         if (!scanning) return;
         scanning = false;
+        updateBack();
         setContentView(page);
         if (qr == null) status.setText("Camera unavailable");
         else connect(qr, false);

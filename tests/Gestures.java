@@ -44,6 +44,25 @@ public final class Gestures {
         pad.up(20);
         if (!events.equals(Arrays.asList("move,20,-20", "move,1,-1", "move,1,-1")))
             throw new AssertionError(events);
-        System.out.println("Gesture sequence passed");
+        for (int i = 1; i <= 2052; i++) {
+            events.clear();
+            pad.invertScroll = (i & 1) != 0;
+            int x = i + 5;
+            pad.down(1, 0);
+            pad.move(x + 1.25f, -x);
+            pad.move(x + 2, -x);
+            pad.up(50);
+            pad.down(0, 0);
+            pad.secondFinger(0);
+            pad.scroll(7);
+            pad.scroll(16 * i);
+            pad.scroll(0);
+            pad.up(40);
+            int ticks = pad.invertScroll ? i : -i;
+            if (!events.equals(Arrays.asList("move," + x + "," + -x,
+                    "move,1,0", "scroll,\"y\":" + ticks, "scroll,\"y\":" + -ticks)))
+                throw new AssertionError(events);
+        }
+        System.out.println("Gesture sequence and 2052 inversion cases passed");
     }
 }

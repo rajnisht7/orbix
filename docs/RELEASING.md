@@ -2,6 +2,10 @@
 
 The release pipeline publishes to **GitHub Releases**. It builds a directly installable Android APK, Debian and Arch packages, a Linux source bundle, a clean source ZIP and SHA-256 checksums. Google Play and distribution package registries are separate services.
 
+## External Arch package
+
+The release workflow generates the Arch binary package directly. A separately maintained AUR checkout needs `'libei: independent touchscreen input'` in the `optdepends` array of its PKGBUILD. After editing the package, regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO` and verify it lists libei before publishing.
+
 ## First push
 
 Extract the project and open a terminal **inside the folder containing README.md and .github**. Create an empty GitHub repository without an initial commit. Use Git so hidden workflow files are included.

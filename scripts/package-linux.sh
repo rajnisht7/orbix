@@ -15,6 +15,7 @@ install -Dm644 packaging/orbix.svg "$root/usr/share/icons/hicolor/scalable/apps/
 install -Dm644 -t "$root/usr/share/orbix" linux/*.py linux/kwin.js
 cp -R packaging/org.orbix.replies "$root/usr/share/orbix/"
 install -Dm644 -t "$root/usr/share/doc/orbix" docs/GUIDE.md SECURITY.md
+install -Dm644 LICENSE "$root/usr/share/doc/orbix/copyright"
 mkdir "$root/DEBIAN"
 cat >"$root/DEBIAN/control" <<CONTROL
 Package: orbix
@@ -90,8 +91,9 @@ done
 folder=orbix-$version
 install -Dm644 -t "$work/$folder/linux" linux/*.py linux/kwin.js
 cp -R packaging/org.orbix.replies "$work/$folder/"
-install -Dm644 -t "$work/$folder" requirements.txt SECURITY.md
+install -Dm644 -t "$work/$folder" requirements.txt SECURITY.md LICENSE
 install -Dm644 docs/GUIDE.md "$work/$folder/README.md"
 install -m755 start.sh "$work/$folder/"
 tar --owner=0 --group=0 -C "$work" -czf "$out/$folder-linux.tar.gz" "$folder"
-tar -tzf "$out/$folder-linux.tar.gz" >/dev/null
+cmp LICENSE "$work/deb/usr/share/doc/orbix/copyright"
+tar -xOzf "$out/$folder-linux.tar.gz" "$folder/LICENSE" | cmp LICENSE -

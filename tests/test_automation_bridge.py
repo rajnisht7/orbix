@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from notifications import Bridge
 from routines import Routines
 from server import Host, send, read
 

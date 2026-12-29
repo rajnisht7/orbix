@@ -2,6 +2,8 @@
 import asyncio
 import os
 import random
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -69,6 +71,10 @@ class Session(IsolatedAsyncioTestCase):
     async def negotiate(self, touch, fault, independent=False):
         source = portal.Portal(touch, "smooth")
         source.independent = independent
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        source.restore_path = Path(directory.name) / "grant"
+        source.restore_path.write_text("previous")
         device = 4 if independent else 2
         bus = Mock(unique_name=":1.7", connected=True)
         bus.connect = AsyncMock(return_value=bus)
@@ -82,7 +88,7 @@ class Session(IsolatedAsyncioTestCase):
             calls.append(msg.member)
             reply = SimpleNamespace(message_type=MessageType.METHOD_RETURN, body=[])
             if msg.member == "GetAll":
-                reply.body = [{"AvailableDeviceTypes": Variant("u", 2 if fault == "missing" else 7),
+                reply.body = [{"version": Variant("u", 4), "AvailableDeviceTypes": Variant("u", 2 if fault == "missing" else 7),
                                "AvailableSourceTypes": Variant("u", 3 if fault == "virtual" else 7),
                                "AvailableCursorModes": Variant("u", 1 if fault == "cursor" else 3)}]
             if msg.member == "OpenPipeWireRemote":
@@ -90,6 +96,12 @@ class Session(IsolatedAsyncioTestCase):
                 reply.unix_fds = [os.open(os.devnull, os.O_RDONLY)]
             if msg.member in ("CreateSession", "SelectDevices", "SelectSources", "Start"):
                 options = msg.body[-1]
+                if msg.member == ("SelectDevices" if touch else "SelectSources"):
+                    self.assertEqual(options["restore_token"].value, "previous")
+                    self.assertEqual(options["persist_mode"].value, 2)
+                else:
+                    self.assertNotIn("restore_token", options)
+                    self.assertNotIn("persist_mode", options)
                 if msg.member == "SelectSources":
                     self.assertEqual(options["types"].value, 4)
                     self.assertEqual(options["cursor_mode"].value, 2)
@@ -102,7 +114,8 @@ class Session(IsolatedAsyncioTestCase):
                 reply.body = [path]
                 info = {"size": Variant("(ii)", [1920, 1080]),
                         "source_type": Variant("u", 1 if fault == "physical" else 4)}
-                values = {"session_handle": Variant("s", "/session"),
+                values = {"restore_token": Variant("s", "next"),
+                          "session_handle": Variant("s", "/session"),
                           "devices": Variant("u", granted),
                           "streams": Variant("a(ua{sv})", [[55, info]])}
                 handler = bus.add_message_handler.call_args.args[0]
@@ -122,6 +135,7 @@ class Session(IsolatedAsyncioTestCase):
                     start.assert_not_called()
                 else:
                     await asyncio.wait_for(source.start(), 2)
+                    self.assertEqual(source.restore_path.read_text(), "next")
                     self.assertEqual("SelectDevices" in calls, touch)
                     self.assertIn("path=55", start.call_args.args)
                     self.assertIn("max-size-buffers=1", start.call_args.args)

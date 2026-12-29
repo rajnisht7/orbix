@@ -112,18 +112,18 @@ class Host:
             if isinstance(data, dict):
                 return {key: frozenset(items) for key, items in data.items()
                         if key in self.devices and isinstance(items, list)
-                        and all(isinstance(v, str) and v in REQUESTS | {"control", "computer"} for v in items)
-                        and ("control" not in items or "mirror" in items)}
+                        and all(isinstance(v, str) and v in REQUESTS | {"control", "computer", "restore"} for v in items)
+                        and ("mirror" in items or not {"control", "restore"}.intersection(items))}
         except (OSError, ValueError, RecursionError):
             pass
         return {}
 
     def set_approvals(self, key, items):
-        if key not in self.devices or not set(items) <= REQUESTS | {"control", "computer"}:
+        if key not in self.devices or not set(items) <= REQUESTS | {"control", "computer", "restore"}:
             raise ValueError("Unknown phone or permission")
         items = frozenset(items)
         if "mirror" not in items:
-            items = items - {"control"}
+            items = items - {"control", "restore"}
         old = self.approvals.get(key, frozenset())
         if old == items:
             return
@@ -134,15 +134,25 @@ class Host:
             updated.pop(key, None)
         tmp = self.policy.with_suffix(".tmp")
         tmp.write_text(json.dumps({k: sorted(v) for k, v in updated.items()}))
+        if (old ^ items) & {"restore", "control", "mirror"}:
+            self.clear_shares(key)
         os.replace(tmp, self.policy)
         self.approvals = updated
         for kind in old - items:
             if self.mirror.owner == key and (
                     (kind == "computer" and self.mirror.computer)
-                    or (kind in ("mirror", "control") and not self.mirror.computer)):
+                    or (kind in ("mirror", "control", "restore") and not self.mirror.computer)):
                 self.mirror.stop()
             elif self.streams.owners.get(kind) == key:
                 self.streams.stop(kind=kind)
+
+    def share_path(self, key, scope):
+        name = hashlib.sha256(key.encode()).hexdigest()
+        return self.policy.parent / f"share-{name}-{scope}"
+
+    def clear_shares(self, key):
+        for scope in ("mirror-view", "mirror-input", "extend-view", "extend-pointer", "extend-touch"):
+            self.share_path(key, scope).unlink(missing_ok=True)
 
     def invite(self, ip, port):
         self.ticket = secrets.token_urlsafe(32)

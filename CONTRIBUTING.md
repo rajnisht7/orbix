@@ -8,7 +8,7 @@ On Ubuntu 24.04 with the standard repositories enabled, install the following.
 
 ```sh
 sudo apt update
-sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good pulseaudio pulseaudio-utils
+sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 libei1 libeis1 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good pulseaudio pulseaudio-utils
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt
@@ -24,6 +24,8 @@ bash scripts/package-linux.sh
 ```
 
 The check script runs Python tests, a simulated pointer benchmark, a signed debug build, JVM probes, a TLS pairing and reconnect exercise, the dashboard in a temporary home, and a clipboard round trip under Xvfb. Keep graphical tests on an isolated display. They replace clipboard contents. CI signs a temporary APK with a disposable fixture, checks that incorrect credentials and tags fail, then discards the fixture. The package script extracts both native packages and compares their files with the staging tree. CI also tests installation on Ubuntu and in an Arch container.
+
+Set `ORBIX_QR_MATRIX=1` when running `bash scripts/check.sh` to exercise 2,052 QR payloads in addition to the live pairing round trip. The default run includes four regression payloads. The generated images are aligned and use ZXing's pure barcode mode. The Android camera still uses normal detection.
 
 Run the interaction checks after the main checks. They need Python 3.11+, FFmpeg with libvpx and Google Chrome or Chromium. Set `ORBIX_TEST_BROWSER` to an executable path to select a browser. The script fetches checksum-pinned Robolectric dependencies into a temporary directory. For offline runs, set `ROBOLECTRIC_JARS` to an existing directory prepared with `python3 tests/robolectric/dependencies.py /path/to/new-directory`.
 
