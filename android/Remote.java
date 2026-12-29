@@ -603,6 +603,7 @@ public final class Remote extends Activity implements Link.Listener {
     }
 
     protected void onDestroy() {
+        alerts.close();
         clips.destroy();
         super.onDestroy();
     }

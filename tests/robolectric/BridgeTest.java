@@ -89,12 +89,12 @@ public class BridgeTest {
         org.robolectric.android.controller.ActivityController<Remote> session =
                 Robolectric.buildActivity(Remote.class, open).setup();
         AlertsPanel panel = NotificationRelay.visible;
-        AlertDialog dialog = (AlertDialog)field(panel, "panel");
+        Dialog dialog = (Dialog)field(panel, "panel");
         assertTrue(dialog.isShowing());
         assertFalse(relay.unread);
         assertNull(Shadows.shadowOf(manager).getNotification(72));
         relay.receive(message(2));
-        assertEquals(3, ((android.widget.LinearLayout)field(panel, "rows")).getChildCount());
+        assertEquals(2, ((android.widget.LinearLayout)field(panel, "rows")).getChildCount());
         assertFalse(relay.unread);
         dialog.dismiss();
         relay.receive(message(3));
@@ -103,16 +103,86 @@ public class BridgeTest {
         assertNull(Shadows.shadowOf(manager).getNotification(72));
         ((android.view.View)field(panel, "bell")).performClick();
         assertEquals(android.view.View.GONE, dot.getVisibility());
-        ((AlertDialog)field(panel, "panel")).dismiss();
+        ((Dialog)field(panel, "panel")).dismiss();
         session.pause().stop();
         relay.receive(message(4));
         assertNotNull(Shadows.shadowOf(manager).getNotification(72));
         session.get().onNewIntent(new Intent().setAction(NotificationRelay.OPEN));
         session.restart().start().resume();
-        assertTrue(((AlertDialog)field(panel, "panel")).isShowing());
+        assertTrue(((Dialog)field(panel, "panel")).isShowing());
         assertFalse(relay.unread);
-        ((AlertDialog)field(panel, "panel")).dismiss();
+        ((Dialog)field(panel, "panel")).dismiss();
         session.pause().stop().destroy();
+    }
+
+    private android.view.View find(android.view.View view, String text) {
+        if (view instanceof android.widget.TextView &&
+                text.contentEquals(((android.widget.TextView)view).getText())) return view;
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup parent = (android.view.ViewGroup)view;
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                android.view.View match = find(parent.getChildAt(i), text);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    @Test public void fullPageInboxAndReply() throws Exception {
+        Activity app = Robolectric.buildActivity(Activity.class).setup().get();
+        AlertsPanel panel = new AlertsPanel(app, new android.widget.LinearLayout(app));
+        NotificationRelay.showOn(panel);
+        panel.show();
+        Dialog dialog = (Dialog)field(panel, "panel");
+        android.view.Window window = dialog.getWindow();
+        assertEquals(-1, window.getAttributes().width);
+        assertEquals(-1, window.getAttributes().height);
+        assertEquals(0, window.getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        assertEquals(0f, window.getAttributes().dimAmount, 0f);
+        android.view.View page = window.getDecorView().findViewById(android.R.id.content);
+        assertNotNull(find(page, "No notifications yet"));
+        android.view.View close = find(page, "×");
+        assertEquals("Close notifications", close.getContentDescription());
+        for (int width : new int[]{320, 360, 412}) {
+            int exact = android.view.View.MeasureSpec.EXACTLY;
+            page.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, exact),
+                    android.view.View.MeasureSpec.makeMeasureSpec(640, exact));
+            page.layout(0, 0, width, 640);
+            android.view.View bar = (android.view.View)close.getParent();
+            assertTrue(close.getLeft() > width / 2);
+            assertTrue(close.getRight() <= bar.getWidth());
+            assertTrue(close.getWidth() >= 48);
+            assertTrue(bar.getTop() < 100);
+        }
+        relay.receive(message(42));
+        android.widget.LinearLayout rows = (android.widget.LinearLayout)field(panel, "rows");
+        rows.getChildAt(0).performClick();
+        android.widget.EditText draft = (android.widget.EditText)find(rows, "");
+        draft.setText("नमस्ते");
+        relay.receive(message(43));
+        assertSame(draft, find(rows, "नमस्ते"));
+        find(rows, "Send reply").performClick();
+        JSONObject sent = new JSONObject(queue.remove());
+        assertEquals(message(42).getString("id"), sent.getString("id"));
+        assertEquals("नमस्ते", sent.getString("text"));
+        assertEquals(1, rows.getChildCount());
+        rows.getChildAt(0).performClick();
+        find(rows, "Done").performClick();
+        find(rows, "Cancel").performClick();
+        assertTrue(queue.isEmpty());
+        find(rows, "Done").performClick();
+        find(rows, "Run").performClick();
+        assertEquals("done", new JSONObject(queue.remove()).getString("action"));
+        relay.receive(message(44));
+        rows.getChildAt(0).performClick();
+        dialog.onBackPressed();
+        assertTrue(dialog.isShowing());
+        assertNull(find(rows, "Send reply"));
+        rows.getChildAt(0).performClick();
+        find(rows, "Remove locally").performClick();
+        assertTrue(queue.isEmpty());
+        close.performClick();
+        assertFalse(dialog.isShowing());
     }
 
     @Test public void backgroundPrivacy() throws Exception {

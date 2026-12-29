@@ -9,16 +9,23 @@ import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import java.util.Iterator;
+import android.text.TextUtils;
+import android.view.inputmethod.InputMethodManager;
+import java.util.Date;
 import org.json.JSONObject;
 
 final class AlertsPanel {
     private final Activity app;
     private final ImageButton bell;
     private final View dot;
-    private AlertDialog panel, detail;
+    private Dialog panel;
+    private LinearLayout rows;
+    private ScrollView scroll;
+    private TextView title, status;
+    private Button toggle, back;
     private String selection;
     private boolean interactive;
-    private LinearLayout rows;
+    private int listPosition;
 
     AlertsPanel(Activity app, LinearLayout header) {
         this.app = app;
@@ -53,107 +60,238 @@ final class AlertsPanel {
         return view;
     }
 
-    void refresh() {
-        NotificationRelay relay = NotificationRelay.current;
-        boolean open = panel != null && panel.isShowing();
-        if (relay != null && open) relay.read();
-        boolean unread = relay != null && relay.unread;
-        dot.setVisibility(unread ? View.VISIBLE : View.GONE);
-        bell.setContentDescription(unread ? "Notifications, unread" : "Notifications");
-        if (!open) return;
-        if (detail != null && (relay == null || !relay.contains(selection))) detail.dismiss();
-        else if (detail != null && !relay.active(selection) && interactive) detail.dismiss();
-        rows.removeAllViews();
-        panel.getButton(-1).setText(relay == null ? "Start" : "Stop");
-        if (relay == null) {
-            label(rows, "Enable Notifications for this phone in Orbix on Linux, then tap Start. "
-                    + "New laptop alerts will appear here. Orbix never reads phone notifications.", 15, Ui.TEXT);
-            return;
-        }
-        label(rows, NotificationRelay.status, 13, Ui.MINT);
-        java.util.List<JSONObject> messages = relay.alerts();
-        if (messages.isEmpty()) label(rows, "No laptop notifications yet", 15, Ui.MUTED);
-        for (JSONObject row : messages) {
-            LinearLayout card = new LinearLayout(app);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(Ui.tile(app, Ui.CARD, 15));
-            card.setPadding(dp(14), dp(9), dp(14), dp(9));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.topMargin = dp(8);
-            rows.addView(card, params);
-            String id = row.optString("id");
-            label(card, row.optString("app", "Laptop") + (relay.active(id) ? "" : " · Closed"), 12, Ui.MINT);
-            label(card, row.optString("title"), 16, Ui.TEXT).setTypeface(Typeface.DEFAULT_BOLD);
-            label(card, row.optString("body"), 14, Ui.MUTED).setMaxLines(2);
-            card.setOnClickListener(v -> inspect(relay, row));
-        }
-    }
-
-    private void inspect(NotificationRelay relay, JSONObject row) {
-        String id = row.optString("id");
-        selection = id;
-        LinearLayout content = column();
-        label(content, row.optString("body"), 16, Ui.TEXT);
-        boolean active = relay.active(id);
-        interactive = active;
-        EditText reply = new EditText(app);
-        boolean canReply = active && row.optBoolean("reply");
-        if (canReply) {
-            reply.setHint("Reply on laptop");
-            reply.setHintTextColor(Ui.MUTED);
-            reply.setTextColor(Ui.TEXT);
-            content.addView(reply);
-        }
-        JSONObject actions = row.optJSONObject("actions");
-        if (active && actions != null) {
-            Iterator<String> keys = actions.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                String name = actions.optString(key);
-                content.addView(Ui.button(app, name, () -> new AlertDialog.Builder(app)
-                        .setTitle("Run on laptop?").setMessage(name + "\n" + row.optString("title"))
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Run", (d, w) -> submit(relay, id, key, "")).show()));
-            }
-        }
-        AlertDialog.Builder dialog = new AlertDialog.Builder(app).setTitle(row.optString("title"))
-                .setView(scroll(content)).setNegativeButton("Back", null)
-                .setNeutralButton("Remove locally", (d, w) -> relay.dismiss(id));
-        if (canReply) dialog.setPositiveButton("Send", null);
-        detail = dialog.show();
-        if (canReply) detail.getButton(-1).setOnClickListener(v -> submit(relay, id, "", reply.getText().toString()));
-    }
-
-    private void submit(NotificationRelay relay, String id, String key, String text) {
-        if (relay.send(id, key, text)) detail.dismiss();
-        else Toast.makeText(app, "Action unavailable. Replies need 1 to 500 characters.", Toast.LENGTH_LONG).show();
-    }
-
-    private LinearLayout column() {
+    private LinearLayout group(boolean horizontal) {
         LinearLayout box = new LinearLayout(app);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(10), dp(16), dp(12));
+        box.setOrientation(horizontal ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (horizontal) box.setGravity(Gravity.CENTER_VERTICAL);
         return box;
     }
 
-    private ScrollView scroll(LinearLayout box) {
-        ScrollView scroll = new ScrollView(app);
-        scroll.setBackgroundColor(Ui.BG);
-        scroll.addView(box);
-        return scroll;
+    private void fill(LinearLayout parent, View child) {
+        parent.addView(child, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    private void heading(LinearLayout parent, String text, int size) {
+        TextView view = label(parent, text, size, Ui.TEXT);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
     }
 
     void show() {
         if (panel != null && panel.isShowing()) {
-            if (detail != null) detail.dismiss();
-            refresh();
+            showList();
             return;
         }
-        rows = column();
-        panel = new AlertDialog.Builder(app).setTitle("Laptop notifications").setView(scroll(rows))
-                .setNegativeButton("Close", null).setPositiveButton("Start", null).show();
-        panel.getButton(-1).setOnClickListener(v -> toggle());
+        listPosition = 0;
+        selection = null;
+        panel = new Dialog(app, android.R.style.Theme_Material_NoActionBar) {
+            @Override public void onBackPressed() {
+                if (selection != null) showList();
+                else super.onBackPressed();
+            }
+        };
+        Window window = panel.getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setDimAmount(0);
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.BG));
+        window.setStatusBarColor(Ui.BG);
+        window.setNavigationBarColor(Ui.BG);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        LinearLayout page = group(false);
+        page.setBackgroundColor(Ui.BG);
+        page.setFitsSystemWindows(true);
+
+        LinearLayout bar = group(true);
+        bar.setPadding(dp(18), dp(12), dp(12), dp(8));
+        page.addView(bar, -1, -2);
+        back = Ui.button(app, "‹ Back", this::showList);
+        bar.addView(back, dp(78), dp(48));
+        title = new TextView(app);
+        title.setTextSize(24);
+        title.setTextColor(Ui.TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        fill(bar, title);
+        Button close = Ui.button(app, "×", this::close);
+        close.setTextSize(26);
+        close.setContentDescription("Close notifications");
+        bar.addView(close, dp(48), dp(48));
+
+        LinearLayout connection = group(true);
+        connection.setPadding(dp(18), 0, dp(12), dp(8));
+        page.addView(connection, -1, -2);
+        status = new TextView(app);
+        status.setTextSize(14);
+        fill(connection, status);
+        toggle = Ui.button(app, "", this::toggle);
+        connection.addView(toggle, dp(88), dp(48));
+
+        scroll = new ScrollView(app);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(16), 0, dp(16), dp(20));
+        scroll.setVerticalScrollBarEnabled(false);
+        rows = group(false);
+        scroll.addView(rows, -1, -2);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        panel.setContentView(page);
+        panel.show();
+        window.setLayout(-1, -1);
         refresh();
+    }
+
+    void close() {
+        if (panel != null) panel.dismiss();
+    }
+
+    private void showList() {
+        if (panel.getCurrentFocus() != null) {
+            app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(
+                    panel.getCurrentFocus().getWindowToken(), 0);
+        }
+        selection = null;
+        refresh();
+        scroll.post(() -> scroll.scrollTo(0, listPosition));
+    }
+
+    void refresh() {
+        NotificationRelay relay = NotificationRelay.current;
+        boolean open = panel != null && panel.isShowing();
+        boolean unread = relay != null && relay.unread;
+        if (open && relay != null && selection == null && unread) {
+            relay.read();
+            unread = false;
+        }
+        dot.setVisibility(unread ? View.VISIBLE : View.GONE);
+        bell.setContentDescription(unread ? "Notifications, unread" : "Notifications");
+        if (!open) return;
+        toggle.setText(relay == null ? "Start" : "Stop");
+        Ui.tint(toggle, relay == null ? Ui.MINT : Ui.CARD, relay == null ? Ui.BG : Ui.TEXT);
+        status.setTextColor(relay == null ? Ui.MUTED : Ui.MINT);
+        status.setText("Laptop  ·  " + NotificationRelay.status);
+        if (selection != null) {
+            if (relay != null && relay.contains(selection) && (!interactive || relay.active(selection))) {
+                back.setText(unread ? "‹ Back •" : "‹ Back");
+                return;
+            }
+            showList();
+            return;
+        }
+
+        rows.removeAllViews();
+        back.setVisibility(View.GONE);
+        title.setVisibility(View.VISIBLE);
+        title.setText("Notifications");
+        java.util.List<JSONObject> messages = relay == null ? java.util.Collections.emptyList() : relay.alerts();
+        if (messages.isEmpty()) {
+            LinearLayout empty = card();
+            heading(empty, relay == null ? "Laptop alerts are off" : "No notifications yet", 18);
+            label(empty, relay == null
+                    ? "Enable Notifications for this phone in Orbix on Linux, then tap Start."
+                    : "New laptop notifications will appear here.", 15, Ui.MUTED);
+        }
+        for (JSONObject row : messages) {
+            LinearLayout item = message(relay, row, false);
+            item.setOnClickListener(v -> inspect(relay, row));
+        }
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = group(false);
+        android.graphics.drawable.GradientDrawable surface = Ui.tile(app, 0xff222e40, 18);
+        surface.setStroke(dp(1), 0xff304057);
+        card.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x2274ebcc), surface, null));
+        card.setPadding(dp(16), dp(12), dp(16), dp(13));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(10);
+        rows.addView(card, params);
+        return card;
+    }
+
+    private LinearLayout message(NotificationRelay relay, JSONObject row, boolean full) {
+        LinearLayout card = card();
+        LinearLayout meta = group(true);
+        card.addView(meta, -1, -2);
+        TextView source = new TextView(app);
+        String name = row.optString("app");
+        source.setText(name.isEmpty() ? "Laptop" : name);
+        source.setTypeface(Typeface.DEFAULT_BOLD);
+        source.setTextColor(Ui.MINT);
+        source.setTextSize(13);
+        source.setSingleLine();
+        source.setEllipsize(TextUtils.TruncateAt.END);
+        fill(meta, source);
+        long received = row.optLong("received");
+        String time = received > 0 ? android.text.format.DateFormat.getTimeFormat(app).format(new Date(received)) : "";
+        if (!relay.active(row.optString("id"))) time = time.isEmpty() ? "Closed" : "Closed  ·  " + time;
+        label(meta, time, 12, Ui.MUTED);
+        if (!row.optString("title").isEmpty()) heading(card, row.optString("title"), 17);
+        if (!row.optString("body").isEmpty()) {
+            TextView body = label(card, row.optString("body"), 15, 0xffc1cfde);
+            body.setLineSpacing(dp(2), 1);
+            if (!full) {
+                body.setMaxLines(3);
+                body.setEllipsize(TextUtils.TruncateAt.END);
+            }
+        }
+        return card;
+    }
+
+    private void inspect(NotificationRelay relay, JSONObject row) {
+        String id = row.optString("id");
+        if (relay != NotificationRelay.current || !relay.contains(id)) return;
+        selection = id;
+        listPosition = scroll.getScrollY();
+        title.setVisibility(View.INVISIBLE);
+        back.setText("‹ Back");
+        back.setVisibility(View.VISIBLE);
+        rows.removeAllViews();
+        scroll.scrollTo(0, 0);
+        message(relay, row, true);
+        interactive = relay.active(id);
+        if (interactive && row.optBoolean("reply")) {
+            LinearLayout editor = card();
+            EditText reply = new EditText(app);
+            reply.setHint("Write a reply");
+            reply.setHintTextColor(Ui.MUTED);
+            reply.setTextColor(Ui.TEXT);
+            reply.setMaxLines(5);
+            editor.addView(reply);
+            Button send = Ui.button(app, "Send reply", () -> {
+                String text = reply.getText().toString();
+                if (text.trim().isEmpty() || text.length() > 500) reply.setError("Use 1 to 500 characters");
+                else submit(relay, id, "", text);
+            });
+            Ui.tint(send, Ui.MINT, Ui.BG);
+            editor.addView(send, -1, dp(52));
+        }
+        JSONObject actions = row.optJSONObject("actions");
+        if (interactive && actions != null && actions.length() > 0) {
+            LinearLayout options = card();
+            heading(options, "Laptop actions", 16);
+            LinearLayout confirm = group(false);
+            Iterator<String> keys = actions.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                String name = actions.optString(key);
+                Button choice = Ui.button(app, name, () -> {
+                    confirm.removeAllViews();
+                    label(confirm, "Run on laptop? " + name, 15, Ui.TEXT);
+                    LinearLayout buttons = group(true);
+                    fill(buttons, Ui.button(app, "Cancel", confirm::removeAllViews));
+                    fill(buttons, Ui.button(app, "Run", () -> submit(relay, id, key, "")));
+                    confirm.addView(buttons);
+                    confirm.post(() -> confirm.requestRectangleOnScreen(new Rect(0, 0, confirm.getWidth(), confirm.getHeight())));
+                });
+                choice.setMinHeight(dp(48));
+                options.addView(choice, -1, -2);
+            }
+            options.addView(confirm);
+        }
+        rows.addView(Ui.button(app, "Remove locally", () -> relay.dismiss(id)), -1, dp(56));
+    }
+
+    private void submit(NotificationRelay relay, String id, String key, String text) {
+        if (!relay.send(id, key, text))
+            Toast.makeText(app, "Action unavailable. Check the laptop connection.", Toast.LENGTH_LONG).show();
     }
 
     void permissionGranted() {

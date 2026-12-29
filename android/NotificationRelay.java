@@ -273,13 +273,20 @@ public final class NotificationRelay extends Service {
                     inbox.remove(oldest);
                     deadlines.remove(oldest);
                 }
+                try {
+                    packet.put("received", System.currentTimeMillis());
+                } catch (JSONException invalid) {
+                    return;
+                }
                 inbox.put(id, packet);
                 deadlines.put(id, SystemClock.elapsedRealtime() + 600000);
                 unread = true;
                 expireActions();
                 if (visible == null && manager.areNotificationsEnabled()) {
+                    int icon = getResources().getIdentifier("bell", "drawable", getPackageName());
                     Notification alert = new Notification.Builder(this, CHANNEL)
-                            .setSmallIcon(android.R.drawable.stat_notify_chat)
+                            .setSmallIcon(icon == 0 ? android.R.drawable.stat_notify_chat : icon)
+                            .setColor(Ui.MINT).setColorized(false)
                             .setContentTitle("Orbix").setContentText("You have a new notification")
                             .setContentIntent(openInbox()).setAutoCancel(true)
                             .setVisibility(Notification.VISIBILITY_PRIVATE).build();

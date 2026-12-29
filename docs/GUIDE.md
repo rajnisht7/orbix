@@ -85,8 +85,8 @@ Each phone can save 32 routines of up to ten steps. Private windows and direct l
 
 1. Select your paired phone in Orbix on Linux. Open **Notifications** and enable sharing for this session. Desktop approval presets do not grant this access.
 2. Tap the bell at the top left of Orbix on Android, then **Start**. Allow Orbix to post notifications if prompted. This does not grant access to other phone notifications.
-3. While Orbix is visible, a red dot marks unread alerts. Opening the bell clears the dot. The open inbox updates directly. While Orbix is in the background, Android shows one generic alert. Tap it to open the same inbox.
-4. Tap a message for details. **Remove locally** removes only the phone copy. With the widget connected, eligible alerts also offer a reply field or supported action buttons. Confirm desktop actions before sending. Closed alerts remain readable with actions disabled.
+3. While Orbix is visible, a red dot marks unread alerts. Tap the bell for the full inbox. It clears the dot and shows the newest alerts first, with the time each arrived on your phone. While Orbix is in the background, Android shows one generic alert. Tap it to open the same inbox.
+4. Tap a message for details. **Back** returns to the list. The **×** at the top right closes the page without stopping alerts. New messages leave your reply draft in place while the selected alert is active. **Remove locally** removes only the phone copy. With the widget connected, eligible alerts also offer a reply field or supported action buttons. Confirm desktop actions before sending. Closed alerts remain readable with actions disabled.
 5. Stop from the inbox, ongoing Android connection notification or Linux switch. Disconnecting clears the inbox. Background delivery needs the running Android service and a connected KDE Plasma desktop. After a force stop or reboot, start listening again. There is no offline backlog.
 
 ### Optional Plasma replies
