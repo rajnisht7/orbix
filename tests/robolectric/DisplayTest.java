@@ -49,7 +49,7 @@ public class DisplayTest {
         assertNotNull(group(dialog.getWindow().getDecorView()));
         dialog.getButton(-1).performClick();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        assertFalse(selected.touch);
+        assertTrue(selected.touch);
         streams.disconnect();
     }
 
@@ -67,7 +67,7 @@ public class DisplayTest {
             assertTrue(phone.isChecked());
             if (i == 1) phone.performClick();
             assertTrue(landscape.isChecked());
-            assertFalse(touch.isChecked());
+            assertTrue(touch.isChecked());
             assertEquals(radios.getChildAt(0).getId(), radios.getCheckedRadioButtonId());
             if (i > 0) {
                 touch.performClick();
@@ -82,7 +82,7 @@ public class DisplayTest {
                 assertEquals(profiles[i], selected.profile);
                 assertEquals(i != 1, selected.phoneAudio);
                 assertEquals(i == 0, selected.landscape);
-                assertEquals(i > 0, selected.touch);
+                assertEquals(i == 0, selected.touch);
             }
         }
     }

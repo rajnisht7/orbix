@@ -24,6 +24,8 @@ final class MirrorView {
     private final LinearLayout head;
     private final Button reveal;
     private final DisplayAudio speaker;
+    private final Button browserButton;
+    private boolean browserAvailable;
     private final ImageView image;
     private final TextView state;
     private final Button rotateButton, previous, next;
@@ -88,6 +90,15 @@ final class MirrorView {
         reveal.setVisibility(View.GONE);
         canvas.addView(reveal, new FrameLayout.LayoutParams(Ui.dp(activity, 48), Ui.dp(activity, 48),
                 Gravity.TOP | Gravity.END));
+        browserButton = Ui.button(activity, "Phone browser", () -> {
+            if (browserAvailable && !closed && commands.offer("{\"op\":\"phoneBrowser\"}")) {
+                toolbar(false);
+                Toast.makeText(activity, "Opening separate Linux profile", Toast.LENGTH_SHORT).show();
+            }
+        });
+        browserButton.setVisibility(View.GONE);
+        canvas.addView(browserButton, new FrameLayout.LayoutParams(Ui.dp(activity, 156), Ui.dp(activity, 48),
+                Gravity.TOP | Gravity.START));
         speaker = display == null ? null : new DisplayAudio(activity, address, canvas);
         panel.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         tools = new LinearLayout(activity);
@@ -107,6 +118,7 @@ final class MirrorView {
     }
 
     private void toolbar(boolean show) {
+        browserButton.setVisibility(show && browserAvailable ? View.VISIBLE : View.GONE);
         head.setVisibility(show ? View.VISIBLE : View.GONE);
         reveal.setVisibility(show ? View.GONE : View.VISIBLE);
         dialog.getWindow().getDecorView().setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_VISIBLE
@@ -271,8 +283,11 @@ final class MirrorView {
                 if (granted && display == null) tools.setVisibility(View.VISIBLE);
                 if (speaker != null) {
                     speaker.connected = true;
-                    toolbar(false);
-                    if (display.phoneAudio && connection.displayAudio && LaptopAudio.status() == null)
+                    browserAvailable = connection.phoneBrowser;
+                    toolbar(display.touch && !granted);
+                    if (display.touch && !granted)
+                        Toast.makeText(activity, "View only. Enable display input for this phone on Linux and reconnect.", Toast.LENGTH_LONG).show();
+                    if (display.phoneAudio && connection.displayAudio)
                         speaker.select(true);
                 }
                 state.setText(granted ? "Control" : "View only");
@@ -283,6 +298,13 @@ final class MirrorView {
             BitmapFactory.Options options = new BitmapFactory.Options();
             while (!closed) {
                 JSONObject header = connection.header();
+                if (connection.phoneBrowser && header.has("phoneBrowser")) {
+                    String result = header.getString("phoneBrowser");
+                    activity.runOnUiThread(() -> {
+                        if (!closed) Toast.makeText(activity, result, Toast.LENGTH_LONG).show();
+                    });
+                    continue;
+                }
                 if (display != null && !header.has("size"))
                     throw new MirrorWire.Denied("Unexpected display message");
                 if (header.has("tabs")) {

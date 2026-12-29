@@ -91,13 +91,15 @@ async def playing_titles():
 
 
 class DisplayOutput:
-    def __init__(self, output, pactl):
+    def __init__(self, output, pactl, profile_label=None):
+        self.profile_label = profile_label
         self.output = output
         self.pactl = pactl
         self.name = "orbix_display_" + secrets.token_hex(6)
         self.windows = {}
         self.captions = {}
         self.browsers = {}
+        self.dedicated = set()
         self.include_shared = False
         self.moved = {}
         self.status = 0
@@ -111,11 +113,14 @@ class DisplayOutput:
         self.windows = {}
         self.captions = {}
         self.browsers = {}
+        self.dedicated.clear()
         for pid, screen, *details in rows:
             self.windows.setdefault(pid, set()).add(screen)
             if details:
                 app, title = details
                 self.captions.setdefault(pid, []).append((screen, title_key(title)))
+                if app.lower() == self.profile_label:
+                    self.dedicated.add(pid)
                 family = browser(app)
                 if family:
                     self.browsers.setdefault(family, set()).add(pid)
@@ -147,12 +152,20 @@ class DisplayOutput:
         await self.pactl("move-sink-input", str(index), output)
 
     def owners(self, props):
+        label = props.get("orbix.display")
+        if label and label != self.profile_label:
+            return set()
+        if label and self.dedicated:
+            return self.dedicated.copy()
         for key in ("application.process.id", "pipewire.sec.pid"):
             pid = str(props.get(key, ""))
             if pid.isdecimal() and len(pid) <= 10:
                 found = window_pid(self.windows, int(pid))
                 if found:
                     return {found}
+        if label:
+            # Never assign tagged playback by the browser's shared name.
+            return set()
         for key in ("application.process.binary", "application.name", "application.id"):
             family = browser(props.get(key, ""))
             if family in self.browsers:

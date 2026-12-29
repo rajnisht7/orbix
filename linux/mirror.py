@@ -171,6 +171,9 @@ class Live:
         self.context = context and source.control
         self.browser = False
         self.slots = asyncio.BoundedSemaphore(2)
+        self.open_browser = None
+        self.launch = None
+        self.last_launch = -10
         self.targets = {}
         self.wake = asyncio.Event()
 
@@ -236,11 +239,21 @@ class Live:
             reply = {"note": "Refresh Windows. Use Plasma 6 on Wayland or install wmctrl on X11."}
         await self.packet("windows", json.dumps(reply, ensure_ascii=False).encode())
 
+    async def browser_window(self):
+        result = await self.open_browser()
+        self.writer.write(json.dumps({"phoneBrowser": result}).encode() + b"\n")
+        await asyncio.wait_for(self.writer.drain(), 3)
+
     async def commands(self, reader, read):
         while True:
             message = await asyncio.wait_for(read(reader), 15)
             op = message.get("op")
             cursor = bool(getattr(self.source, "profile", None))
+            if cursor and op == "phoneBrowser" and self.open_browser:
+                if (self.launch is None or self.launch.done()) and time.monotonic() - self.last_launch > 2:
+                    self.last_launch = time.monotonic()
+                    self.launch = asyncio.create_task(self.browser_window())
+                continue
             if cursor and op not in ("ack", "move", "press", "release", *BUTTONS):
                 raise ValueError("Only pointer input is available on this display")
             if op == "ack":
@@ -265,6 +278,8 @@ class Live:
             for task in done:
                 task.result()
         finally:
+            if self.launch:
+                tasks.append(self.launch)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -344,6 +359,12 @@ class Mirror:
             if before:
                 from display_audio import new_output
                 self.audio_output = new_output(before, await outputs())
+                if source.control and self.audio_output:
+                    from display_pointer import DisplayPointer
+                    source.pointer = DisplayPointer(self.audio_output)
+                    if not await source.pointer.start():
+                        await source.pointer.close()
+                        source.pointer = None
 
         setup = asyncio.create_task(prepare())
         closed = asyncio.create_task(reader.read(1))
@@ -367,11 +388,17 @@ class Mirror:
                     reply["cursor"] = True
                 if self.audio_output:
                     reply["displayAudio"] = True
+                    reply["phoneBrowser"] = True
                 reply.update(extended=True, profile=profile, width=source.size[0], height=source.size[1])
             await send(writer, reply)
             self.control = source.control
             if live:
-                await Live(source, writer, context).run(reader, read)
+                live_view = Live(source, writer, context)
+                if self.audio_output:
+                    from phone_browser import open_window
+                    session, output = self.task, self.audio_output
+                    live_view.open_browser = lambda: open_window(host, digest, session, output)
+                await live_view.run(reader, read)
                 return
             due = 0
             while not main.is_closing() and digest in host.devices:

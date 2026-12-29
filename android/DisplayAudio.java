@@ -61,7 +61,7 @@ final class DisplayAudio {
         items.add(1, 1, 0, "Laptop speakers");
         items.add(1, 2, 1, active != null && !playing ? "Connecting…" : "Phone audio");
         if (playing && active.sharedChoice && ((state & 2) != 0 || active.includeShared))
-            items.add(0, 3, 2, "Include mixed app audio on phone").setCheckable(true).setChecked(active.includeShared);
+            items.add(0, 3, 2, "Move shared audio together to phone").setCheckable(true).setChecked(active.includeShared);
         else if (playing && (state & 2) != 0)
             items.add("Update Orbix on Linux for mixed audio").setEnabled(false);
         else if (playing && state == 0)
@@ -103,7 +103,7 @@ final class DisplayAudio {
             stream.stateChanged = value -> main.post(() -> {
                 if (active != wire) return;
                 if ((value & 2) != 0 && (state & 2) == 0)
-                    Toast.makeText(app, "Mixed audio stays on laptop. Tap the speaker to include it.",
+                    Toast.makeText(app, "Shared audio detected. Use ••• > Phone browser for separate playback on updated Linux hosts.",
                             Toast.LENGTH_LONG).show();
                 state = value;
                 render();

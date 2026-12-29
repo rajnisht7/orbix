@@ -1,4 +1,46 @@
 (function () {
+    if (typeof pointer !== "undefined") {
+        function position() {
+            const p = workspace.cursorPos;
+            let g;
+            for (const screen of workspace.screens) {
+                if (String(screen.name) === pointer) g = screen.geometry;
+            }
+            callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply", ticket,
+                     JSON.stringify(g ? [p.x, p.y, g.x, g.y, g.width, g.height] : []));
+        }
+        workspace.cursorPosChanged.connect(position);
+        workspace.screensChanged.connect(position);
+        position();
+        return;
+    }
+    if (typeof placement !== "undefined") {
+        let done = false;
+        function place(w) {
+            if (done || !w.normalWindow || w.deleted || placement.existing.includes(String(w.internalId))) return;
+            if (!placement.pids.includes(Number(w.pid)) &&
+                    String(w.resourceClass).toLowerCase() !== placement.label) return;
+            for (const screen of workspace.screens) {
+                if (String(screen.name) !== placement.output) continue;
+                done = true;
+                let confirmed = false;
+                function verify() {
+                    if (confirmed || !w.output || String(w.output.name) !== placement.output) return;
+                    confirmed = true;
+                    callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply",
+                             ticket, JSON.stringify({rows: []}));
+                }
+                w.outputChanged.connect(verify);
+                workspace.sendClientToScreen(w, screen);
+                workspace.activeWindow = w;
+                verify();
+                return;
+            }
+        }
+        workspace.windowAdded.connect(place);
+        for (const w of workspace.windowList()) place(w);
+        return;
+    }
     if (typeof audioOutputs !== "undefined" && audioOutputs) {
         const tracked = new Set();
         function report() {

@@ -16,7 +16,7 @@ public class SpeakerProbe {
                 throw new AssertionError("No active display");
             } catch (StreamWire.Refused expected) {}
             try (MirrorWire view = new MirrorWire(address, new DisplayMode("light", false, false))) {
-                assert !view.start(true) && view.displayAudio;
+                assert !view.start(true) && view.displayAudio && view.phoneBrowser;
                 Thread frames = new Thread(() -> {
                     try {
                         while (true) {

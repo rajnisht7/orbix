@@ -74,6 +74,7 @@ class Portal:
         self.bus = self.session = self.process = self.pump = None
         self.frame_ready = asyncio.Event()
         self.latest = None
+        self.pointer = None
         self.closed = False
 
     async def call(self, interface, member, signature="", body=None, path=ROOT):
@@ -206,7 +207,10 @@ class Portal:
         if self.held and op != "move":
             await self.release()
         if point:
-            await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
+            if self.pointer:
+                await self.pointer.move(self.notify, self.node, point, self.size)
+            else:
+                await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
             if op == "press":
                 self.held = True
                 await self.notify("PointerButton", "iu", 272, 1)
@@ -276,6 +280,9 @@ class Portal:
     async def close(self):
         with contextlib.suppress(Exception):
             await self.release()
+        if self.pointer:
+            await self.pointer.close()
+            self.pointer = None
         if self.pump:
             self.pump.cancel()
             await asyncio.gather(self.pump, return_exceptions=True)

@@ -39,3 +39,42 @@ workspace.screens.pop();
 workspace.screensChanged.emit();
 assert.deepEqual(rows[0], ["eDP-1"]);
 console.log("2052 simulated KWin window moves passed");
+
+const source = readFileSync("linux/kwin.js", "utf8");
+const monitor = {name: "Virtual-test", geometry: {x: -900, y: 200, width: 900, height: 1600}};
+workspace.screens.push(monitor);
+workspace.cursorPosChanged = signal();
+workspace.cursorPos = {x: 12, y: 45};
+let coords;
+vm.runInNewContext(source, {workspace, pointer: monitor.name, ticket: "t", destination: "d",
+    callDBus(...args) { coords = JSON.parse(args.at(-1)); }});
+assert.deepEqual(coords, [12, 45, -900, 200, 900, 1600]);
+for (let i = 0; i < 2052; i++) {
+    const label = "orbix-phone-" + i;
+    const pid = i + 100;
+    const old = {internalId: "old", normalWindow: true, pid, resourceClass: label};
+    const other = {...old, internalId: "other", pid: 1, resourceClass: "brave"};
+    const fresh = {...old, internalId: "new", pid: i % 2 ? 9 : pid,
+        resourceClass: i % 2 ? label : "brave", outputChanged: signal()};
+    windows.push(old, other);
+    if (i % 3 === 0) windows.push(fresh);
+    let moves = 0, replies = 0;
+    workspace.sendClientToScreen = (w, screen) => {
+        assert.equal(w, fresh);
+        assert.equal(screen, monitor);
+        moves++;
+        w.output = screen;
+        w.outputChanged.emit();
+    };
+    vm.runInNewContext(source, {workspace, destination: "d", ticket: "t", callDBus() { replies++; },
+        placement: {existing: ["old"], pids: [pid], label, output: monitor.name}});
+    workspace.windowAdded.emit(fresh);
+    assert.equal(workspace.activeWindow, fresh);
+    assert.equal(moves, 1);
+    assert.equal(replies, 1);
+    windows.length = 0;
+    workspace.cursorPos = {x: -900 + i % 900, y: 200 + i % 1600};
+    workspace.cursorPosChanged.emit();
+    assert.deepEqual(coords, [workspace.cursorPos.x, workspace.cursorPos.y, -900, 200, 900, 1600]);
+}
+console.log("2052 phone browser placements and cursor reports passed with simulated KWin");

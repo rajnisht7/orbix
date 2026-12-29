@@ -31,7 +31,7 @@ final class DisplayMode {
         body.setPadding(gap, gap, gap, gap);
         TextView hint = new TextView(app);
         hint.setText("Create an extra Wayland display. Approve it on Linux, then drag a window onto it. "
-                + "Arrange screens in Linux Display Settings. Keep Orbix open.");
+                + "For simultaneous videos on Plasma, use ••• > Phone browser (separate profile).");
         body.addView(hint);
         RadioGroup profiles = new RadioGroup(app);
         body.addView(profiles);
@@ -50,7 +50,8 @@ final class DisplayMode {
         landscape.setChecked(true);
         body.addView(landscape);
         CheckBox touch = new CheckBox(app);
-        touch.setText("Use touch as cursor · hold and move to drag");
+        touch.setChecked(true);
+        touch.setText("Request touch as cursor · hold and move to drag");
         body.addView(touch);
         CheckBox phone = new CheckBox(app);
         phone.setText("Play second-screen audio on phone (Plasma 6)");

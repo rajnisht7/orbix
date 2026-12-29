@@ -58,17 +58,15 @@ def check():
             next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
             assert await decision == expected
         for scope, touch, choice, expected in [("extend", False, "Allow", False),
-                                                ("extend_touch", False, "Allow", False),
-                                                ("extend_touch", True, "Allow", True),
+                                                ("extend_touch", False, "View only", False),
+                                                ("extend_touch", True, "Allow touch", True),
                                                 ("extend_touch", True, "Deny", None)]:
             decision = asyncio.create_task(active[0].mirror.approve("Phone", "127.0.0.1", scope))
             await asyncio.sleep(.08)
             dialog = next(w for w in children(root) if isinstance(w, tk.Toplevel)
                           and w.title() == "Second monitor · Orbix")
             boxes = [w for w in children(dialog) if isinstance(w, tk.Checkbutton)]
-            assert len(boxes) == int(scope == "extend_touch")
-            if touch:
-                boxes[0].invoke()
+            assert not boxes
             next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
             assert await decision is expected
             assert not dialog.winfo_exists()

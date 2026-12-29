@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import struct
+
+from phone_browser import profile_name
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -32,13 +35,33 @@ async def pulse(folder):
         "--use-pid-file=no", "--exit-idle-time=-1", stderr=asyncio.subprocess.DEVNULL)
 
 
-async def player(folder, channel):
+async def verify_laptop():
+    proc = await asyncio.create_subprocess_exec("parec", "--device=internal.monitor", "--raw",
+            "--channels=2", "--rate=48000", "--format=s16le", "--latency-msec=30",
+            stdout=asyncio.subprocess.PIPE)
+    try:
+        async with asyncio.timeout(3):
+            for _ in range(20):
+                samples = await proc.stdout.readexactly(19200)
+                pairs = list(struct.iter_unpack("<hh", samples))
+                assert not any(right for _, right in pairs), "Phone sound leaked to laptop"
+                if any(left for left, _ in pairs):
+                    return
+            raise AssertionError("Laptop silent")
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+        await proc.communicate()
+
+
+async def player(folder, channel, label=None):
     data = folder / str(channel)
     sample = b"\x00\x10\x00\x00" if channel == 0 else b"\x00\x00\x00\x10"
     data.write_bytes((sample * 48 + bytes(192)) * 24000)
     with data.open("rb") as source:
         return await asyncio.create_subprocess_exec("pacat", "-p", "--raw", "--rate=48000",
-            "--channels=2", "--latency-msec=30", stdin=source)
+            "--channels=2", "--latency-msec=30", stdin=source,
+            env=dict(os.environ, PULSE_PROP=f"orbix.display={label} module-stream-restore.id=sink-input-by-orbix:{label}") if label else None)
 
 
 async def run(folder, tasks):
@@ -51,12 +74,14 @@ async def run(folder, tasks):
                     break
             except RuntimeError:
                 pass
-    tasks.append(await player(folder, 0))
-    tasks.append(await player(folder, 1))
-    pc, phone = tasks[-2:]
     host = Host(folder, None, None)
     token = secrets.token_urlsafe(32)
     digest = hashlib.sha256(token.encode()).hexdigest()
+    label = profile_name(digest)
+    tasks.append(await player(folder, 0))
+    tasks.append(await player(folder, 1, label))
+    pc, phone = tasks[-2:]
+    verified = asyncio.Event()
     host.save({digest: "Test"})
     host.set_approvals(digest, {"mirror", "listen"})
     screens = ["eDP-1"]
@@ -72,13 +97,17 @@ async def run(folder, tasks):
     async def kwin(audio_outputs, changed=None):
         if not changed:
             return screens, []
-        rows = [[pc.pid, screens[0]], [phone.pid, output]]
+        rows = [[pc.pid, screens[0], "brave", "PQR"], [phone.pid, output, label, "ABC"]]
         changed(json.dumps({"rows": [screens, rows]}))
         while "listen" not in host.streams.ready:
             await asyncio.sleep(.02)
         await asyncio.sleep(2)
         assert await pactl("get-default-sink") == "internal"
         assert len({r.split()[1] for r in (await pactl("list", "short", "sink-inputs")).splitlines()}) == 2
+        inputs = json.loads(await pactl("--format=json", "list", "sink-inputs"))
+        assert sum(row["properties"].get("orbix.display") == label for row in inputs) == 1
+        await verify_laptop()
+        verified.set()
         changed(json.dumps({"rows": [screens, rows + [[phone.pid, screens[0]]]]}))
         await asyncio.sleep(3)
         assert len({r.split()[1] for r in (await pactl("list", "short", "sink-inputs")).splitlines()}) == 1
@@ -95,7 +124,7 @@ async def run(folder, tasks):
                 stdin=asyncio.subprocess.PIPE)
             tasks.append(client)
             await client.communicate((address + "\n").encode())
-            assert client.returncode == 0
+            assert client.returncode == 0 and verified.is_set()
             while host.streams.active:
                 await asyncio.sleep(.02)
             assert await pactl("get-default-sink") == "internal"

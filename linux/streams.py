@@ -48,6 +48,7 @@ class Device:
         self.kind = kind
         self.camera = None
         self.display = None
+        self.profile_label = None
         self.route = None
         self.modules = []
         self.proc = None
@@ -71,7 +72,7 @@ class Device:
             if not sink or sink.startswith("orbix_"):
                 raise RuntimeError("Choose a laptop audio output first")
             if self.display:
-                route = DisplayOutput(self.display, pactl)
+                route = DisplayOutput(self.display, pactl, self.profile_label)
                 await self.module("module-null-sink", "sink_name=" + route.name, "rate=48000",
                                   "channels=2", "sink_properties=device.description=Orbix_Phone")
                 self.route = route
@@ -197,6 +198,8 @@ class Streams:
         device = Device(kind)
         if display:
             self.display_task = owner
+            from phone_browser import profile_name
+            device.profile_label = profile_name(digest)
             device.display = mirror.audio_output
 
         async def decide():

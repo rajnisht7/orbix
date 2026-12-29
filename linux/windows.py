@@ -29,7 +29,7 @@ class WindowReply(ServiceInterface):
             self.response.set_result(payload)
 
 
-async def kwin(target="", factory=MessageBus, changed=None, identity=False, audio_outputs=False):
+async def kwin(target="", factory=MessageBus, changed=None, identity=False, audio_outputs=False, placement=None, pointer=None):
     ticket = secrets.token_hex(16)
     receiver = WindowReply(ticket, changed)
     bus = await asyncio.wait_for(factory().connect(), 2)
@@ -49,7 +49,7 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False, audi
     label = "deskpilot-" + ticket
     try:
         source = Path(__file__).with_name("kwin.js").read_text()
-        if changed and not audio_outputs:
+        if changed and not audio_outputs and not pointer:
             source = """
                 function reportFocus() {
                     const w = workspace.activeWindow;
@@ -61,6 +61,10 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False, audi
                 reportFocus();
             """
         variables = {"ticket": ticket, "target": target, "destination": bus.unique_name, "identity": identity}
+        if pointer:
+            variables.update(pointer=pointer)
+        if placement:
+            variables.update(placement=placement)
         if audio_outputs:
             variables.update(audioOutputs=True, watchAudio=changed is not None)
         with tempfile.TemporaryDirectory(prefix="deskpilot-") as folder:
@@ -72,7 +76,7 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False, audi
                 if number < 0:
                     raise OSError("KWin rejected script")
                 await call("run", script=number)
-                payload = await asyncio.wait_for(receiver.response, 2)
+                payload = await asyncio.wait_for(receiver.response, 10 if placement else 2)
                 if changed:
                     await bus.wait_for_disconnect()
                     return

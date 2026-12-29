@@ -85,6 +85,42 @@ public class SpeakerTest {
         assertFalse(speaker.connected);
     }
 
+    @Test public void browserAndDirectTouch() throws Exception {
+        MirrorView view = new MirrorView(app, address, null, null, new DisplayMode("smooth", true, false));
+        ((Dialog) value(view, "dialog")).show();
+        Button launch = (Button) value(view, "browserButton");
+        Button reveal = (Button) value(view, "reveal");
+        reveal.performClick();
+        assertEquals(View.GONE, launch.getVisibility());
+        for (String field : new String[]{"browserAvailable", "direct", "control"}) {
+            java.lang.reflect.Field flag = MirrorView.class.getDeclaredField(field);
+            flag.setAccessible(true);
+            flag.setBoolean(view, true);
+        }
+        reveal.performClick();
+        assertEquals(View.VISIBLE, launch.getVisibility());
+        launch.performClick();
+        java.util.Queue<?> queue = (java.util.Queue<?>) value(view, "commands");
+        assertEquals("{\"op\":\"phoneBrowser\"}", queue.remove());
+        assertEquals(View.GONE, launch.getVisibility());
+        ImageView image = (ImageView) value(view, "image");
+        ((Viewport) value(view, "viewport")).layout(800, 450, 1600, 900);
+        for (int i = 0; i < 2052; i++) {
+            int x = i * 19 % 800, y = i * 31 % 450;
+            for (int action : new int[]{0, 1}) {
+                MotionEvent e = MotionEvent.obtain(i * 100L, i * 100L + 30 * action, action, x, y, 0);
+                assertTrue(image.dispatchTouchEvent(e));
+                e.recycle();
+            }
+            assertEquals("move", new org.json.JSONObject(queue.remove().toString()).getString("op"));
+            org.json.JSONObject tap = new org.json.JSONObject(queue.remove().toString());
+            assertEquals("tap", tap.getString("op"));
+            assertEquals(x / 800., tap.getDouble("x"), .00001);
+            assertEquals(y / 450., tap.getDouble("y"), .00001);
+        }
+        view.close();
+    }
+
     @Test public void menuAndDismissal() {
         output.connected = true;
         output.reveal();
