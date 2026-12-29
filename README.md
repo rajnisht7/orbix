@@ -11,10 +11,13 @@ Use your phone as a touchpad, switch windows, share a screenshot or ask Orbix to
 </p>
 
 <details>
-<summary>Touchpad settings and screen sharing permissions</summary>
+<summary>Touchpad settings, keyboard and screen sharing permissions</summary>
 
 <p align="center">
   <img src="docs/screenshots/settings.png" width="26%" alt="Android touchpad settings with inverted scrolling enabled">
+  <img src="docs/screenshots/keyboard.png" width="26%" alt="Android keyboard with modifiers, arrows and function keys">
+</p>
+<p align="center">
   <img src="docs/screenshots/approvals.png" width="69%" alt="Linux approvals for screen sharing, Wayland and input">
 </p>
 </details>
