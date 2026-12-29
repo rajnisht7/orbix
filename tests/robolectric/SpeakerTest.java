@@ -1,0 +1,101 @@
+package dev.deskpilot.remote;
+
+import android.app.*;
+import android.os.Looper;
+import android.view.*;
+import android.widget.*;
+import java.time.Duration;
+import org.junit.*;
+import static org.junit.Assert.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowPopupMenu;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35, manifest = Config.NONE)
+public class SpeakerTest {
+    private final String address = "deskpilot1|127.0.0.1|1|" + "a".repeat(64) + "|" + "x".repeat(43);
+    private Activity app;
+    private DisplayAudio output;
+    private FrameLayout frame;
+
+    @Before public void start() {
+        app = Robolectric.buildActivity(Activity.class).setup().get();
+        frame = new FrameLayout(app);
+        app.setContentView(frame);
+        output = new DisplayAudio(app, address, frame);
+    }
+
+    private void advance(int millis) {
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis));
+    }
+
+    @Test public void visibilityAndDeadline() {
+        output.reveal();
+        assertEquals(View.GONE, output.icon.getVisibility());
+        output.connected = true;
+        for (int i = 0; i < 2052; i++) {
+            output.reveal();
+            int delay = (i * 53) % 10000;
+            advance(delay);
+            output.reveal();
+            advance(9999 - delay);
+            assertEquals(View.VISIBLE, output.icon.getVisibility());
+            advance(delay);
+            assertEquals(View.VISIBLE, output.icon.getVisibility());
+            advance(1);
+            assertEquals(View.GONE, output.icon.getVisibility());
+        }
+        output.reveal();
+        output.close();
+        output.reveal();
+        assertEquals(View.GONE, output.icon.getVisibility());
+    }
+
+    private Object value(MirrorView view, String name) throws Exception {
+        java.lang.reflect.Field f = MirrorView.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(view);
+    }
+
+    @Test public void tapInViewOnlyModeAndMirrorIsolation() throws Exception {
+        MirrorView mirror = new MirrorView(app, address, null, null);
+        assertNull(value(mirror, "speaker"));
+        mirror.close();
+        MirrorView view = new MirrorView(app, address, null, null, new DisplayMode("smooth", false, false));
+        Dialog dialog = (Dialog) value(view, "dialog");
+        dialog.show();
+        DisplayAudio speaker = (DisplayAudio) value(view, "speaker");
+        speaker.connected = true;
+        ImageView image = (ImageView) value(view, "image");
+        assertEquals(View.GONE, speaker.icon.getVisibility());
+        long now = android.os.SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(now, now + action * 30, action, 40, 40, 0);
+            image.dispatchTouchEvent(event);
+            event.recycle();
+        }
+        assertEquals(View.VISIBLE, speaker.icon.getVisibility());
+        assertTrue(((java.util.Queue<?>) value(view, "commands")).isEmpty());
+        speaker.icon.performClick();
+        advance(10000);
+        assertEquals(View.GONE, speaker.icon.getVisibility());
+        view.close();
+        assertFalse(speaker.connected);
+    }
+
+    @Test public void menuAndDismissal() {
+        output.connected = true;
+        output.reveal();
+        assertEquals(Gravity.TOP | Gravity.END, ((FrameLayout.LayoutParams) output.icon.getLayoutParams()).gravity);
+        output.icon.performClick();
+        PopupMenu menu = ShadowPopupMenu.getLatestPopupMenu();
+        assertEquals(2, menu.getMenu().size());
+        assertTrue(menu.getMenu().findItem(1).isChecked());
+        assertFalse(menu.getMenu().findItem(2).isChecked());
+        menu.getMenu().performIdentifierAction(1, 0);
+        output.close();
+        assertEquals(View.GONE, output.icon.getVisibility());
+    }
+}

@@ -6,6 +6,7 @@ python3 -m unittest discover -s tests
 python3 tests/automation_matrix.py
 dbus-run-session -- python3 tests/notification_bus.py
 node tests/plasma_reply.mjs
+node tests/kwin_audio.mjs
 python3 tests/latency.py
 bash android/build.sh debug
 out=android/build/check
@@ -25,6 +26,7 @@ python3 tests/desktop_requests.py
 python3 tests/interop.py
 python3 tests/agent_transport.py
 python3 tests/stream_transport.py
+python3 tests/speaker_transport.py
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 HOME="$home" xvfb-run -a python3 tests/gui.py

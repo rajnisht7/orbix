@@ -12,7 +12,7 @@ final class MirrorWire implements AutoCloseable {
     private OutputStream output;
     private int requested;
     private final DisplayMode display;
-    boolean feedback;
+    boolean feedback, displayAudio;
     String thread = "";
 
     boolean computer(int rounds) throws Exception {
@@ -52,6 +52,7 @@ final class MirrorWire implements AutoCloseable {
         JSONObject hello = request(message.toString());
         if (display != null && !display.matches(hello))
             throw new Denied("Second monitor unavailable. Update Orbix on Linux.");
+        displayAudio = display != null && Boolean.TRUE.equals(hello.opt("displayAudio"));
         feedback = computer && requested > 0 && hello.optInt("rounds") == requested;
         if (computer && !thread.isEmpty() && !hello.optBoolean("tabOnly"))
             throw new Denied("Private page sharing unavailable");

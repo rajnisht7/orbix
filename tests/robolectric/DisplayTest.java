@@ -63,6 +63,9 @@ public class DisplayTest {
             ViewGroup body = (ViewGroup) radios.getParent();
             CheckBox landscape = (CheckBox) body.getChildAt(2);
             CheckBox touch = (CheckBox) body.getChildAt(3);
+            CheckBox phone = (CheckBox) body.getChildAt(4);
+            assertTrue(phone.isChecked());
+            if (i == 1) phone.performClick();
             assertTrue(landscape.isChecked());
             assertFalse(touch.isChecked());
             assertEquals(radios.getChildAt(0).getId(), radios.getCheckedRadioButtonId());
@@ -77,6 +80,7 @@ public class DisplayTest {
             if (cancel) assertNull(selected);
             else {
                 assertEquals(profiles[i], selected.profile);
+                assertEquals(i != 1, selected.phoneAudio);
                 assertEquals(i == 0, selected.landscape);
                 assertEquals(i > 0, selected.touch);
             }

@@ -7,7 +7,7 @@ BLOCK = 1920  # 10 ms, stereo PCM
 WINDOW = 4
 
 
-async def stream(source, reader, writer):
+async def stream(source, reader, writer, route=None):
     pending = asyncio.Queue(maxsize=2)
     slots = asyncio.BoundedSemaphore(WINDOW)
 
@@ -21,7 +21,8 @@ async def stream(source, reader, writer):
     async def transmit():
         while True:
             await asyncio.wait_for(slots.acquire(), 8)
-            writer.write(await pending.get())
+            packet = await pending.get()
+            writer.write(bytes([route.status]) + packet if route else packet)
             await asyncio.wait_for(writer.drain(), 3)
 
     async def feedback():

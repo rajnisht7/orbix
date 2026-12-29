@@ -11,6 +11,19 @@ final class StreamWire implements AutoCloseable {
     DataOutputStream output;
     volatile boolean closed;
     boolean realtime;
+    private boolean routed;
+    private int lastState = -1;
+    java.util.function.IntConsumer stateChanged;
+
+    long timestamp() throws IOException {
+        if (routed) {
+            int state = input.readUnsignedByte();
+            if (state > 3) throw new IOException("Bad audio state");
+            if (state != lastState && stateChanged != null) stateChanged.accept(state);
+            lastState = state;
+        }
+        return realtime ? input.readLong() : 0;
+    }
 
     StreamWire(String address) {
         link = new Link(address, "Stream", null);
@@ -21,12 +34,21 @@ final class StreamWire implements AutoCloseable {
     }
 
     void start(String kind, boolean background) throws Exception {
+        start(kind, background, false);
+    }
+
+    void displayAudio() throws Exception {
+        start("listen", false, true);
+    }
+
+    private void start(String kind, boolean background, boolean display) throws Exception {
         SSLSocket socket = link.connect();
         socket.setSoTimeout("camera".equals(kind) ? 120000 : 65000);
         input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         output = new DataOutputStream(socket.getOutputStream());
         JSONObject request = new JSONObject().put("channel", "stream").put("kind", kind).put("token", link.token());
         if (kind.equals("listen")) request.put("audio", 2).put("background", background);
+        if (display) request.put("kind", "display_audio");
         output.write((request + "\n").getBytes(StandardCharsets.UTF_8));
         StringBuilder header = new StringBuilder();
         while (header.length() < 1024) {
@@ -35,12 +57,21 @@ final class StreamWire implements AutoCloseable {
                 JSONObject reply = new JSONObject(header.toString());
                 if (!reply.optBoolean("ready")) throw new Refused(reply.optString("error", "Stream unavailable"));
                 realtime = reply.optInt("audio") == 2;
+                if (display && (!realtime || !Boolean.TRUE.equals(reply.opt("displayAudio"))))
+                    throw new Refused("Update Orbix on Linux to switch audio");
+                routed = display;
                 socket.setSoTimeout(12000);
                 return;
             }
             header.append((char) b);
         }
         throw new IOException("Invalid stream response");
+    }
+
+    void activateOutput() throws IOException {
+        if (!routed) return;
+        output.writeByte('!');
+        if (input.read() != '1') throw new Refused("Could not switch laptop output");
     }
 
     void frame(byte[] jpeg, int rotation) throws IOException {

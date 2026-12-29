@@ -10,9 +10,15 @@ final class DisplayMode {
 
     final String profile;
     final boolean touch;
+    final boolean phoneAudio;
     final boolean landscape;
 
     DisplayMode(String profile, boolean touch, boolean landscape) {
+        this(profile, touch, landscape, false);
+    }
+
+    DisplayMode(String profile, boolean touch, boolean landscape, boolean phoneAudio) {
+        this.phoneAudio = phoneAudio;
         this.profile = profile;
         this.touch = touch;
         this.landscape = landscape;
@@ -46,12 +52,16 @@ final class DisplayMode {
         CheckBox touch = new CheckBox(app);
         touch.setText("Request taps and scrolling");
         body.addView(touch);
+        CheckBox phone = new CheckBox(app);
+        phone.setText("Play second-screen audio on phone (Plasma 6)");
+        phone.setChecked(true);
+        body.addView(phone);
         ScrollView scroll = new ScrollView(app);
         scroll.addView(body);
         new AlertDialog.Builder(app).setTitle("Second monitor").setView(scroll)
                 .setNegativeButton("Cancel", null).setPositiveButton("Extend", (d, which) -> {
                     int i = profiles.indexOfChild(profiles.findViewById(profiles.getCheckedRadioButtonId()));
-                    if (i >= 0) start.open(new DisplayMode(keys[i], touch.isChecked(), landscape.isChecked()));
+                    if (i >= 0) start.open(new DisplayMode(keys[i], touch.isChecked(), landscape.isChecked(), phone.isChecked()));
                 }).show();
     }
 

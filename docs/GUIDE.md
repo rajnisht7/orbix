@@ -61,7 +61,17 @@ Update both apps. Use a Wayland desktop with a ScreenCast portal that offers vir
 | Sharp | 1920 × 1200 | 30 fps | Text and documents |
 | Light | 960 × 600 | 60 fps | Slower networks and phones |
 
-The compositor chooses the desktop size. Orbix fits the stream inside the selected limits without upscaling. Rotating the viewer changes the phone orientation only. The stream uses JPEG over the local TLS connection. Frame rate depends on the desktop refresh rate, motion, encoding, network and phone. If motion stutters, close the viewer and restart with Light. For sound, start **Laptop audio** separately.
+The compositor chooses the desktop size. Orbix fits the stream inside the selected limits without upscaling. Rotating the viewer changes the phone orientation only. The stream uses JPEG over the local TLS connection. Frame rate depends on the desktop refresh rate, motion, encoding, network and phone. If motion stutters, close the viewer and restart with Light.
+
+### Second monitor audio
+
+On Plasma 6, **Play second-screen audio on phone** starts enabled. Turn it off before extending to start on laptop speakers. Android uses its current media output, including connected headphones. Approve laptop audio on Linux if asked. The existing **Laptop audio** approval applies.
+
+Tap the extended picture to reveal the speaker at the top right. Choose **Phone audio** or **Laptop speakers**. Tapping again resets the ten-second timer. With touch control enabled, a tap on the picture still clicks the remote window. Closing the display or disconnecting puts routed players back on their previous Linux outputs.
+
+Orbix uses KWin window ownership and PulseAudio playback streams. It follows a player when you move its window between screens. The default Linux output stays unchanged. A process with windows on both displays stays on the laptop because its sound can be mixed. For two browser videos, use separate browsers such as Brave and Firefox. A minimized window still belongs to its display. Unmatched streams, unsupported desktops and applications that bypass PulseAudio stay on Linux.
+
+Use the [audio dependencies](#audio-and-video) above, with a recent pactl supporting JSON and a working KWin scripting interface. If you already started **A/V → Laptop audio**, that separate whole-output stream continues until you stop it or choose a speaker. Selecting phone audio replaces it with second-screen playback.
 
 ## Mirror
 

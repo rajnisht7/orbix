@@ -1,4 +1,30 @@
 (function () {
+    if (typeof audioOutputs !== "undefined" && audioOutputs) {
+        function report() {
+            const screens = [];
+            for (const screen of workspace.screens) screens.push(String(screen.name));
+            const windows = [];
+            if (watchAudio) {
+                for (const w of workspace.windowList()) {
+                    if (w.deleted || (!w.normalWindow && !w.dialog) || !(w.pid > 0)) continue;
+                    windows.push([Number(w.pid), w.output ? String(w.output.name) : ""]);
+                }
+            }
+            callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply",
+                     ticket, JSON.stringify({rows: [screens, windows]}));
+        }
+        if (watchAudio) {
+            for (const w of workspace.windowList()) w.outputChanged.connect(report);
+            workspace.windowAdded.connect(w => {
+                w.outputChanged.connect(report);
+                report();
+            });
+            workspace.windowRemoved.connect(report);
+            workspace.screensChanged.connect(report);
+        }
+        report();
+        return;
+    }
     const rows = [];
     let switched = false;
     for (const w of workspace.windowList()) {

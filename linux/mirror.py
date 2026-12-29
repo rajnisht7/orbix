@@ -268,6 +268,7 @@ class Live:
 
 class Mirror:
     def __init__(self):
+        self.audio_output = None
         self.owner = self.control = None
         self.task = self.main = self.approve = self.dismiss = None
         self.stopping = self.computer = self.extended = False
@@ -331,7 +332,14 @@ class Mirror:
                 raise RuntimeError("Sharing declined")
             if source is None:
                 source = Portal(mode, profile) if self.extended else screen(mode)
+            before = None
+            if self.extended:
+                from display_audio import outputs
+                before = await outputs()
             await asyncio.wait_for(source.start(), 65)
+            if before:
+                from display_audio import new_output
+                self.audio_output = new_output(before, await outputs())
 
         setup = asyncio.create_task(prepare())
         closed = asyncio.create_task(reader.read(1))
@@ -351,6 +359,8 @@ class Mirror:
                 return
             reply = {"control": source.control, "live": live}
             if self.extended:
+                if self.audio_output:
+                    reply["displayAudio"] = True
                 reply.update(extended=True, profile=profile, width=source.size[0], height=source.size[1])
             await send(writer, reply)
             self.control = source.control
@@ -380,6 +390,9 @@ class Mirror:
             await send(writer, {"error": reason[:120]})
         finally:
             self.stopping = True
+            self.audio_output = None
+            if self.extended and hasattr(host, "streams"):
+                host.streams.end_display(self.task)
             if self.dismiss:
                 self.dismiss()
             setup.cancel()

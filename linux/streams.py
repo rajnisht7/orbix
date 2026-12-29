@@ -10,6 +10,7 @@ import time
 from PIL import Image, ImageOps
 
 import audio
+from display_audio import DisplayOutput
 from webcam import webcam_device
 
 
@@ -46,13 +47,15 @@ class Device:
     def __init__(self, kind):
         self.kind = kind
         self.camera = None
+        self.display = None
+        self.route = None
         self.modules = []
         self.proc = None
 
     async def module(self, *args):
         number = await pactl("load-module", *args)
         if not number.isdecimal():
-            raise RuntimeError("Could not create virtual microphone")
+            raise RuntimeError("Could not create virtual audio device")
         self.modules.append(number)
 
     async def start(self):
@@ -67,6 +70,15 @@ class Device:
             sink = await pactl("get-default-sink")
             if not sink or sink.startswith("orbix_"):
                 raise RuntimeError("Choose a laptop audio output first")
+            if self.display:
+                route = DisplayOutput(self.display, pactl)
+                await self.module("module-null-sink", "sink_name=" + route.name, "rate=48000",
+                                  "channels=2", "sink_properties=device.description=Orbix_Phone")
+                self.route = route
+                await route.start()
+                if await pactl("get-default-sink") == route.name:
+                    raise RuntimeError("Linux selected the phone as its default. Check audio settings.")
+                sink = route.name
             command = ("parec", *PCM, "--latency-msec=20", "--process-time-msec=10",
                         "--channels=2", "--device=" + sink + ".monitor")
         else:
@@ -109,6 +121,9 @@ class Device:
                 await asyncio.sleep(max(0, start + 1 / 30 - time.monotonic()))
 
     async def close(self):
+        if self.route:
+            with suppress(OSError, RuntimeError, TimeoutError):
+                await self.route.close()
         if self.proc:
             if self.proc.stdin:
                 self.proc.stdin.close()
@@ -127,8 +142,13 @@ class Streams:
         self.owners = {}
         self.ready = set()
         self.listener = None
+        self.display_task = None
         self.closing = set()
         self.approve = self.dismiss = None
+
+    def end_display(self, task):
+        if self.display_task is task:
+            self.stop(kind="listen")
 
     def disconnect(self, writer):
         for name in TITLES:
@@ -145,6 +165,25 @@ class Streams:
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
+        display = kind == "display_audio"
+        if display:
+            kind = "listen"
+            mirror = host.mirror
+            if (not realtime or background or not mirror.extended or mirror.stopping
+                    or mirror.control is None or mirror.owner != digest or mirror.main is not main
+                    or not main or mirror.task is None):
+                await send(writer, {"error": "An active second monitor is required"})
+                return
+            if not mirror.audio_output:
+                await send(writer, {"error": "Could not identify the new Plasma 6 output"})
+                return
+            owner = mirror.task
+            if self.owners.get(kind) == digest:
+                # A previous output may still be releasing its sink.
+                await asyncio.wait([self.active[kind][1]], timeout=1.5)
+            if mirror.task is not owner or mirror.stopping or main.is_closing():
+                return
+            grants = host.approvals.get(digest, ())
         if (not isinstance(kind, str) or kind not in TITLES or kind in self.active
                 or (not self.approve and kind not in grants)
                 or not main or digest not in host.devices):
@@ -156,10 +195,15 @@ class Streams:
         if independent:
             self.listener = digest
         device = Device(kind)
+        if display:
+            self.display_task = owner
+            device.display = mirror.audio_output
 
         async def decide():
             if kind in grants:
                 return True
+            if display:
+                return await self.approve(kind, host.devices[digest], ip, True)
             return await self.approve(kind, host.devices[digest], ip)
 
         approval = asyncio.create_task(decide())
@@ -184,11 +228,37 @@ class Streams:
             if kind != "listen" or realtime:
                 closed.cancel()
                 await asyncio.gather(closed, return_exceptions=True)
-            await send(writer, {"ready": True, "audio": 2 if realtime else 1})
+            reply = {"ready": True, "audio": 2 if realtime else 1}
+            if display:
+                reply["displayAudio"] = True
+            await send(writer, reply)
             started = True
+            if display:
+                if await asyncio.wait_for(reader.readexactly(1), 8) != b"!":
+                    return
+                if mirror.task is not owner or mirror.stopping:
+                    return
+                switch = asyncio.create_task(device.route.sync())
+                try:
+                    await asyncio.shield(switch)
+                finally:
+                    await switch
+                writer.write(b"1")
             self.ready.add(kind)
             if realtime:
-                await audio.stream(device.proc.stdout, reader, writer)
+                if display:
+                    jobs = [asyncio.create_task(device.route.follow()),
+                            asyncio.create_task(audio.stream(device.proc.stdout, reader, writer, device.route))]
+                    try:
+                        done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
+                        for job in done:
+                            job.result()
+                    finally:
+                        for job in jobs:
+                            job.cancel()
+                        await asyncio.gather(*jobs, return_exceptions=True)
+                else:
+                    await audio.stream(device.proc.stdout, reader, writer)
             elif kind == "listen":
                 legacy = asyncio.create_task(device.run(reader, writer))
                 try:
@@ -215,6 +285,8 @@ class Streams:
                 await asyncio.gather(approval, closed, return_exceptions=True)
                 await device.close()
             finally:
+                if display:
+                    self.display_task = None
                 if independent:
                     self.listener = None
                 self.ready.discard(kind)

@@ -23,6 +23,7 @@ final class MirrorView {
     private final DisplayMode display;
     private final LinearLayout head;
     private final Button reveal;
+    private final DisplayAudio speaker;
     private final ImageView image;
     private final TextView state;
     private final Button rotateButton, previous, next;
@@ -86,6 +87,7 @@ final class MirrorView {
         reveal.setVisibility(View.GONE);
         canvas.addView(reveal, new FrameLayout.LayoutParams(Ui.dp(activity, 48), Ui.dp(activity, 48),
                 Gravity.TOP | Gravity.END));
+        speaker = display == null ? null : new DisplayAudio(activity, address, canvas);
         panel.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         tools = new LinearLayout(activity);
         tools.setVisibility(View.GONE);
@@ -140,7 +142,11 @@ final class MirrorView {
         GestureDetector gestures = new GestureDetector(activity, new GestureDetector.SimpleOnGestureListener() {
             float distance;
             public boolean onDown(MotionEvent event) { distance = 0; return true; }
-            public boolean onSingleTapUp(MotionEvent event) { pointer("tap", event); return true; }
+            public boolean onSingleTapUp(MotionEvent event) {
+                if (!multi && speaker != null && !closed) speaker.reveal();
+                pointer("tap", event);
+                return true;
+            }
             public void onLongPress(MotionEvent event) { pointer("right", event); }
             public boolean onScroll(MotionEvent start, MotionEvent event, float dx, float dy) {
                 if (multi) return true;
@@ -243,7 +249,12 @@ final class MirrorView {
                 if (closed) return;
                 control = granted;
                 if (granted && display == null) tools.setVisibility(View.VISIBLE);
-                if (display != null) toolbar(false);
+                if (speaker != null) {
+                    speaker.connected = true;
+                    toolbar(false);
+                    if (display.phoneAudio && connection.displayAudio && LaptopAudio.status() == null)
+                        speaker.select(true);
+                }
                 state.setText(granted ? "Control" : "View only");
             });
             sender = new Thread(this::sendInput, "Orbix mirror input");
@@ -304,6 +315,7 @@ final class MirrorView {
         if (closed) return;
         closed = true;
         control = false;
+        if (speaker != null) speaker.close();
         if (activity.getRequestedOrientation() != originalOrientation) activity.setRequestedOrientation(originalOrientation);
         if (picker != null) picker.dismiss();
         latest.set(null);

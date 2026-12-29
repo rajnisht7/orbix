@@ -29,7 +29,7 @@ class WindowReply(ServiceInterface):
             self.response.set_result(payload)
 
 
-async def kwin(target="", factory=MessageBus, changed=None, identity=False):
+async def kwin(target="", factory=MessageBus, changed=None, identity=False, audio_outputs=False):
     ticket = secrets.token_hex(16)
     receiver = WindowReply(ticket, changed)
     bus = await asyncio.wait_for(factory().connect(), 2)
@@ -49,7 +49,7 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False):
     label = "deskpilot-" + ticket
     try:
         source = Path(__file__).with_name("kwin.js").read_text()
-        if changed:
+        if changed and not audio_outputs:
             source = """
                 function reportFocus() {
                     const w = workspace.activeWindow;
@@ -61,6 +61,8 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False):
                 reportFocus();
             """
         variables = {"ticket": ticket, "target": target, "destination": bus.unique_name, "identity": identity}
+        if audio_outputs:
+            variables.update(audioOutputs=True, watchAudio=changed is not None)
         with tempfile.TemporaryDirectory(prefix="deskpilot-") as folder:
             script = Path(folder) / "switch.js"
             header = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in variables.items())

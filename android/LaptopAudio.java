@@ -144,7 +144,7 @@ public final class LaptopAudio extends Service {
                 return;
             }
             try {
-                listen(wire, () -> main.post(() -> {
+                listen(wire, () -> interrupted, () -> main.post(() -> {
                     if (active != wire || generation != current) return;
                     update("Live");
                     notification("Playing on this phone", PlaybackState.STATE_PLAYING);
@@ -188,7 +188,7 @@ public final class LaptopAudio extends Service {
     private static void receive(StreamWire wire, AudioBuffer buffer) {
         try {
             while (!wire.closed) {
-                long captured = wire.realtime ? wire.input.readLong() : 0;
+                long captured = wire.timestamp();
                 byte[] data = new byte[AudioBuffer.BYTES];
                 wire.input.readFully(data);
                 long now = System.nanoTime();
@@ -200,7 +200,7 @@ public final class LaptopAudio extends Service {
         }
     }
 
-    private void listen(StreamWire wire, Runnable ready) throws Exception {
+    static void listen(StreamWire wire, java.util.function.BooleanSupplier paused, Runnable ready) throws Exception {
         int mask = AudioFormat.CHANNEL_OUT_STEREO, pcm = AudioFormat.ENCODING_PCM_16BIT;
         AudioTrack track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -211,13 +211,14 @@ public final class LaptopAudio extends Service {
         Thread receiver = new Thread(() -> receive(wire, buffer), "Orbix audio input");
         try {
             track.setBufferSizeInFrames(960);
-            receiver.start();
+            wire.activateOutput();
             track.play();
+            receiver.start();
             ready.run();
             int underruns = track.getUnderrunCount();
             while (!wire.closed) {
                 byte[] block = buffer.take();
-                if (block == null || interrupted) continue;
+                if (block == null || paused.getAsBoolean()) continue;
                 int offset = 0;
                 while (offset < block.length && !wire.closed) {
                     int written = track.write(block, offset, block.length - offset);

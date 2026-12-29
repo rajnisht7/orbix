@@ -8,7 +8,7 @@ On Ubuntu 24.04 with the standard repositories enabled, install the following.
 
 ```sh
 sudo apt update
-sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good pulseaudio pulseaudio-utils
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt
@@ -45,3 +45,9 @@ The automation matrix exercises generated inputs across the scheduler, GIO actio
 The main suite streams a moving GStreamer pattern over loopback TLS using the real host and Java client. Set `ORBIX_DISPLAY_SOAK=1` when running `bash scripts/check.sh` to receive 2,052 frames per profile. The portal and input sink are simulated. Inter-frame gaps include client processing and exclude the initial deliberate stall. They do not measure display latency.
 
 Before release, use a paired physical phone and a Wayland compositor. Check that a new output appears, drag a window between displays, and confirm the original desktop stays independent. Exercise both touch settings, cursor alignment, profile changes, zoom and rotation. Deny the picker, revoke access and disconnect Wi-Fi during playback. Confirm the extra output disappears and Mirror still works. Check motion on the phone and compare both screens with a high-speed camera for latency.
+
+### Speaker routing
+
+The main suite starts an isolated PulseAudio server on loopback with a temporary cookie, two PCM players and a simulated KWin display. The Java client checks that the laptop channel stays silent in the phone stream. The window event test uses Node. The Android tests simulate taps and elapsed time on API 35.
+
+Before release, play separate clips in two apps on Plasma 6 with PipeWire. Move one app to the phone. Switch back and forth, unplug headphones, revoke audio access, disconnect Wi-Fi and close the viewer during approval. Check the desktop default and each player's previous output after cleanup. Test a shared browser process and a separate browser. Measure A/V timing on a physical phone.
