@@ -1,6 +1,7 @@
 """Share one desktop with a connected phone."""
 import asyncio
 import ctypes as c
+from collections import deque
 import io
 import json
 import math
@@ -176,6 +177,24 @@ class Live:
         self.last_launch = -10
         self.targets = {}
         self.wake = asyncio.Event()
+        self.pending = deque()
+        self.ready = asyncio.Event()
+
+    def queue_touch(self, op, point):
+        # Keep contact boundaries even when the compositor falls behind.
+        if op == "move" and self.pending and self.pending[-1][0] == "move":
+            self.pending.pop()
+        if len(self.pending) >= 32:
+            raise ValueError("Touch queue full")
+        self.pending.append((op, point))
+        self.ready.set()
+
+    async def deliver_touch(self):
+        while True:
+            await self.ready.wait()
+            while self.pending:
+                await self.source.input(*self.pending.popleft())
+            self.ready.clear()
 
     def focus(self, app):
         browser = bool(BROWSER.search(app))
@@ -262,6 +281,9 @@ class Live:
                 await self.switch(message)
             else:
                 op, point = action(message, self.source.control, self.source.size, cursor)
+                if cursor and getattr(self.source, "independent", False):
+                    self.queue_touch(op, point)
+                    continue
                 if op in ("prev", "next") and not await browser_active():
                     self.focus("")
                     continue
@@ -271,6 +293,8 @@ class Live:
 
     async def run(self, reader, read):
         tasks = [asyncio.create_task(self.commands(reader, read)), asyncio.create_task(self.video())]
+        if getattr(self.source, "independent", False):
+            tasks.append(asyncio.create_task(self.deliver_touch()))
         if self.context:
             tasks.append(asyncio.create_task(self.monitor()))
         try:
@@ -297,7 +321,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False, independent=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -307,7 +331,9 @@ class Mirror:
             return
         if profile is not None:
             from portal import Portal, PROFILES
-            if not isinstance(profile, str) or profile not in PROFILES or not live or computer or type(touch) is not bool:
+            if (not isinstance(profile, str) or profile not in PROFILES or not live or computer
+                    or type(touch) is not bool
+                    or type(independent) is not bool or (independent and not touch)):
                 await send(writer, {"error": "Invalid second monitor options"})
                 return
             if not (os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland"):
@@ -351,6 +377,8 @@ class Mirror:
                 raise RuntimeError("Sharing declined")
             if source is None:
                 source = Portal(mode, profile) if self.extended else screen(mode)
+            if self.extended and mode and independent:
+                source.independent = True
             before = None
             if self.extended:
                 from display_audio import outputs
@@ -359,7 +387,7 @@ class Mirror:
             if before:
                 from display_audio import new_output
                 self.audio_output = new_output(before, await outputs())
-                if source.control and self.audio_output:
+                if source.control and self.audio_output and not independent:
                     from display_pointer import DisplayPointer
                     source.pointer = DisplayPointer(self.audio_output)
                     if not await source.pointer.start():
@@ -385,7 +413,7 @@ class Mirror:
             reply = {"control": source.control, "live": live}
             if self.extended:
                 if source.control:
-                    reply["cursor"] = True
+                    reply["independent" if independent else "cursor"] = True
                 if self.audio_output:
                     reply["displayAudio"] = True
                     reply["phoneBrowser"] = True

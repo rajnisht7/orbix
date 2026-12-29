@@ -44,7 +44,8 @@ final class MirrorWire implements AutoCloseable {
         output = socket.getOutputStream();
         JSONObject message = new JSONObject().put("token", link.token());
         if (display != null) {
-            message.put("channel", "extend").put("profile", display.profile).put("touch", display.touch);
+            message.put("channel", "extend").put("profile", display.profile).put("touch", display.touch)
+                    .put("independent", display.independent);
         } else {
             message.put("rounds", requested).put("live", live).put("context", live).put("thread", thread)
                     .put("channel", computer ? (thread.isEmpty() ? "computer" : "computer_tab") : "mirror");

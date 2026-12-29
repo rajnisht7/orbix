@@ -49,10 +49,10 @@ The webcam outputs 640 x 480 at up to 30 FPS. Portrait images have side borders.
 Update both apps. Use a Wayland desktop with a ScreenCast portal that offers virtual displays, an embedded cursor and stream dimensions. See the [Mirror dependencies](#mirror) below. Touch also needs the RemoteDesktop portal. X11 and portals limited to existing windows or screens cannot create this display.
 
 1. Connect the phone and stop any active Mirror or Computer session. Open **A/V** and tap **Second monitor**.
-2. Choose a profile. Landscape and **Request touch as cursor** start checked. Clear touch for a read-only display. Tap **Extend**.
-3. Choose **Allow touch** or **View only** on Linux when prompted. For saved approvals, enable **Allow mirror and display input** for touch. Grant pointer access in the system dialog. Select a virtual output if the system shows a picker. Orbix cancels if it cannot verify a single virtual display. It never substitutes an existing screen.
+2. Choose a profile. **Independent touch** is on by default with **Request touch control**. Leave it on to keep the mouse on its current display. Clear touch for a read-only display. Tap **Extend**.
+3. Choose **Allow touch** or **View only** on Linux when prompted. For saved approvals, enable **Allow mirror and display input** for touch. Grant touchscreen access in independent mode or pointer access in shared mode. Select a virtual output if the system shows a picker. Orbix cancels if it cannot verify a single virtual display. It never substitutes an existing screen.
 4. Open Linux Display Settings to check which side the phone is on. Arrange the displays side by side. Drag a window by its title bar across the matching edge with your laptop mouse. An empty desktop is normal before moving a window.
-5. With touch approved, place a finger on the picture to move the shared pointer directly to that position. Slide to move, tap to click, hold then lift to right-click, or hold and slide to drag. Use two fingers to scroll at **Fit**, pinch to zoom and slide two fingers to pan while zoomed. View-only mode keeps one-finger panning. If the viewer says **View only**, allow display input on Linux and reconnect the viewer.
+5. Tap or swipe with one finger in independent mode. Use two fingers for local zoom and pan. Orbix sends touch events only to the virtual display. Your desktop may hide the mouse until it moves, change keyboard focus or emulate clicks for legacy apps. A long press depends on the app. If touch is unavailable, reconnect with **Independent touch** unchecked to use the shared cursor. This mode moves the mouse, supports hold and slide for drag, long press for right-click and two fingers for scrolling. If you see **View only**, check the Linux display input permission and reconnect.
 6. Tap **•••** for rotation, **Fit** and **Close**. **Hide** restores the full display. Closing, leaving Orbix, disconnecting or pressing **Stop** on Linux ends the virtual session. Move important windows back first. Your desktop handles window placement after removal.
 
 | Profile | Maximum stream size in landscape | Frame rate target | Best for |
@@ -431,3 +431,9 @@ Updated peers negotiate 10 ms audio blocks. Linux caps unacknowledged blocks and
 2. Test a normal tab, a private window, two matching tabs, missing browser access and a page with an unsaved form. Confirm the review, browser selection and history.
 3. Play one YouTube video, request a timestamp with and without pausing, then try two simultaneous videos.
 4. Compare a filmed flash and click on laptop speakers, phone speakers and Bluetooth separately. Interrupt Wi-Fi briefly and check for accumulating delay after recovery.
+
+### Checking independent touch
+
+Run `scripts/check.sh` and `tests/robolectric/run.sh` in the CI environment. The panel probe uses real loopback TLS, simulated touch events and small synthetic JPEGs. It excludes actual display and Wi-Fi latency.
+
+For a hardware check, park the mouse over a laptop target. Swipe a scrollable Wayland app on the phone, then move the mouse slightly and verify its position. Repeat with the pointer parked on the virtual display. Test both screen orientations and fractional scaling. Check that release, switching apps and closing the viewer end the contact. Try Light if the network cannot keep up with Smooth.

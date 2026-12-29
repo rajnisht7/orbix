@@ -25,6 +25,7 @@ def token():
 VIRTUAL = 4
 EMBEDDED = 2
 POINTER = 2
+TOUCHSCREEN = 4
 PROFILES = {
     # Long edge, short edge, frame limit and JPEG quality.
     "smooth": (1280, 800, 60, 72),
@@ -67,6 +68,7 @@ def video_filters(width, height, quality):
 class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
+        self.independent = False
         self.held = False
         self.rate = 0
         self.next_send = 0
@@ -139,6 +141,11 @@ class Portal:
         values = await self.request(interface, "CreateSession", [], {"session_handle_token": Variant("s", token())})
         self.session = values["session_handle"].value
         devices = POINTER if self.profile else 3
+        if self.independent:
+            devices = TOUCHSCREEN
+            caps = await self.call("org.freedesktop.DBus.Properties", "GetAll", "s", [REMOTE])
+            if not getattr(caps.body[0].get("AvailableDeviceTypes"), "value", 0) & devices:
+                raise RuntimeError("No touchscreen portal. Turn off independent touch to use the shared mouse.")
         if self.control:
             await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", devices)})
         options = {"types": Variant("u", VIRTUAL if self.profile else 1)}
@@ -196,13 +203,25 @@ class Portal:
 
     async def release(self):
         if self.held:
-            await self.notify("PointerButton", "iu", 272, 0)
+            if self.independent:
+                await self.notify("TouchUp", "u", 0)
+            else:
+                await self.notify("PointerButton", "iu", 272, 0)
             self.held = False
 
     async def input(self, op, point):
         self.check()
         if op == "release":
             await self.release()
+            return
+        if self.independent:
+            if not self.control or not self.profile or op not in ("press", "move") or not point:
+                raise ValueError("Invalid touchscreen input")
+            if self.held != (op == "move"):
+                raise ValueError("Invalid contact sequence")
+            self.held = True
+            await self.notify("TouchDown" if op == "press" else "TouchMotion",
+                              "uudd", self.node, 0, *map(float, point))
             return
         if self.held and op != "move":
             await self.release()

@@ -322,7 +322,8 @@ class Host:
                     await send(writer, {"error": "Choose a display profile"})
                     return
                 await self.mirror.serve(self, digest, reader, writer, read, send, live=True,
-                                        grants=grants, profile=profile, touch=hello.get("touch", False))
+                                        grants=grants, profile=profile, touch=hello.get("touch", False),
+                                        independent=hello.get("independent", False))
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,

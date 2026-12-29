@@ -101,4 +101,42 @@ public class CursorTest {
         assertEquals(.5, new JSONObject(events.get(1)).getDouble("x"), .001);
         check("move", "tap");
     }
+
+    @Test public void independentTouchAndZoom() throws Exception {
+        int[] taps = {0};
+        PanelTouch panel = new PanelTouch(viewport, events::add, () -> taps[0]++, 5);
+        for (int i = 0; i < 2052; i++) {
+            int w = 620 + i % 373, h = 550 + i % 419;
+            viewport.layout(w, h, i % 2 == 0 ? 1280 : 720, i % 2 == 0 ? 720 : 1280);
+            viewport.zoomAt((1 + i % 6) / viewport.zoom, w / 2f, h / 2f);
+            float px = w / 2f + i % 61, py = h / 2f - i % 47;
+            float expected = (px - viewport.x) / (viewport.imageW * viewport.scale);
+            hit(panel, 0, px, py);
+            hit(panel, 1, px + 1, py);
+            assertEquals(expected, new JSONObject(events.get(0)).getDouble("x"), .00001);
+            check("press", "release");
+            assertEquals(i + 1, taps[0]);
+            hit(panel, 0, px, py);
+            hit(panel, 2, px + 23, py);
+            hit(panel, 2, px + 23, py);
+            hit(panel, 2, px + 23, py + 15);
+            hit(panel, i % 2 == 0 ? 1 : 3, px + 23, py + 15);
+            check("press", "move", "move", "release");
+            hit(panel, 0, px, py);
+            hit(panel, 3, px, py);
+            hit(panel, 0, viewport.x - 10, py);
+            hit(panel, 1, px, py);
+            check();
+        }
+        hit(panel, 0, 450, 400);
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        panel.cancel();
+        check("press", "release");
+    }
+
+    private static void hit(PanelTouch panel, int action, float x, float y) {
+        MotionEvent e = MotionEvent.obtain(0, 10, action, x, y, 0);
+        panel.touch(e);
+        e.recycle();
+    }
 }

@@ -34,6 +34,7 @@ final class MirrorView {
     private final Matrix transform = new Matrix();
     private final LinkedBlockingDeque<String> commands = new LinkedBlockingDeque<>(16);
     private boolean direct;
+    private PanelTouch panelTouch;
     private final AtomicReference<Bitmap> latest = new AtomicReference<>();
     private AlertDialog picker;
     private volatile boolean closed;
@@ -179,10 +180,16 @@ final class MirrorView {
         DisplayCursor cursor = new DisplayCursor(viewport, this::enqueue, () -> speaker.reveal(),
                 ViewConfiguration.get(activity).getScaledTouchSlop(), ViewConfiguration.getLongPressTimeout(),
                 Ui.dp(activity, 22));
+        if (display != null && display.independent)
+            panelTouch = new PanelTouch(viewport, this::enqueue, speaker::reveal,
+                    ViewConfiguration.get(activity).getScaledTouchSlop());
         image.setOnTouchListener((view, event) -> {
+            if (direct && event.getActionMasked() == MotionEvent.ACTION_DOWN)
+                view.requestUnbufferedDispatch(event);
             if (direct) {
                 pinch.onTouchEvent(event);
-                cursor.touch(event);
+                if (panelTouch != null) panelTouch.touch(event);
+                else cursor.touch(event);
                 if (event.getPointerCount() > 1) position();
                 return true;
             }
@@ -278,8 +285,10 @@ final class MirrorView {
             activity.runOnUiThread(() -> {
                 if (closed) return;
                 control = granted;
-                direct = granted && connection.cursor;
-                if (direct) image.setContentDescription("Touch to move, tap to click, hold and slide to drag. Two fingers to scroll or pan.");
+                direct = granted && (connection.cursor || panelTouch != null);
+                if (direct && panelTouch != null)
+                    image.setContentDescription("Independent touch. Swipe to scroll, pinch to zoom.");
+                else if (direct) image.setContentDescription("Touch to move, tap to click, hold and slide to drag. Two fingers to scroll or pan.");
                 if (granted && display == null) tools.setVisibility(View.VISIBLE);
                 if (speaker != null) {
                     speaker.connected = true;
@@ -357,6 +366,7 @@ final class MirrorView {
         if (closed) return;
         closed = true;
         control = false;
+        if (panelTouch != null) panelTouch.cancel();
         if (speaker != null) speaker.close();
         if (activity.getRequestedOrientation() != originalOrientation) activity.setRequestedOrientation(originalOrientation);
         if (picker != null) picker.dismiss();

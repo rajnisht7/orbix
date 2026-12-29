@@ -121,6 +121,37 @@ public class SpeakerTest {
         view.close();
     }
 
+    @Test public void independentSwipesKeepTheFinalPoint() throws Exception {
+        DisplayMode mode = new DisplayMode("smooth", true, false, false, true);
+        MirrorView view = new MirrorView(app, address, null, null, mode);
+        ((Dialog) value(view, "dialog")).show();
+        for (String field : new String[]{"direct", "control"}) {
+            java.lang.reflect.Field flag = MirrorView.class.getDeclaredField(field);
+            flag.setAccessible(true);
+            flag.setBoolean(view, true);
+        }
+        java.util.Queue<?> queue = (java.util.Queue<?>) value(view, "commands");
+        ImageView image = (ImageView) value(view, "image");
+        ((Viewport) value(view, "viewport")).layout(800, 450, 1600, 900);
+        for (int i = 0; i < 2052; i++) {
+            int x = i * 19 % 600, y = i * 31 % 350;
+            for (int j = 0; j <= 8; j++) {
+                int action = j == 0 ? 0 : j == 8 ? 1 : 2;
+                MotionEvent e = MotionEvent.obtain(i * 100L, i * 100L + j * 8, action, x + j * 18, y, 0);
+                assertTrue(image.dispatchTouchEvent(e));
+                e.recycle();
+            }
+            assertEquals("press", new org.json.JSONObject(queue.remove().toString()).getString("op"));
+            org.json.JSONObject last = new org.json.JSONObject(queue.remove().toString());
+            assertEquals("move", last.getString("op"));
+            assertEquals((x + 144) / 800., last.getDouble("x"), .00001);
+            assertEquals(y / 450., last.getDouble("y"), .00001);
+            assertEquals("release", new org.json.JSONObject(queue.remove().toString()).getString("op"));
+            assertTrue(queue.isEmpty());
+        }
+        view.close();
+    }
+
     @Test public void menuAndDismissal() {
         output.connected = true;
         output.reveal();

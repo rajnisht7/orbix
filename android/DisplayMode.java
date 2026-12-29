@@ -11,13 +11,18 @@ final class DisplayMode {
     final String profile;
     final boolean touch;
     final boolean phoneAudio;
-    final boolean landscape;
+    final boolean landscape, independent;
 
     DisplayMode(String profile, boolean touch, boolean landscape) {
         this(profile, touch, landscape, false);
     }
 
     DisplayMode(String profile, boolean touch, boolean landscape, boolean phoneAudio) {
+        this(profile, touch, landscape, phoneAudio, false);
+    }
+
+    DisplayMode(String profile, boolean touch, boolean landscape, boolean phoneAudio, boolean independent) {
+        this.independent = touch && independent;
         this.phoneAudio = phoneAudio;
         this.profile = profile;
         this.touch = touch;
@@ -51,18 +56,23 @@ final class DisplayMode {
         body.addView(landscape);
         CheckBox touch = new CheckBox(app);
         touch.setChecked(true);
-        touch.setText("Request touch as cursor · hold and move to drag");
+        touch.setText("Request touch control");
         body.addView(touch);
         CheckBox phone = new CheckBox(app);
         phone.setText("Play second-screen audio on phone (Plasma 6)");
         phone.setChecked(true);
         body.addView(phone);
+        CheckBox separate = new CheckBox(app);
+        separate.setText("Independent touch · leave mouse in place");
+        separate.setChecked(true);
+        touch.setOnCheckedChangeListener((v, checked) -> separate.setEnabled(checked));
+        body.addView(separate);
         ScrollView scroll = new ScrollView(app);
         scroll.addView(body);
         new AlertDialog.Builder(app).setTitle("Second monitor").setView(scroll)
                 .setNegativeButton("Cancel", null).setPositiveButton("Extend", (d, which) -> {
                     int i = profiles.indexOfChild(profiles.findViewById(profiles.getCheckedRadioButtonId()));
-                    if (i >= 0) start.open(new DisplayMode(keys[i], touch.isChecked(), landscape.isChecked(), phone.isChecked()));
+                    if (i >= 0) start.open(new DisplayMode(keys[i], touch.isChecked(), landscape.isChecked(), phone.isChecked(), separate.isChecked()));
                 }).show();
     }
 
@@ -80,6 +90,8 @@ final class DisplayMode {
     boolean matches(JSONObject reply) {
         return Boolean.TRUE.equals(reply.opt("extended")) && profile.equals(reply.optString("profile"))
                 && Boolean.TRUE.equals(reply.opt("live")) && reply.opt("control") instanceof Boolean
-                && (touch || !reply.optBoolean("control"));
+                && (!reply.optBoolean("control") || (touch
+                    && independent == Boolean.TRUE.equals(reply.opt("independent"))
+                    && (!independent || !reply.optBoolean("cursor"))));
     }
 }

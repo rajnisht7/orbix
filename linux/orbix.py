@@ -767,7 +767,7 @@ async def run_desktop(ip, port, background, folder, instance):
         if extended:
             label(box, "Drag windows onto the new display. Close the viewer to remove it.", 10, INK).pack(pady=8)
             if computer == "extend_touch":
-                label(box, "Touch can move the pointer, click, drag and scroll.", 10, INK).pack(pady=4)
+                label(box, "Allow touch gestures or shared mouse control on this display.", 10, INK).pack(pady=4)
         elif computer == "tab":
             label(box, "Share this chat's private browser page with the phone's model provider?\nIt can click, scroll and type in that page. Stop from the Mirror panel.", 10, INK).pack(pady=8)
             controls.set(True)

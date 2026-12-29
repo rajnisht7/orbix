@@ -62,10 +62,17 @@ class Session(IsolatedAsyncioTestCase):
                 with self.subTest(touch=touch, fault=fault):
                     await self.negotiate(touch, fault)
 
-    async def negotiate(self, touch, fault):
+    async def test_touchscreen_negotiation(self):
+        for fault in (None, "physical", "missing", "cancel", "pointer"):
+            await self.negotiate(True, fault, True)
+
+    async def negotiate(self, touch, fault, independent=False):
         source = portal.Portal(touch, "smooth")
+        source.independent = independent
+        device = 4 if independent else 2
         bus = Mock(unique_name=":1.7", connected=True)
         bus.connect = AsyncMock(return_value=bus)
+        granted = (2 if independent else 1) if fault == "pointer" else device
         proc = Mock(stdout=asyncio.StreamReader(), communicate=AsyncMock())
         proc.stdout.feed_data(b"one\xff\xd9two\xff\xd9")
         calls = []
@@ -75,7 +82,8 @@ class Session(IsolatedAsyncioTestCase):
             calls.append(msg.member)
             reply = SimpleNamespace(message_type=MessageType.METHOD_RETURN, body=[])
             if msg.member == "GetAll":
-                reply.body = [{"AvailableSourceTypes": Variant("u", 3 if fault == "virtual" else 7),
+                reply.body = [{"AvailableDeviceTypes": Variant("u", 2 if fault == "missing" else 7),
+                               "AvailableSourceTypes": Variant("u", 3 if fault == "virtual" else 7),
                                "AvailableCursorModes": Variant("u", 1 if fault == "cursor" else 3)}]
             if msg.member == "OpenPipeWireRemote":
                 reply.body = [0]
@@ -87,7 +95,7 @@ class Session(IsolatedAsyncioTestCase):
                     self.assertEqual(options["cursor_mode"].value, 2)
                     self.assertFalse(options["multiple"].value)
                 if msg.member == "SelectDevices":
-                    self.assertEqual(options["types"].value, 2)
+                    self.assertEqual(options["types"].value, device)
                 if msg.member == "Start":
                     self.assertEqual(msg.interface, portal.REMOTE if touch else portal.CAST)
                 path = portal.ROOT + "/request/1_7/" + options["handle_token"].value
@@ -95,7 +103,7 @@ class Session(IsolatedAsyncioTestCase):
                 info = {"size": Variant("(ii)", [1920, 1080]),
                         "source_type": Variant("u", 1 if fault == "physical" else 4)}
                 values = {"session_handle": Variant("s", "/session"),
-                          "devices": Variant("u", 1 if fault == "pointer" else 2),
+                          "devices": Variant("u", granted),
                           "streams": Variant("a(ua{sv})", [[55, info]])}
                 handler = bus.add_message_handler.call_args.args[0]
                 handler(SimpleNamespace(path=path, interface=portal.REQUEST, member="Response",
@@ -125,7 +133,7 @@ class Session(IsolatedAsyncioTestCase):
                         await source.next_frame()
             finally:
                 await source.close()
-            self.assertEqual("Close" in calls, "Start" in calls)
+            self.assertEqual("Close" in calls, "CreateSession" in calls)
             bus.disconnect.assert_called_once()
 
     async def test_session_boundaries(self):
@@ -245,3 +253,78 @@ class LifecycleMatrix(TestCase):
                     self.assertEqual(replies, [dict(live=True, extended=True, control=touch and decision,
                                                    profile=profile, width=size[0], height=size[1],
                                                    **({"cursor": True} if touch and decision else {}))])
+
+
+class NativePanel(TestCase):
+    def test_busy_compositor(self):
+        asyncio.run(self.exercise_input())
+
+    async def exercise_input(self):
+        display = portal.Portal(True, "smooth")
+        display.independent = True
+        display.node = 44
+        display.session = "/session"
+        display.bus = Mock(connected=True)
+        events = []
+        started = asyncio.Event()
+        resume = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def call(msg):
+            msg._marshall()
+            events.append((msg.member, msg.body[2:]))
+            if msg.member == "NotifyTouchDown":
+                started.set()
+                await resume.wait()
+            if msg.member == "NotifyTouchUp":
+                finished.set()
+            return SimpleNamespace(message_type=MessageType.METHOD_RETURN)
+
+        display.bus.call = call
+        live = mirror.Live(display, None)
+        delivery = asyncio.create_task(live.deliver_touch())
+        try:
+            async with asyncio.timeout(30):
+                for i in range(2052):
+                    events.clear()
+                    resume.clear()
+                    started.clear()
+                    finished.clear()
+                    w, h = (720, 1280) if i % 2 else (1280, 720)
+                    live.queue_touch("press", [i % w, i % h])
+                    await started.wait()
+                    for j in range(3 + i % 80):
+                        x, y = (i * 7 + j) % w, (i + j * 3) % h
+                        live.queue_touch(*mirror.action(dict(op="move", x=(x+.5)/w, y=(y+.5)/h),
+                                                       True, (w, h), True))
+                    live.queue_touch("release", None)
+                    self.assertEqual(len(live.pending), 2)
+                    resume.set()
+                    await finished.wait()
+                    self.assertEqual(events, [
+                        ("NotifyTouchDown", [44, 0, i % w, i % h]),
+                        ("NotifyTouchMotion", [44, 0, x, y]),
+                        ("NotifyTouchUp", [0])])
+        finally:
+            delivery.cancel()
+            await asyncio.gather(delivery, return_exceptions=True)
+
+    def test_touch_boundaries(self):
+        asyncio.run(self.boundaries())
+
+    async def boundaries(self):
+        display = portal.Portal(True, "light")
+        display.independent = True
+        display.bus = Mock(connected=True)
+        display.node = 19
+        display.notify = AsyncMock()
+        for op in ("tap", "right", "down", "move", "window"):
+            with self.assertRaises(ValueError):
+                await display.input(op, [55, 28])
+        display.notify.assert_not_called()
+        await display.input("press", [55, 28])
+        with self.assertRaises(ValueError):
+            await display.input("press", [2, 4])
+        await display.close()
+        self.assertEqual([c.args for c in display.notify.await_args_list],
+                         [("TouchDown", "uudd", 19, 0, 55., 28.), ("TouchUp", "u", 0)])

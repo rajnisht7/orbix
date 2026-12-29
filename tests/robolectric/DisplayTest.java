@@ -83,6 +83,7 @@ public class DisplayTest {
                 assertEquals(i != 1, selected.phoneAudio);
                 assertEquals(i == 0, selected.landscape);
                 assertEquals(i == 0, selected.touch);
+                assertEquals(selected.touch, selected.independent);
             }
         }
     }
@@ -122,6 +123,14 @@ public class DisplayTest {
                 JSONObject hello = new JSONObject().put("extended", true).put("profile", name)
                         .put("live", true).put("control", mode.touch);
                 assertTrue(mode.matches(hello));
+                if (mode.touch) {
+                    DisplayMode panel = new DisplayMode(name, true, false, false, true);
+                    assertFalse(panel.matches(hello));
+                    assertTrue(panel.matches(hello.put("independent", true)));
+                    assertFalse(panel.matches(hello.put("cursor", true)));
+                    hello.remove("independent");
+                    hello.remove("cursor");
+                }
                 assertFalse(mode.matches(hello.put("extended", "true")));
                 assertFalse(mode.matches(hello.put("extended", true).put("profile", "other")));
                 assertEquals(mode.touch, mode.matches(hello.put("profile", name).put("control", true)));
