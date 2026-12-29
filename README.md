@@ -30,14 +30,14 @@ Save a [routine](docs/GUIDE.md#routines) for one tap or a daily schedule. The op
 
 ## Install
 
-Open **Releases** in this repository. Download the signed APK and one matching Linux package. The examples below use version 0.4.0. Run installation commands from your downloads directory.
+Open **Releases** in this repository. Download the signed APK and one matching Linux package. The examples below use version 0.4.1. Run installation commands from your downloads directory.
 
 | System | Install |
 | --- | --- |
-| Android 8 or newer | Open `Orbix-0.4.0.apk` and follow Android's installation prompt. |
-| CachyOS / Arch | `sudo pacman -U ./orbix-0.4.0-1-any.pkg.tar.zst` |
-| Ubuntu 24.04 / Debian 13 | `sudo apt install ./orbix_0.4.0-1_all.deb` |
-| Other Linux desktops | Extract `orbix-0.4.0-linux.tar.gz`, enter the extracted folder and run `bash start.sh`. |
+| Android 8 or newer | Open `Orbix-0.4.1.apk` and follow Android's installation prompt. |
+| CachyOS / Arch | `sudo pacman -U ./orbix-0.4.1-1-any.pkg.tar.zst` |
+| Ubuntu 24.04 / Debian 13 | `sudo apt install ./orbix_0.4.1-1_all.deb` |
+| Other Linux desktops | Extract `orbix-0.4.1-linux.tar.gz`, enter the extracted folder and run `bash start.sh`. |
 
 The Linux archive downloads Python dependencies at first launch. It needs Python 3.11+, Tk, venv, pip, a C compiler and development headers. Native packages use the distribution's Python dependencies. Use `sha256sum --ignore-missing -c SHA256SUMS` to check downloaded files against the release checksums.
 
