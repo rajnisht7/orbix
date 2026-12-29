@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -12,6 +14,15 @@
     </queries>
     <application android:label="@string/app_name" android:icon="@drawable/icon" android:theme="@style/OrbixTheme"
         android:allowBackup="false" android:usesCleartextTraffic="false">
+        <service android:name=".NotificationRelay" android:exported="false"
+            android:foregroundServiceType="remoteMessaging"/>
+        <receiver android:name=".NotificationRelay$Reply" android:exported="false"/>
+        <service android:name=".PhoneAlerts" android:exported="true" android:label="Orbix phone alerts"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
         <service android:name=".LaptopAudio" android:exported="false"
             android:foregroundServiceType="mediaPlayback" android:stopWithTask="true"/>
         <provider android:name=".ImageProvider" android:authorities="dev.deskpilot.remote.images" android:exported="false" android:grantUriPermissions="true"/>

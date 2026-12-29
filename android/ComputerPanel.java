@@ -16,6 +16,7 @@ final class ComputerPanel implements Computer.Listener {
     private final Consumer<String> finish;
     private final AlertDialog panel;
     private final TextView progress;
+    private final java.util.ArrayDeque<String> recent = new java.util.ArrayDeque<>();
     private final ImageView screen;
     private final boolean automatic;
     private Thread worker;
@@ -77,7 +78,9 @@ final class ComputerPanel implements Computer.Listener {
     public void status(String message) {
         main.post(() -> {
             if (closed) return;
-            progress.setText(message);
+            if (!message.equals(recent.peekLast())) recent.addLast(message);
+            while (recent.size() > 3) recent.removeFirst();
+            progress.setText(String.join("\n", recent));
             screen.setImageDrawable(null);
             panel.getButton(-1).setVisibility(View.GONE);
         });

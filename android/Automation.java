@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 
 final class Automation {
     private final Activity app;
+    final Routines routines;
     private final ProviderStore credentials;
     private final Consumer<String> send;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -85,6 +86,7 @@ final class Automation {
     Automation(Activity app, Consumer<String> send) {
         this.app = app;
         this.send = send;
+        routines = new Routines(app, send);
         credentials = new ProviderStore(app);
         provider = credentials.selected();
         model = credentials.model();
@@ -212,6 +214,10 @@ final class Automation {
             drawer.dismiss();
             book.open("");
             restore();
+        });
+        button(panel, "Routines", () -> {
+            drawer.dismiss();
+            routines.show();
         });
         button(panel, "Reset Computer approvals", () -> {
             ComputerAccess.reset(app);
@@ -575,7 +581,7 @@ final class Automation {
         int session = generation;
         main.postDelayed(() -> {
             if (session == generation && (input == null || id.equals(watching))) send.accept(",\"op\":\"result\",\"id\":" + JSONObject.quote(id));
-        }, 800);
+        }, 400);
     }
 
     private void edit(JSONObject job) {
@@ -762,6 +768,14 @@ final class Automation {
     private void review() { review(false); }
 
     private void review(boolean visual) {
+        if (!visual && editing.isEmpty() && book != null && book.route.isEmpty()) {
+            java.util.regex.Matcher routine = java.util.regex.Pattern.compile(
+                    "(?i)^(?:run|start) (?:my )?routine (.+)$").matcher(input.getText().toString().trim());
+            if (routine.matches()) {
+                routines.find(routine.group(1).trim());
+                return;
+            }
+        }
         if (provider != 0 && key.isEmpty()) {
             settings(provider);
             return;
@@ -984,7 +998,19 @@ final class Automation {
         if (action.equals("tab") || action.equals("youtube_if_open") || action.equals("youtube_check"))
             summary += "\n\nOrbix may cycle browser tabs. Searches open in the default browser.";
         if (action.equals("youtube_if_open")) summary += "\nSearch only if a YouTube tab title is found.";
-        child = new AlertDialog.Builder(app).setTitle("Confirm laptop action").setMessage(summary)
+        AlertDialog.Builder review = new AlertDialog.Builder(app).setTitle("Confirm laptop action").setMessage(summary);
+        if (!radio && id.isEmpty() && !continueOnScreen && !recheck && book != null && book.route.isEmpty()
+                && !value.contains("|private|") && !action.equals("open_link")) {
+            review.setNeutralButton("Save routine", (d, w) -> {
+                try {
+                    routines.edit(new JSONObject().put("action", action).put("value", value)
+                            .put("delay", delay).put("trigger", trigger));
+                } catch (JSONException bad) {
+                    status.setText("Cannot save this plan");
+                }
+            });
+        }
+        child = review
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(radio ? "Apply" : id.isEmpty() ? "Add task" : "Update task",
                         (d, w) -> dispatch(op, id, text, action, value, delay, trigger, trackId)).show();
@@ -1098,8 +1124,12 @@ final class Automation {
     }
 
     void receive(JSONObject msg) {
-        if (dialog == null) return;
         String op = msg.optString("op");
+        if (op.startsWith("routine_")) {
+            routines.receive(msg);
+            return;
+        }
+        if (dialog == null) return;
         if (op.equals("observe")) {
             if (observation != null && msg.optInt("serial") == observationId) {
                 observation.complete(msg);
@@ -1148,7 +1178,9 @@ final class Automation {
                     if (recheck || continueOnScreen) planning(true);
                     main.postDelayed(sendTimeout, 15000);
                     String progress = msg.optString("progress");
-                    status.setText(progress.isEmpty() ? "Running…" : progress);
+                    String finished = msg.optString("reason");
+                    status.setText((progress.isEmpty() ? "Running…" : progress)
+                            + (finished.isEmpty() ? "" : "\n" + finished.substring(Math.max(0, finished.length() - 160))));
                     checkResult(watching);
                 } else {
                     watching = "";

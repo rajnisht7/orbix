@@ -4,6 +4,25 @@ import org.json.*;
 
 public class LiveCheck {
     public static void main(String[] args) throws Exception {
+        for (int i = 0; i < 2050; i++) {
+            String target = "Editor" + i, control = "New-" + i;
+            LiveTools tools = new LiveTools((tool, name) -> new JSONObject()
+                    .put("installed", true).put("controls", new JSONArray().put(control).put("bad;id")));
+            JSONObject catalog = new JSONObject().put("observations", new JSONArray().put("app"));
+            JSONObject check = new JSONObject().put("tool", "app").put("target", target);
+            String data = tools.observe(new JSONObject().put("observe", check), catalog, "Open " + target);
+            assert !data.contains("bad;id");
+            JSONObject plan = new JSONObject().put("action", "app_action").put("value", target + "|" + control);
+            tools.checkControls(plan);
+            assert !AgentChat.routine(plan);
+            plan.put("value", target + "|Other");
+            try {
+                tools.checkControls(new JSONObject().put("action", "workflow")
+                        .put("value", new JSONArray().put(plan).toString()));
+                throw new AssertionError("Unknown app action");
+            } catch (IllegalArgumentException expected) {}
+        }
+        System.out.println("2050 Android control discovery and review cases passed");
         AudioBuffer buffer = new AudioBuffer();
         long ms = 1000000L;
         for (int i = 1; i < 105; i++)

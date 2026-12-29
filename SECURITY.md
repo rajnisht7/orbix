@@ -43,3 +43,9 @@ Apps with local capture access can use the virtual microphone or camera. Orbix p
 ## Reporting a problem
 
 Use GitHub private vulnerability reporting under the repository's Security tab when enabled. Otherwise contact the repository owner privately. Include affected versions, platform, reproduction steps and impact. Never post real keys, QR codes, clipboard contents or pairing records.
+
+## Routines and notifications
+
+Saved routines contain the name, schedule, actions and targets in the Linux configuration directory. They can run with the phone disconnected. Disable Agent to block runs. Review desktop entry actions before confirming. The installed application defines what each action does.
+
+Android notification access lets the listener see notifications across apps. Only selected packages are forwarded to the paired laptop. Laptop forwarding includes all eligible new Plasma alerts. Filters for secret messages and likely codes are incomplete. Treat both screens, notification history and any enabled screenshot sharing as potential disclosures. Stop sharing before sensitive work. The bridge uses the paired TLS channel and keeps message content in memory. It does not send a notification feed to the agent. Replies are manual and may reach a real conversation. The optional widget runs inside Plasma and uses the desktop user's session bus.

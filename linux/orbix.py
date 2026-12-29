@@ -103,6 +103,82 @@ class Switch(tk.Canvas):
         self.create_image(22, 13, image=self.photo)
 
 
+class NotificationWindow:
+    def __init__(self, parent, host, owner):
+        self.host, self.owner = host, owner
+        self.bridge = host.notifications
+        self.win = win = tk.Toplevel(parent, bg=BG, padx=18, pady=16)
+        win.title("Orbix · Notifications")
+        win.geometry("560x510")
+        label(win, host.devices[owner], 16, bold=True).pack(fill="x")
+        row = tk.Frame(win, bg=BG)
+        row.pack(fill="x", pady=8)
+        label(row, "Share alerts with this phone for this Linux session").pack(side="left")
+        self.switch = Switch(row, self.toggle)
+        self.switch.pack(side="right")
+        label(win, "Phone apps you select can share messages here. Desktop alerts can contain sensitive text.",
+              10, MUTED, wraplength=490, justify="left").pack(fill="x")
+        self.state = label(win, "", 10, MINT, wraplength=490, justify="left")
+        self.state.pack(fill="x", pady=8)
+        self.box = tk.Listbox(win, bg=PANEL, fg=INK, selectbackground=DIM, selectforeground=MINT,
+                              bd=0, highlightthickness=0, exportselection=False)
+        self.box.pack(fill="both", expand=True)
+        self.box.bind("<<ListboxSelect>>", lambda event: self.select())
+        self.detail = label(win, "", 11, wraplength=490, justify="left")
+        self.detail.pack(fill="x", pady=8)
+        self.entry = tk.Entry(win, bg=TILE, fg=INK, insertbackground=INK)
+        self.entry.pack(fill="x", ipady=6)
+        self.send = button(win, "Send reply", self.reply)
+        self.send.pack(anchor="e", pady=6)
+        self.items, self.current = {}, None
+        self.refresh()
+
+    def toggle(self):
+        if self.owner in self.host.devices:
+            self.bridge.enable(self.owner, self.owner not in self.bridge.enabled)
+
+    def select(self):
+        indices = self.box.curselection()
+        key = list(self.items)[indices[0]] if indices else None
+        if self.current != key:
+            self.entry.delete(0, "end")
+        self.current = key
+        item = self.items.get(key)
+        self.send.configure(state="normal" if item and item[3] else "disabled")
+        self.detail.configure(text=(item[1] + "\n" + item[2]) if item else "Choose a notification")
+
+    def reply(self):
+        channel = self.bridge.sessions.get(self.owner)
+        if channel:
+            try:
+                channel.reply(self.current, self.entry.get())
+                self.entry.delete(0, "end")
+                self.send.configure(state="disabled")
+            except ValueError as exc:
+                self.state.configure(text=str(exc))
+
+    def refresh(self):
+        if self.owner not in self.host.devices:
+            self.win.destroy()
+            return
+        enabled = self.owner in self.bridge.enabled
+        self.switch.set(enabled)
+        channel = self.bridge.sessions.get(self.owner)
+        status = channel.status if channel else "Start the bridge on your phone"
+        widget = " · Reply widget online" if self.bridge.widget() else ""
+        self.state.configure(text=(status + "\n" + self.bridge.source + widget) if enabled else "Off")
+        items = dict(reversed(list(channel.phone.items()))) if channel else {}
+        if items != self.items:
+            self.items = items
+            self.box.delete(0, "end")
+            for i, (key, item) in enumerate(items.items()):
+                self.box.insert("end", item[0] + " · " + item[1])
+                if key == self.current:
+                    self.box.selection_set(i)
+            self.select()
+        self.win.after(350, self.refresh)
+
+
 class LinksWindow:
     def __init__(self, root, host, owner):
         self.host, self.owner, self.book = host, owner, host.continuity
@@ -364,6 +440,7 @@ class Dashboard:
         self.access_tab.pack(side="left")
         self.policy_tab = button(tabs, "Approvals", lambda: self.show_policy(True))
         self.policy_tab.pack(side="left", padx=6)
+        button(tabs, "Notifications", self.alerts).pack(side="left")
         self.access = tk.Frame(detail, bg=BG)
         self.policy = tk.Frame(detail, bg=BG)
         self.rules = {}
@@ -530,6 +607,11 @@ class Dashboard:
             self.host.revoke(key)
             self.update()
 
+    def alerts(self):
+        key = self.selected()
+        if key in self.host.devices:
+            NotificationWindow(self.root, self.host, key)
+
     def links(self):
         key = self.selected()
         if key in self.host.devices:
@@ -672,6 +754,7 @@ async def run_desktop(ip, port, background, folder, instance):
 
     host = Host(folder, Controls(), approve,
                 lambda name, address: approve(name, address, True))
+    host.routines.worker = asyncio.create_task(host.routines.watch())
     try:
         await asyncio.to_thread(host.controls.open_mouse)
     except (ImportError, OSError):

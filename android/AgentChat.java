@@ -128,7 +128,7 @@ final class AgentChat {
                 if (kind.equals("web") && route.endsWith("|youtube") &&
                         !text.toLowerCase(Locale.ROOT).matches("(?s).*\\b(google|web)\\b.*")) kind = "youtube";
                 step.put("action", "browse").put("value", browser + "|private|" + kind + "|" + value);
-            } else if (name.matches("hotkey|click|scroll|move_pointer|close_window|youtube_if_open|youtube_check|focus|tab|open_link|launch|ensure_app|shortcut|key|close_site")
+            } else if (name.matches("app_action|hotkey|click|scroll|move_pointer|close_window|youtube_if_open|youtube_check|focus|tab|open_link|launch|ensure_app|shortcut|key|close_site")
                     || step.optString("when").startsWith("tab_")) {
                 throw new IllegalArgumentException("Private chat. Start a new chat to change windows or use regular tabs.");
             }
@@ -256,7 +256,7 @@ final class AgentChat {
         String destination = route;
         String system = instructions(catalog);
         boolean routing = catalog.optBoolean("routeActions");
-        if (routing) system += " Choose tools yourself. Use answer for questions or clarification. For explicit actionable requests, "
+        if (routing) system += " Choose tools yourself. For a specific app control, observe app and use an advertised app_action if available. Use answer for questions or clarification. For explicit actionable requests, "
                 + "derive a plan from the live catalog. Inspect unknown state before deciding. Missing a named operation does not by itself block the goal. "
                 + "Consider composing permitted operations, using recheck for decisions that depend on results. "
                 + "Selecting, playing or clicking an existing result requires computer. Never search again, invent a query or use '-' for a search. "
@@ -414,6 +414,7 @@ final class AgentChat {
                             if (screen != null) return screen;
                         }
                         JSONObject plan = continueIn(destination, args, catalog, input);
+                        live.checkControls(plan);
                         if (routing && destination.isEmpty() && !Planner.PRIVATE.matcher(input).find())
                             live.preflight(plan, catalog, input);
                         if (Boolean.TRUE.equals(visual)) {

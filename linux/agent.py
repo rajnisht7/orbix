@@ -24,6 +24,7 @@ INPUTS = {
     "ensure_app": "focus if open, otherwise launch and wait for app",
     "seek_percent": "0..99 percent of current track",
     "mute": "toggle", "playPause": "toggle",
+    "app_action": "exact app name|control ID from app observation, requires review",
     "launch": "installed app", "focus": "window", "tab": "tab title",
     "web_search": "query", "youtube_search": "query", "youtube_if_open": "query",
     "wifi_switch": "saved profile", "bluetooth_connect": "paired device",

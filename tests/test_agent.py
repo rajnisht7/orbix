@@ -238,7 +238,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         with patch("agent.condition", side_effect=reading):
             job = self.submit(step("require", when="muted"), step("volume", "70"))
             await asyncio.wait_for(started.wait(), 1)
-            self.assertEqual(job["progress"], "Step 1 of 2")
+            self.assertEqual(job["progress"], "Step 1 of 2 · require")
             with self.assertRaises(ValueError):
                 self.tasks.cancel("b", job)
             self.tasks.cancel("a", job)

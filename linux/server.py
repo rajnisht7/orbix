@@ -9,6 +9,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import continuity
+from routines import Routines
+from notifications import Bridge
 import observations
 import private_tab
 from clipboard_sync import Clipboard
@@ -92,6 +94,8 @@ class Host:
         self.network = set()
         self.agents = set()
         self.tasks = Tasks(self, folder)
+        self.routines = Routines(self.tasks, folder)
+        self.notifications = Bridge()
         self.sharing = set()
         self.clip_channels = {}
         self.previews = {}
@@ -218,6 +222,8 @@ class Host:
         self.network.discard(digest)
         self.agents.discard(digest)
         self.continuity.store(digest, None)
+        self.notifications.enable(digest, False)
+        self.routines.revoke(digest)
         self.tasks.revoke(digest)
         self.apps.discard(digest)
         self.set_sharing(digest, False)
@@ -233,6 +239,9 @@ class Host:
     def close(self):
         self.streams.stop()
         self.mirror.stop()
+        self.notifications.close()
+        if self.routines.worker:
+            self.routines.worker.cancel()
         self.tasks.close()
         self.previews.clear()
         self.syncing.clear()
@@ -288,6 +297,10 @@ class Host:
                 return
             digest = hashlib.sha256(token.encode()).hexdigest()
             grants = self.approvals.get(digest, ())
+            if hello.get("channel") == "notifications":
+                if digest in self.devices:
+                    await self.notifications.serve(digest, reader, writer, read, send)
+                return
             if hello.get("channel") == "stream":
                 await self.streams.serve(self, digest, hello.get("kind"), reader, writer, send,
                                          hello.get("audio") == 2, hello.get("background") is True,
@@ -361,7 +374,15 @@ class Host:
         try:
             if digest not in self.devices or writer.is_closing():
                 return
-            if op == "capabilities":
+            if isinstance(op, str) and op.startswith("routine_"):
+                result = self.routines.handle(digest, msg)
+                if op == "routine_list":
+                    reply["rows"] = result
+                elif op == "routine_run":
+                    reply.update(id=result, note="Routine started · See Agent history")
+                else:
+                    reply["note"] = result
+            elif op == "capabilities":
                 if msg.get("chat") is True:
                     permissions = {
                         "agent": digest in self.agents, "appsAndKeyboard": digest in self.apps,
@@ -426,7 +447,7 @@ class Host:
                 raise ValueError("Invalid request")
             rows = reply.pop("rows", None)
             if rows is not None:
-                size = 1 if op == "history" else 3
+                size = 1 if op in ("history", "routine_list") else 3
                 for index in range(0, max(1, len(rows)), size):
                     if digest not in self.devices or writer.is_closing():
                         return

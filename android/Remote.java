@@ -178,15 +178,21 @@ public final class Remote extends Activity implements Link.Listener {
 
     private void deviceMenu() {
         new AlertDialog.Builder(this).setTitle("Laptop connection")
-            .setItems(new String[]{"Update laptop IP", "Scan QR code", "Forget laptop"}, (dialog, which) -> {
+            .setItems(new String[]{"Update laptop IP", "Scan QR code", "Routines", "Notifications", "Forget laptop"}, (dialog, which) -> {
                 if (which == 0) changeAddress();
                 else if (which == 1) scan();
+                else if (which == 2) {
+                    if (agent.isEnabled()) automation.routines.show();
+                    else toast("Reconnect to manage routines");
+                }
+                else if (which == 3) AlertsPanel.show(this);
                 else new AlertDialog.Builder(this).setTitle("Forget this laptop?")
                     .setMessage("Local chats and the saved provider key will be removed. You will need a new pairing code to connect again.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (d, i) -> {
                         disconnect();
                         LaptopAudio.stop(this);
+                        NotificationRelay.stop(this);
                         ChatBook.forget(this);
                         automation.forgetProvider();
                         prefs.edit().clear().apply();
@@ -754,6 +760,7 @@ public final class Remote extends Activity implements Link.Listener {
     private void disconnect() {
         connectionEpoch++;
         rediscovered = false;
+        automation.routines.close();
         streams.disconnect();
         mirror.setEnabled(false);
         if (viewer != null) {
@@ -841,9 +848,13 @@ public final class Remote extends Activity implements Link.Listener {
                     if (source.refresh || rediscovered)
                         prefs.edit().putString("host", source.savedAddress(source.token())).apply();
                     rediscovered = false;
-                    if (msg.has("token")) ComputerAccess.reset(this);
+                    if (msg.has("token")) {
+                        NotificationRelay.stop(this);
+                        ComputerAccess.reset(this);
+                    }
                     if (msg.has("token"))
                         prefs.edit().remove("sync").remove("phoneKey").remove("laptopKey").putString("host", source.savedAddress(msg.optString("token"))).apply();
+                    NotificationRelay.updateAddress(prefs.getString("host", ""));
                     device.setText("Device");
                     status.setText("●  Connected");
                     connections.setEnabled(true);

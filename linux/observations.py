@@ -3,6 +3,7 @@ import asyncio
 import subprocess
 
 import browse
+import app_actions
 import radios
 import tabs
 from desktop import BROWSER
@@ -59,6 +60,15 @@ async def inspect(tool, target, allowed):
     choices = [name for name, _, _ in names if target.casefold() in name.casefold()]
     exact = [name for name in choices if name.casefold() == target.casefold()]
     result = {"installed": bool(choices), "ambiguous": len(exact or choices) > 1}
+    row = app_actions.resolve(names, target)
+    if row:
+        result.update(installed=True, ambiguous=False)
+        try:
+            controls = await asyncio.to_thread(app_actions.controls, row[2])
+            if controls:
+                result["controls"] = controls
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
     allowed()
     try:
         rows = await windows()

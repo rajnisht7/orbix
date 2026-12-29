@@ -8,7 +8,7 @@ On Ubuntu 24.04 with the standard repositories enabled, install the following.
 
 ```sh
 sudo apt update
-sudo apt install python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg
+sudo apt install dbus-daemon libglib2.0-bin nodejs python3-venv python3-dev python3-tk build-essential openjdk-17-jdk curl zip xvfb xauth xclip libxtst6 desktop-file-utils libarchive-tools zstd ffmpeg
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt
@@ -37,3 +37,5 @@ For a quick unit test run, use `PYTHONPATH=linux python3 -m unittest discover -s
 - Keep pairing credentials, provider keys and clipboard payloads out of logs and fixtures.
 - Test changes on the relevant desktop session and phone. Include versions, expected behavior and actual results in the pull request.
 - Run live media and desktop probes only in a disposable session. They can switch windows, send input or change playback.
+
+The automation matrix exercises generated inputs across the scheduler, GIO action discovery, launcher failures, progress and both alert directions. Use Node 18 or newer for the widget's model fixture. The D-Bus test runs on a disposable session bus and emulates the Plasma notification service. To validate a release on real devices, test a non-sensitive conversation in both directions and confirm recipient delivery. Replace and dismiss notifications before replying, revoke access while connected, restart Plasma and repeat with two paired phones.

@@ -15,7 +15,7 @@ final class Planner {
     private static final String[] ENDPOINTS = {"", "https://api.openai.com/v1/responses",
             "https://api.anthropic.com/v1/messages", "https://api.groq.com/openai/v1/chat/completions",
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"};
-    private static final String ACTIONS = "private_window close_window hotkey move_pointer click scroll clipboard_sync lock suspend shutdown restart wifi_on wifi_off wifi_switch "
+    private static final String ACTIONS = "app_action private_window close_window hotkey move_pointer click scroll clipboard_sync lock suspend shutdown restart wifi_on wifi_off wifi_switch "
             + "bluetooth_on bluetooth_off bluetooth_connect launch focus tab youtube_check youtube_search "
             + "youtube_if_open web_search brightness volume mute playPause next previous stop forward back system_status now_playing close_site site shortcut browse key "
             + "volume_by brightness_by mute_on mute_off play pause seek_percent speed seek_seconds match_level wait ensure_app open_link";
@@ -79,7 +79,7 @@ final class Planner {
             if (!query && !actions.contains(name)) {
                 String group = contains("lock shutdown restart suspend", name) ? "Power controls" :
                         name.startsWith("wifi") || name.startsWith("bluetooth") ? "Connections" :
-                        contains("private_window hotkey click scroll move_pointer close_window key browse ensure_app open_link launch focus tab close_site site shortcut web_search youtube_search youtube_if_open youtube_check", name)
+                        contains("app_action private_window hotkey click scroll move_pointer close_window key browse ensure_app open_link launch focus tab close_site site shortcut web_search youtube_search youtube_if_open youtube_check", name)
                                 ? "Apps & keyboard" : "";
                 if (group.isEmpty()) throw new IllegalArgumentException("Update Orbix on Linux to use " + name);
                 throw new IllegalArgumentException("Enable " + group + " for this phone on Linux.");
@@ -383,7 +383,9 @@ final class Planner {
             throw new IllegalArgumentException("Use relative x,y movement.");
         if (action.equals("scroll") && !v.matches("[+-]?(?:10|[1-9])"))
             throw new IllegalArgumentException("Choose one to ten wheel ticks.");
-        boolean target = Arrays.asList("private_window", "close_window", "hotkey", "move_pointer", "click", "scroll", "clipboard_sync", "speed", "match_level", "open_link", "ensure_app", "wait", "seek_seconds", "volume_by", "brightness_by", "seek_percent", "key", "browse", "close_site", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
+        if (action.equals("app_action") && !v.matches("[^|]{1,80}[|][A-Za-z0-9_.-]{1,48}"))
+            throw new IllegalArgumentException("Select a discovered app action");
+        boolean target = Arrays.asList("app_action", "private_window", "close_window", "hotkey", "move_pointer", "click", "scroll", "clipboard_sync", "speed", "match_level", "open_link", "ensure_app", "wait", "seek_seconds", "volume_by", "brightness_by", "seek_percent", "key", "browse", "close_site", "site", "shortcut", "wifi_switch", "bluetooth_connect", "launch", "focus", "tab", "youtube_search",
                 "youtube_if_open", "web_search", "volume", "brightness").contains(action);
         if (target == v.isEmpty() || v.length() > 160 || v.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
             throw new IllegalArgumentException("Check the task target.");

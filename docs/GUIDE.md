@@ -70,6 +70,43 @@ On CachyOS the tools come from NetworkManager, bluez-utils, glib2 and xdg-utils.
 
 **Before turning off Wi-Fi**, make sure the laptop has another route to your phone, or schedule a later Wi-Fi on command first. Turning off the only link prevents the phone from contacting the laptop until the link returns. You can always use the laptop controls. While switching networks, join the new network on your phone too. Orbix follows the laptop's default IPv4 address unless started with an explicit --ip. After a change, Android looks for the paired laptop automatically. Check the task history after reconnecting.
 
+## Routines
+
+Enable **Agent** and the permissions for each step on Linux. On Android open **Device → Routines** or use the Agent sidebar. Create a named routine, enter an offline command such as `volume 30 then open YouTube`, review the steps and save. To reuse a provider plan, turn off direct actions and choose **Save routine** on its confirmation dialog.
+
+- Leave the time empty for manual use. Select the routine or type `run routine Focus` in a regular chat to review and run it.
+- A delay like `lock after 15 minutes` starts when you run the routine. For an event, select a media or power condition and tap **Arm once**. The event can fire immediately if already true. A wait expires after 24 hours.
+- A daily time like `08:30` uses the laptop clock. Keep Orbix running and permissions enabled. The phone can disconnect. The scheduler checks every ten seconds, claims the date before starting and skips missed minutes. Avoid editing a schedule during its due minute.
+- Choose one event, delay or daily time. An active routine cannot run twice. Select **Edit** to replace the actions or schedule. Deleting a routine leaves existing tasks in **Agent → History**. Unpairing removes the phone's routines.
+
+Each phone can save 32 routines of up to ten steps. Private windows and direct links cannot be saved. Daily runs exclude direct input, closing windows or tabs, desktop actions, shutdown and restart. Earlier steps remain applied if a later step fails. Review scheduled plans carefully, especially power and network changes.
+
+## Notification bridge
+
+1. Select your paired phone in Orbix on Linux. Open **Notifications** and enable sharing for this session. Desktop approval presets do not grant this access.
+2. On Android open **Device → Notifications**. Grant notification posting permission. To share phone messages, open **Allow phone notifications** and grant Orbix notification access in Android settings. Return and reopen the panel. Select apps that have posted alerts. Leave all unchecked to receive laptop alerts only.
+3. Tap **Start bridge**. The Linux inbox shows active and new alerts from selected phone apps. Select a message to reply. Android apps must provide a usable free-text notification action. Some conversations, group summaries, locked actions and hidden notifications cannot be answered.
+4. New KDE Plasma notifications appear in the Android notification shade and the Orbix panel. Other Linux desktops can still receive phone alerts. Desktop replies require the optional Plasma 6 widget below and an app that supports inline replies.
+5. Stop from Android's ongoing notification, the Android panel or the Linux switch. Restarting Linux Orbix resets sharing. If Android loses listener access, restore it in settings. Reopen the panel to refresh the app list.
+
+### Optional Plasma replies
+
+Use a Plasma 6 desktop with the workspace D-Bus and notification manager QML modules. For installed Linux packages, run the following as your desktop user.
+
+```sh
+kpackagetool6 -t Plasma/Applet -i /usr/share/orbix/org.orbix.replies
+```
+
+For source builds substitute the absolute path to `packaging/org.orbix.replies`. The portable archive includes `org.orbix.replies` at its root. Add **Orbix Replies** to your desktop and click **Connect Orbix Replies** after enabling sharing. Wait for **Reply widget online** in the Linux inbox. Only new alerts with a live reply action offer **Reply**. Reconnect the widget after restarting Orbix.
+
+The bridge keeps up to 40 entries per direction in memory. Replies are limited to 500 characters. Desktop reply tokens expire after ten minutes. A handoff confirms a request to the app or Plasma. It cannot confirm delivery to a recipient. Check the conversation if an acknowledgement is missing.
+
+## Agent controls and recovery
+
+Ask for an action using the installed app's exact name. With Apps & keyboard enabled, the agent can inspect desktop entry action IDs via GIO. Only controls the app publishes this way are discoverable. Android checks the observed IDs and asks for review. Linux resolves the app again and checks the action before sending it.
+
+A missing launch target can be resolved by exact desktop ID. A missing gio launcher can fall back to the GIO library. A missing xdg-open command can fall back to gio open for default searches and supported sites. Ambiguous targets, permission failures and uncertain launches stop execution. The chat shows current progress and recent results. History shows the final outcome. Computer sessions show the last three status messages.
+
 ## Agent
 
 1. Enable **Agent** for your phone on Linux. Enable **Power controls** for lock, suspend, shutdown or restart, **Connections** for radios, and **Apps & keyboard** for apps, windows, browser tabs and searches.

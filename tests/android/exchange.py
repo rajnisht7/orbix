@@ -41,12 +41,14 @@ async def test(folder, command):
             patch.object(host.media.mpris, "describe", return_value=ended), \
             patch("events.active_window", return_value=("Brave", "test")), \
             patch.object(host.keyboard, "open"), patch.object(host.keyboard, "press") as press, \
-            patch("desktop.windows", return_value=[]), patch("tasks.open_site") as commands, \
+            patch("desktop.windows", return_value=[]), patch("tasks.open_site", return_value="") as commands, \
             patch("radios.wifi", return_value=(True, [["12345", "Office", False]])), \
             patch("radios.bluetooth", return_value=(True, [["00:11:22:33:44:55", "Headset", False]])), \
             patch("radios.change", return_value="Connected") as change, patch.object(host.controls, "apply", return_value={"type": "state"}):
         await exercise(server, host, key, token, command, change, approvals)
-        commands.assert_called_once_with("youtube")
+        commands.assert_called_once()
+        target, allowed = commands.call_args.args
+        assert target == "youtube" and callable(allowed)
         press.assert_called_once()
         assert press.call_args.args[:2] == ("DOWN", 0)
 

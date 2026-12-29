@@ -10,6 +10,7 @@ from urllib.parse import quote_plus
 
 import agent as tools
 import events
+import app_actions
 import browse
 import continuity
 import desktop_actions
@@ -25,7 +26,7 @@ from media import COMMANDS
 from monitor import Monitor
 
 RADIOS = {"wifi_on", "wifi_off", "wifi_switch", "bluetooth_on", "bluetooth_off", "bluetooth_connect"}
-APPS = set(desktop_actions.INPUTS) | {"private_window", "ensure_app", "open_link", "close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
+APPS = set(desktop_actions.INPUTS) | {"app_action", "private_window", "ensure_app", "open_link", "close_site", "key", "browse", "site", "shortcut", "launch", "focus", "web_search", "youtube_search", "youtube_check", "youtube_if_open", "tab"}
 TEXT = {"clipboard_sync", "wifi_switch", "bluetooth_connect"} | (APPS - {"youtube_check"})
 LEVELS = tools.LEVELS
 ACTIONS = {"clipboard_sync"} | tools.ACTIONS | RADIOS | APPS | LEVELS | set(POWER) | set(COMMANDS) | {"mute", "system_status", "now_playing"}
@@ -51,6 +52,8 @@ def plan(msg):
         raise ValueError("Unknown private window control")
     if action == "clipboard_sync" and value not in ("on", "off"):
         raise ValueError("Choose on or off")
+    if action == "app_action" and not re.fullmatch(r"[^|]{1,80}[|][A-Za-z0-9_.-]{1,48}", value):
+        raise ValueError("Choose a named app and one advertised action")
     if action == "open_link":
         continuity.link(value)
     if action == "browse":
@@ -150,14 +153,26 @@ async def browser(host, action, value, allowed):
         raise ValueError("Apps access disabled")
     base = ("https://www.google.com/search?q=" if action == "web_search"
             else "https://www.youtube.com/results?search_query=")
-    await asyncio.to_thread(subprocess.run, ["xdg-open", base + quote_plus(value)], check=True,
-                            timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return "Search sent to default browser"
+    recovery = await asyncio.to_thread(open_default, base + quote_plus(value), allowed)
+    return "Search sent to default browser" + recovery
 
 
-def open_site(value):
-    subprocess.run(["xdg-open", workflow.SITES[value]], check=True, timeout=10,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def open_default(url, allowed):
+    options = dict(check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    allowed()
+    try:
+        subprocess.run(["xdg-open", url], **options)
+        return ""
+    except FileNotFoundError as error:
+        if error.filename != "xdg-open":
+            raise
+    allowed()
+    subprocess.run(["gio", "open", url], **options)
+    return " via GIO"
+
+
+def open_site(value, allowed):
+    return open_default(workflow.SITES[value], allowed)
 
 
 class PlanStopped(Exception):
@@ -286,7 +301,7 @@ class Tasks:
             for step in workflow.steps(job["value"], plan):
                 self.check_step(owner, step)
 
-    def submit(self, owner, msg):
+    def submit(self, owner, msg, *, routine=None):
         action, value, delay = plan(msg)
         event = msg.get("trigger", "")
         events.validate(event)
@@ -326,6 +341,8 @@ class Tasks:
         key = old["id"] if old else secrets.token_hex(10)
         job = dict(id=key, owner=owner, action=action, value=value, agent=agent, text=text,
                    created=old["created"] if old else now, due=now + delay, state="pending", reason="")
+        if routine:
+            job["routine"] = routine
         if event:
             job["trigger"] = event
         if event == "media_end" and "trackId" in msg:
@@ -425,6 +442,8 @@ class Tasks:
                     raise ValueError("Missed scheduled time while laptop was asleep")
             self.check_job(job)
             job["state"] = "running"
+            if not job.get("private"):
+                job["progress"] = "Running " + job["action"].replace("_", " ")
             self.save()
             budget = 90
             if job["action"] == "workflow":
@@ -484,6 +503,8 @@ class Tasks:
                 can_inspect()
                 name, match = step["when"], step["match"]
                 live["progress"] = f"Step {index} of {len(steps)}"
+                if not live.get("private"):
+                    live["progress"] += " · " + step["action"].replace("_", " ")
                 try:
                     if step["action"] == "check":
                         run = await workflow.applies(h, step, can_inspect)
@@ -574,8 +595,8 @@ class Tasks:
                 return await self.private_tabs.visit(owner, job["thread"], value, job["resume"], allowed)
             return await pages.visit(value, allowed)
         if action == "site":
-            await asyncio.to_thread(open_site, value)
-            return "Sent " + value + " to browser"
+            recovery = await asyncio.to_thread(open_site, value, allowed)
+            return "Sent " + value + " to browser" + recovery
         if action == "shortcut":
             return await workflow.shortcut(h, value, allowed)
         if action == "system_status":
@@ -590,12 +611,36 @@ class Tasks:
             async with self.radio_lock:
                 allowed()
                 return await asyncio.to_thread(radios.change, action, value)
+        if action == "app_action":
+            name, control = value.split("|")
+            row = app_actions.resolve(await asyncio.to_thread(installed), name)
+            if not row:
+                raise ValueError("Choose one installed app by exact name")
+            allowed()
+            await asyncio.to_thread(app_actions.controls, row[2], control, allowed)
+            return f"Requested {control} in {row[0]}"
         if action == "launch":
             rows = await asyncio.to_thread(installed)
-            app = choose([(path, name) for name, _, path in rows], value)
+            recovery = ""
+            try:
+                app = choose([(path, name) for name, _, path in rows], value)
+            except MissingTarget:
+                row = app_actions.resolve(rows, value)
+                if not row:
+                    raise
+                app = row[2]
+                recovery = " via exact desktop ID"
             allowed()
-            await asyncio.to_thread(launch, app)
-            return "Launch requested"
+            try:
+                await asyncio.to_thread(launch, app)
+            except FileNotFoundError as error:
+                if error.filename != "gio":
+                    raise
+                live["progress"] = "Launcher missing · using desktop API"
+                allowed()
+                await asyncio.to_thread(app_actions.controls, app, "", allowed)
+                recovery += " via desktop API"
+            return "Launch requested" + recovery
         if action in APPS:
             return await browser(h, action, value, allowed)
         async with h.lock:

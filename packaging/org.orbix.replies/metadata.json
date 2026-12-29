@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Id": "org.orbix.replies",
+        "Name": "Orbix Replies",
+        "Description": "Send replies from your paired phone to Plasma notifications",
+        "Icon": "mail-reply-sender",
+        "Version": "1.0",
+        "Category": "Utilities"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

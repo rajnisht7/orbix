@@ -13,6 +13,7 @@ install -Dm755 packaging/orbix "$root/usr/bin/orbix"
 install -Dm644 packaging/orbix.desktop "$root/usr/share/applications/orbix.desktop"
 install -Dm644 packaging/orbix.svg "$root/usr/share/icons/hicolor/scalable/apps/orbix.svg"
 install -Dm644 -t "$root/usr/share/orbix" linux/*.py linux/kwin.js
+cp -R packaging/org.orbix.replies "$root/usr/share/orbix/"
 install -Dm644 -t "$root/usr/share/doc/orbix" docs/GUIDE.md SECURITY.md
 mkdir "$root/DEBIAN"
 cat >"$root/DEBIAN/control" <<CONTROL
@@ -87,6 +88,7 @@ for pkg in deb arch; do
 done
 folder=orbix-$version
 install -Dm644 -t "$work/$folder/linux" linux/*.py linux/kwin.js
+cp -R packaging/org.orbix.replies "$work/$folder/"
 install -Dm644 -t "$work/$folder" requirements.txt SECURITY.md
 install -Dm644 docs/GUIDE.md "$work/$folder/README.md"
 install -m755 start.sh "$work/$folder/"

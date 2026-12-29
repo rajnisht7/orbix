@@ -177,6 +177,17 @@ public class ProviderCheck {
             assert !new JSONObject(payloads.get(7)).has("tools");
             replies.add(tool(p, "run", "{steps:[{action:'volume',value:31}]}"));
             AgentChat.probe(p, Planner.MODELS[p], token);
+            JSONObject apps = new JSONObject(catalog.toString());
+            apps.getJSONArray("actions").put("app_action");
+            apps.getJSONObject("tools").put("app_action", "app name|control ID");
+            LiveTools controls = new LiveTools((kind, name) -> new JSONObject()
+                    .put("installed", true).put("controls", new JSONArray().put("NewWindow")));
+            replies.add(tool(p, "observe", "{tool:'app',target:'Editor'}"));
+            replies.add(tool(p, "run", "{steps:[{action:'app_action',value:'Editor|NewWindow'}]}"));
+            JSONObject action = new AgentChat().send(p, Planner.MODELS[p], token,
+                    "Open a new window in Editor", apps, controls);
+            assert action.getString("action").equals("app_action") && !AgentChat.routine(action);
+            assert payloads.get(payloads.size()-1).contains("NewWindow");
             assert replies.isEmpty();
         }
         AgentChat chat = new AgentChat();

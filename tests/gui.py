@@ -93,6 +93,24 @@ async def dashboard(folder):
     ui.update()
     window.update()
     assert ui.detail.winfo_ismapped() and not ui.empty.winfo_ismapped()
+    from automation_matrix import Writer
+    from notifications import Session
+    from orbix import NotificationWindow
+    view = NotificationWindow(window, host, "abcdef")
+    channel = host.notifications.sessions["abcdef"] = Session(Writer())
+    channel.post(dict(op="post", id="a"*32, title="Team", body="Hello", app="Chat", reply=True))
+    view.refresh()
+    view.box.selection_set(0)
+    view.select()
+    view.entry.insert(0, "Ready")
+    view.send.invoke()
+    view.send.invoke()
+    assert channel.writer.data == [dict(op="reply", id="a"*32, text="Ready")]
+    channel.post(dict(op="remove", id="a"*32))
+    view.refresh()
+    assert not view.current
+    host.notifications.close()
+    view.win.destroy()
     ui.policy_tab.invoke()
     window.geometry("770x604")
     window.update()
