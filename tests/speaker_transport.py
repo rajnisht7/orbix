@@ -80,7 +80,7 @@ async def run(folder, tasks):
         assert await pactl("get-default-sink") == "internal"
         assert len({r.split()[1] for r in (await pactl("list", "short", "sink-inputs")).splitlines()}) == 2
         changed(json.dumps({"rows": [screens, rows + [[phone.pid, screens[0]]]]}))
-        await asyncio.sleep(1)
+        await asyncio.sleep(3)
         assert len({r.split()[1] for r in (await pactl("list", "short", "sink-inputs")).splitlines()}) == 1
         changed(json.dumps({"rows": [screens, rows]}))
         await asyncio.Future()

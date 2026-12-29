@@ -767,7 +767,7 @@ async def run_desktop(ip, port, background, folder, instance):
         if extended:
             label(box, "Drag windows onto the new display. Close the viewer to remove it.", 10, INK).pack(pady=8)
             if computer == "extend_touch":
-                tk.Checkbutton(options, text="Allow taps and scrolling on the new display", variable=controls,
+                tk.Checkbutton(options, text="Allow touch cursor, clicks, dragging and scrolling", variable=controls,
                                bg=PANEL, fg=INK, selectcolor=BG).pack(pady=6)
         elif computer == "tab":
             label(box, "Share this chat's private browser page with the phone's model provider?\nIt can click, scroll and type in that page. Stop from the Mirror panel.", 10, INK).pack(pady=8)

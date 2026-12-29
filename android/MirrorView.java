@@ -10,7 +10,7 @@ import android.graphics.Matrix;
 import android.view.*;
 import android.widget.*;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,7 +30,8 @@ final class MirrorView {
     private final LinearLayout tools;
     private final Viewport viewport = new Viewport();
     private final Matrix transform = new Matrix();
-    private final ArrayBlockingQueue<String> commands = new ArrayBlockingQueue<>(16);
+    private final LinkedBlockingDeque<String> commands = new LinkedBlockingDeque<>(16);
+    private boolean direct;
     private final AtomicReference<Bitmap> latest = new AtomicReference<>();
     private AlertDialog picker;
     private volatile boolean closed;
@@ -163,7 +164,16 @@ final class MirrorView {
                 return true;
             }
         });
+        DisplayCursor cursor = new DisplayCursor(viewport, this::enqueue, () -> speaker.reveal(),
+                ViewConfiguration.get(activity).getScaledTouchSlop(), ViewConfiguration.getLongPressTimeout(),
+                Ui.dp(activity, 22));
         image.setOnTouchListener((view, event) -> {
+            if (direct) {
+                pinch.onTouchEvent(event);
+                cursor.touch(event);
+                if (event.getPointerCount() > 1) position();
+                return true;
+            }
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) multi = false;
             if (event.getPointerCount() > 1) multi = true;
             pinch.onTouchEvent(event);
@@ -190,7 +200,15 @@ final class MirrorView {
 
     private void enqueue(String message) {
         if (!control || closed || message == null) return;
-        if (!commands.offer(message)) Toast.makeText(activity, "Input busy", Toast.LENGTH_SHORT).show();
+        if (direct && message.startsWith("{\"op\":\"move\"")) {
+            String tail = commands.peekLast();
+            if (tail != null && tail.startsWith("{\"op\":\"move\"")) commands.removeLastOccurrence(tail);
+            if (commands.remainingCapacity() < 3) return;
+        }
+        if (!commands.offer(message)) {
+            if (direct) close();
+            Toast.makeText(activity, "Input busy", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void pointer(String op, MotionEvent event) {
@@ -248,6 +266,8 @@ final class MirrorView {
             activity.runOnUiThread(() -> {
                 if (closed) return;
                 control = granted;
+                direct = granted && connection.cursor;
+                if (direct) image.setContentDescription("Touch to move, tap to click, hold and slide to drag. Two fingers to scroll or pan.");
                 if (granted && display == null) tools.setVisibility(View.VISIBLE);
                 if (speaker != null) {
                     speaker.connected = true;

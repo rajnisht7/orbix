@@ -67,6 +67,7 @@ def video_filters(width, height, quality):
 class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
+        self.held = False
         self.rate = 0
         self.next_send = 0
         self.control = control
@@ -192,10 +193,24 @@ class Portal:
     async def notify(self, kind, signature, *args):
         await self.call(REMOTE, "Notify" + kind, "oa{sv}" + signature, [self.session, {}, *args])
 
+    async def release(self):
+        if self.held:
+            await self.notify("PointerButton", "iu", 272, 0)
+            self.held = False
+
     async def input(self, op, point):
         self.check()
+        if op == "release":
+            await self.release()
+            return
+        if self.held and op != "move":
+            await self.release()
         if point:
             await self.notify("PointerMotionAbsolute", "udd", self.node, *map(float, point))
+            if op == "press":
+                self.held = True
+                await self.notify("PointerButton", "iu", 272, 1)
+                return
             if op == "move":
                 self.check()
                 return
@@ -259,6 +274,8 @@ class Portal:
                     await self.notify(kind, "iu", key, 0)
 
     async def close(self):
+        with contextlib.suppress(Exception):
+            await self.release()
         if self.pump:
             self.pump.cancel()
             await asyncio.gather(self.pump, return_exceptions=True)

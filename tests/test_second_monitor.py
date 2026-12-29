@@ -243,4 +243,5 @@ class LifecycleMatrix(TestCase):
                 else:
                     self.assertEqual(opened, [profile])
                     self.assertEqual(replies, [dict(live=True, extended=True, control=touch and decision,
-                                                   profile=profile, width=size[0], height=size[1])])
+                                                   profile=profile, width=size[0], height=size[1],
+                                                   **({"cursor": True} if touch and decision else {}))])

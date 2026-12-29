@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 import secrets
 from contextlib import suppress
 
@@ -29,18 +30,64 @@ def new_output(before, after):
     return None
 
 
-def locations(windows, pid):
+def window_pid(windows, pid):
     # Browsers often use a separate audio process.
     for _ in range(8):
         if not 1 < pid < 2**31:
             break
         if pid in windows:
-            return windows[pid]
+            return pid
         try:
             pid = psutil.Process(pid).ppid()
         except psutil.Error:
             break
-    return set()
+    return None
+
+
+def locations(windows, pid):
+    return windows.get(window_pid(windows, pid), set())
+
+
+def browser(value):
+    name = str(value).casefold().strip().rsplit("/", 1)[-1].removesuffix(".desktop").rsplit(".", 1)[-1]
+    for suffix in ("-browser", "-stable", "-beta", "-nightly", "-bin", "-esr"):
+        name = name.removesuffix(suffix)
+    aliases = {"bravebrowser": "brave", "brave browser": "brave", "google-chrome": "chrome",
+               "google chrome": "chrome", "microsoft-edge": "msedge", "microsoft edge": "msedge"}
+    name = aliases.get(name, name).removesuffix("-browser")
+    return name if name in {"brave", "chrome", "chromium", "firefox", "msedge", "vivaldi"} else ""
+
+
+def title_key(value):
+    title = " ".join(str(value).casefold().split()).lstrip("▶🔊 ")
+    return re.sub(r"^\(\d+\) +", "", title)
+
+
+def title_location(rows, title):
+    title = title_key(title)
+    if len(title) < 4 or title in {"playback", "audio", "video", "youtube", "audio stream"}:
+        return set()
+    return {screen for screen, caption in rows
+            if caption == title or caption.startswith(tuple(title + end for end in (" - ", " | ", " – ", " \u2014 ")))}
+
+
+async def playing_titles():
+    from media import Mpris
+    player = Mpris()
+    result = {}
+    try:
+        async with asyncio.timeout(.5):
+            for item in await player.discover():
+                if item.status != "Playing" or not item.title:
+                    continue
+                reply = await player.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                          "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", [item.owner])
+                result.setdefault(reply.body[0], set()).add(item.title)
+    except (OSError, ValueError, EOFError):
+        return {}
+    finally:
+        player.close()
+    return result
 
 
 class DisplayOutput:
@@ -49,6 +96,9 @@ class DisplayOutput:
         self.pactl = pactl
         self.name = "orbix_display_" + secrets.token_hex(6)
         self.windows = {}
+        self.captions = {}
+        self.browsers = {}
+        self.include_shared = False
         self.moved = {}
         self.status = 0
         self.changed = asyncio.Event()
@@ -59,8 +109,16 @@ class DisplayOutput:
         screens, rows = json.loads(payload)["rows"]
         self.available = self.output in screens
         self.windows = {}
-        for pid, screen in rows:
+        self.captions = {}
+        self.browsers = {}
+        for pid, screen, *details in rows:
             self.windows.setdefault(pid, set()).add(screen)
+            if details:
+                app, title = details
+                self.captions.setdefault(pid, []).append((screen, title_key(title)))
+                family = browser(app)
+                if family:
+                    self.browsers.setdefault(family, set()).add(pid)
         self.changed.set()
 
     async def start(self):
@@ -88,6 +146,19 @@ class DisplayOutput:
     async def move(self, index, output):
         await self.pactl("move-sink-input", str(index), output)
 
+    def owners(self, props):
+        for key in ("application.process.id", "pipewire.sec.pid"):
+            pid = str(props.get(key, ""))
+            if pid.isdecimal() and len(pid) <= 10:
+                found = window_pid(self.windows, int(pid))
+                if found:
+                    return {found}
+        for key in ("application.process.binary", "application.name", "application.id"):
+            family = browser(props.get(key, ""))
+            if family in self.browsers:
+                return self.browsers[family]
+        return set()
+
     async def sync(self, restore=False):
         sinks = await self.pactl("list", "short", "sinks")
         names = {s[0]: s[1] for s in map(str.split, sinks.splitlines()) if len(s) >= 2}
@@ -96,16 +167,35 @@ class DisplayOutput:
         inputs = json.loads(await self.pactl("--format=json", "list", "sink-inputs"))
         active = set()
         mixed = False
-        for stream in inputs:
+        owners = [self.owners(s.get("properties", {})) if not restore else set() for s in inputs]
+        audible = [ids for ids, stream in zip(owners, inputs)
+                   if not stream.get("corked") and not stream.get("mute")]
+        titles = None
+        for stream, pids in zip(inputs, owners):
             index = stream["index"]
             current = names.get(str(stream["sink"]))
             props = stream.get("properties", {})
             pid = str(props.get("application.process.id", ""))
             key = (index, pid, str(stream.get("client")))
             active.add(key)
-            places = locations(self.windows, int(pid)) if pid.isdecimal() and not restore else set()
+            places = {screen for owner in pids for screen in self.windows.get(owner, ())}
+            if len(places) > 1 and self.output in places:
+                rows = [row for owner in pids for row in self.captions.get(owner, ())]
+                match = title_location(rows, props.get("media.name", ""))
+                if (not match and rows and not stream.get("corked") and not stream.get("mute")
+                        and sum(bool(ids & pids) for ids in audible) == 1):
+                    if titles is None:
+                        titles = await playing_titles()
+                    hints = {t for owner in pids for t in titles.get(owner, ())}
+                    if len(hints) == 1:
+                        match = title_location(rows, next(iter(hints)))
+                if len(match) == 1:
+                    places = match
+                else:
+                    mixed = True
+                    if self.include_shared:
+                        places = {self.output}
             wanted = places == {self.output} and self.available
-            mixed |= len(places) > 1 and self.output in places
             if current == self.name:
                 if key not in self.moved and not restore:
                     raise RuntimeError("Unexpected playback on the phone output")
@@ -137,7 +227,7 @@ class DisplayOutput:
                     await asyncio.sleep(.1)
                     await self.sync()
                 with suppress(TimeoutError):
-                    await asyncio.wait_for(self.changed.wait(), 3)
+                    await asyncio.wait_for(self.changed.wait(), .8 if any(len(v) > 1 for v in self.windows.values()) else 3)
         finally:
             events.cancel()
             await asyncio.gather(events, return_exceptions=True)

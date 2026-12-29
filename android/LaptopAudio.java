@@ -193,7 +193,7 @@ public final class LaptopAudio extends Service {
                 wire.input.readFully(data);
                 long now = System.nanoTime();
                 buffer.offer(wire.realtime ? captured : now, now, data);
-                if (wire.realtime) wire.output.writeByte('+');
+                if (wire.realtime) wire.acknowledge();
             }
         } catch (IOException disconnected) {
             wire.close();

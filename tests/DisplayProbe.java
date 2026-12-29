@@ -29,6 +29,13 @@ public final class DisplayProbe {
                     Thread.sleep(50);
                     continue;
                 }
+                assert wire.cursor == touch;
+                if (touch) {
+                    wire.send(MirrorWire.pointer("move", 5, 10, w, h, w, h));
+                    wire.send(MirrorWire.pointer("press", 5, 10, w, h, w, h));
+                    wire.send(MirrorWire.pointer("move", 50, 60, w, h, w, h));
+                    wire.send("{\"op\":\"release\"}");
+                }
                 long first = 0;
                 byte[] data = null;
                 int count = Integer.getInteger("orbix.frames", 684);

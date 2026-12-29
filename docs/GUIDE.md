@@ -49,10 +49,10 @@ The webcam outputs 640 x 480 at up to 30 FPS. Portrait images have side borders.
 Update both apps. Use a Wayland desktop with a ScreenCast portal that offers virtual displays, an embedded cursor and stream dimensions. See the [Mirror dependencies](#mirror) below. Touch also needs the RemoteDesktop portal. X11 and portals limited to existing windows or screens cannot create this display.
 
 1. Connect the phone and stop any active Mirror or Computer session. Open **A/V** and tap **Second monitor**.
-2. Choose a profile. Landscape is on by default. Leave **Request taps and scrolling** off for a read-only display. Tap **Extend**.
+2. Choose a profile. Landscape is on by default. Select **Use touch as cursor** for direct input. Leave it off for a read-only display. Tap **Extend**.
 3. Approve on Linux if asked. Select a virtual output if the system shows a picker. Orbix cancels if it cannot verify a single virtual display. It never substitutes an existing screen.
 4. Open Linux Display Settings to check which side the phone is on. Arrange the displays side by side. Drag a window by its title bar across the matching edge with your laptop mouse. An empty desktop is normal before moving a window.
-5. Pinch to zoom and drag to pan. With touch approved, tap to click, hold to right-click or swipe vertically at **Fit** to scroll. Input uses the laptop's shared pointer.
+5. With touch approved, place a finger on the picture to move the shared pointer directly to that position. Slide to move, tap to click, hold then lift to right-click, or hold and slide to drag. Use two fingers to scroll at **Fit**, pinch to zoom and slide two fingers to pan while zoomed. View-only mode keeps one-finger panning. If the viewer says **View only**, allow display input on Linux and reconnect the viewer.
 6. Tap **•••** for rotation, **Fit** and **Close**. **Hide** restores the full display. Closing, leaving Orbix, disconnecting or pressing **Stop** on Linux ends the virtual session. Move important windows back first. Your desktop handles window placement after removal.
 
 | Profile | Maximum stream size in landscape | Frame rate target | Best for |
@@ -69,7 +69,7 @@ On Plasma 6, **Play second-screen audio on phone** starts enabled. Turn it off b
 
 Tap the extended picture to reveal the speaker at the top right. Choose **Phone audio** or **Laptop speakers**. Tapping again resets the ten-second timer. With touch control enabled, a tap on the picture still clicks the remote window. Closing the display or disconnecting puts routed players back on their previous Linux outputs.
 
-Orbix uses KWin window ownership and PulseAudio playback streams. It follows a player when you move its window between screens. The default Linux output stays unchanged. A process with windows on both displays stays on the laptop because its sound can be mixed. For two browser videos, use separate browsers such as Brave and Firefox. A minimized window still belongs to its display. Unmatched streams, unsupported desktops and applications that bypass PulseAudio stay on Linux.
+Orbix uses KWin window ownership and PulseAudio playback streams. It follows a player when you move its window between screens. The default Linux output stays unchanged. For windows of the same browser, Orbix tries the playback stream title, then the active media title when there is one audible stream. Unambiguous matches follow the window. If the browser combines sound or hides the playing title, open the speaker menu and enable **Include mixed app audio on phone**. This routes unresolved shared apps as a whole, including any laptop audio mixed into those streams. Turn it off to resume automatic routing. A combined audio stream cannot be separated by tab. A minimized window still belongs to its display. Unmatched streams, unsupported desktops and applications that bypass PulseAudio stay on Linux.
 
 Use the [audio dependencies](#audio-and-video) above, with a recent pactl supporting JSON and a working KWin scripting interface. If you already started **A/V → Laptop audio**, that separate whole-output stream continues until you stop it or choose a speaker. Selecting phone audio replaces it with second-screen playback.
 

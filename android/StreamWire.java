@@ -10,7 +10,12 @@ final class StreamWire implements AutoCloseable {
     DataInputStream input;
     DataOutputStream output;
     volatile boolean closed;
-    boolean realtime;
+    boolean realtime, sharedChoice;
+    volatile boolean includeShared;
+
+    void acknowledge() throws IOException {
+        output.writeByte(sharedChoice ? (includeShared ? 'S' : 'A') : '+');
+    }
     private boolean routed;
     private int lastState = -1;
     java.util.function.IntConsumer stateChanged;
@@ -60,6 +65,7 @@ final class StreamWire implements AutoCloseable {
                 if (display && (!realtime || !Boolean.TRUE.equals(reply.opt("displayAudio"))))
                     throw new Refused("Update Orbix on Linux to switch audio");
                 routed = display;
+                sharedChoice = display && Boolean.TRUE.equals(reply.opt("sharedChoice"));
                 socket.setSoTimeout(12000);
                 return;
             }

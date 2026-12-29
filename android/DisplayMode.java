@@ -50,7 +50,7 @@ final class DisplayMode {
         landscape.setChecked(true);
         body.addView(landscape);
         CheckBox touch = new CheckBox(app);
-        touch.setText("Request taps and scrolling");
+        touch.setText("Use touch as cursor · hold and move to drag");
         body.addView(touch);
         CheckBox phone = new CheckBox(app);
         phone.setText("Play second-screen audio on phone (Plasma 6)");

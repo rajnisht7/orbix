@@ -30,17 +30,20 @@ public class SpeakerProbe {
                 int[] state = {-1};
                 wire.stateChanged = n -> state[0] = n;
                 wire.displayAudio();
+                assert wire.sharedChoice;
                 wire.activateOutput();
                 byte[] block = new byte[1920];
-                int mixed = 0, audible = 0, recovered = 0;
+                int included = 0, mixed = 0, audible = 0, recovered = 0;
                 long last = 0;
                 for (int i = 0; i < 2052; i++) {
                     long now = wire.timestamp();
                     assert now > last;
                     last = now;
                     wire.input.readFully(block);
-                    wire.output.writeByte('+');
                     if (state[0] == 2) mixed++;
+                    if (state[0] == 3) included++;
+                    wire.includeShared = mixed >= 3 && included < 10;
+                    wire.acknowledge();
                     boolean sound = false;
                     for (int j = 0; j < block.length; j += 4) {
                         assert block[j] == 0 && block[j + 1] == 0 : "Laptop audio leaked";
@@ -51,7 +54,7 @@ public class SpeakerProbe {
                         if (mixed > 0) recovered++;
                     }
                 }
-                assert mixed > 0 && recovered > 100 && audible > 1000;
+                assert included >= 10 && mixed > 0 && recovered > 100 && audible > 1000;
                 System.out.println("2052 audio packets, " + audible + " audible, " + mixed + " shared, " + recovered + " recovered");
             }
             while (wire.input.read() != -1) {}

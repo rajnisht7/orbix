@@ -17,11 +17,14 @@ SHORTCUTS = {"window": (56, 15), "next": (29, 109), "prev": (29, 104)}
 BUTTONS = {"tap": 1, "right": 3, "up": 4, "down": 5}
 
 
-def action(message, control, size):
+def action(message, control, size, cursor=False):
     op = message.get("op")
     if op == "frame":
         return op, None
-    if not control or not isinstance(op, str) or op not in (*SHORTCUTS, *BUTTONS):
+    if cursor and control and op == "release":
+        return op, None
+    if not control or not isinstance(op, str) or (op not in (*SHORTCUTS, *BUTTONS)
+                                                and not (cursor and op in ("move", "press"))):
         raise ValueError("Control unavailable")
     if op in SHORTCUTS:
         return op, None
@@ -237,14 +240,15 @@ class Live:
         while True:
             message = await asyncio.wait_for(read(reader), 15)
             op = message.get("op")
-            if getattr(self.source, "profile", None) and op not in ("ack", *BUTTONS):
+            cursor = bool(getattr(self.source, "profile", None))
+            if cursor and op not in ("ack", "move", "press", "release", *BUTTONS):
                 raise ValueError("Only pointer input is available on this display")
             if op == "ack":
                 self.slots.release()
             elif self.source.control and op in ("windows", "focus"):
                 await self.switch(message)
             else:
-                op, point = action(message, self.source.control, self.source.size)
+                op, point = action(message, self.source.control, self.source.size, cursor)
                 if op in ("prev", "next") and not await browser_active():
                     self.focus("")
                     continue
@@ -359,6 +363,8 @@ class Mirror:
                 return
             reply = {"control": source.control, "live": live}
             if self.extended:
+                if source.control:
+                    reply["cursor"] = True
                 if self.audio_output:
                     reply["displayAudio"] = True
                 reply.update(extended=True, profile=profile, width=source.size[0], height=source.size[1])

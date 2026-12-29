@@ -48,8 +48,8 @@ final class DisplayAudio {
     }
 
     private void render() {
-        icon.setColorFilter(playing ? Ui.MINT : active == null ? Color.WHITE : Ui.MUTED);
-        icon.setContentDescription(playing ? "Audio output: phone" :
+        icon.setColorFilter(playing && (state & 1) != 0 ? Ui.MINT : active == null ? Color.WHITE : Ui.MUTED);
+        icon.setContentDescription(playing ? ((state & 1) != 0 ? "Audio output: phone" : "Waiting for phone audio") :
                 active == null ? "Audio output: laptop" : "Connecting phone audio");
     }
 
@@ -60,15 +60,19 @@ final class DisplayAudio {
         Menu items = menu.getMenu();
         items.add(1, 1, 0, "Laptop speakers");
         items.add(1, 2, 1, active != null && !playing ? "Connecting…" : "Phone audio");
-        if (playing && (state & 2) != 0)
-            items.add("Shared app on both screens stays on laptop").setEnabled(false);
+        if (playing && active.sharedChoice && ((state & 2) != 0 || active.includeShared))
+            items.add(0, 3, 2, "Include mixed app audio on phone").setCheckable(true).setChecked(active.includeShared);
+        else if (playing && (state & 2) != 0)
+            items.add("Update Orbix on Linux for mixed audio").setEnabled(false);
         else if (playing && state == 0)
             items.add("Waiting for second-screen playback").setEnabled(false);
         items.setGroupCheckable(1, true, true);
         items.findItem(playing ? 2 : 1).setChecked(true);
         menu.setOnMenuItemClickListener(item -> {
             reveal();
-            select(item.getItemId() == 2);
+            if (item.getItemId() == 3) {
+                if (active != null) active.includeShared = !active.includeShared;
+            } else select(item.getItemId() == 2);
             return true;
         });
         menu.setOnDismissListener(p -> menu = null);
@@ -89,7 +93,7 @@ final class DisplayAudio {
         state = 0;
         StreamWire wire = active = new StreamWire(address);
         render();
-        Toast.makeText(app, "Second-screen audio. Approve on Linux if asked.", Toast.LENGTH_SHORT).show();
+        if (icon.isShown()) Toast.makeText(app, "Connecting phone audio…", Toast.LENGTH_SHORT).show();
         new Thread(() -> play(wire), "Orbix display audio").start();
     }
 
@@ -99,9 +103,10 @@ final class DisplayAudio {
             stream.stateChanged = value -> main.post(() -> {
                 if (active != wire) return;
                 if ((value & 2) != 0 && (state & 2) == 0)
-                    Toast.makeText(app, "App on both screens. Use a separate browser for phone sound.",
+                    Toast.makeText(app, "Mixed audio stays on laptop. Tap the speaker to include it.",
                             Toast.LENGTH_LONG).show();
                 state = value;
+                render();
             });
             stream.displayAudio();
             AudioManager manager = app.getSystemService(AudioManager.class);

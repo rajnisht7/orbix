@@ -27,7 +27,13 @@ async def stream(source, reader, writer, route=None):
 
     async def feedback():
         while True:
-            if await reader.readexactly(1) != b"+":
+            ack = await reader.readexactly(1)
+            if route is not None and ack in (b"S", b"A"):
+                include = ack == b"S"
+                if include != route.include_shared:
+                    route.include_shared = include
+                    route.changed.set()
+            elif ack != b"+":
                 raise ValueError("Invalid audio acknowledgement")
             slots.release()
 

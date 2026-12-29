@@ -230,7 +230,7 @@ class Streams:
                 await asyncio.gather(closed, return_exceptions=True)
             reply = {"ready": True, "audio": 2 if realtime else 1}
             if display:
-                reply["displayAudio"] = True
+                reply.update(displayAudio=True, sharedChoice=True)
             await send(writer, reply)
             started = True
             if display:

@@ -54,8 +54,16 @@ async def test(folder):
                 await client.communicate((address + "\n").encode())
                 assert client.returncode == 0
                 assert scopes == ["extend_touch", "extend", "extend_touch"]
-                assert len(events) == 4 * ((count + 29) // 30)
-                for motion, scroll in zip(events[::2], events[1::2]):
+                group = 5 + 2 * ((count + 29) // 30)
+                assert len(events) == 2 * group
+                scrolls = []
+                for start_at in (0, group):
+                    first, pressed, down, moved, up = events[start_at:start_at + 5]
+                    assert first == pressed and first[0] == moved[0] == "PointerMotionAbsolute"
+                    assert first[1][0] == moved[1][0] == 17 and first != moved
+                    assert down == ("PointerButton", (272, 1)) and up == ("PointerButton", (272, 0))
+                    scrolls.extend(events[start_at + 5:start_at + group])
+                for motion, scroll in zip(scrolls[::2], scrolls[1::2]):
                     assert motion[0] == "PointerMotionAbsolute" and motion[1][0] == 17
                     assert scroll == ("PointerAxisDiscrete", (0, 1))
                 if host.mirror.task:

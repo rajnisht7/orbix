@@ -1,25 +1,35 @@
 (function () {
     if (typeof audioOutputs !== "undefined" && audioOutputs) {
+        const tracked = new Set();
         function report() {
             const screens = [];
             for (const screen of workspace.screens) screens.push(String(screen.name));
             const windows = [];
             if (watchAudio) {
-                for (const w of workspace.windowList()) {
-                    if (w.deleted || (!w.normalWindow && !w.dialog) || !(w.pid > 0)) continue;
-                    windows.push([Number(w.pid), w.output ? String(w.output.name) : ""]);
+                for (const w of tracked) {
+                    if (w.deleted || w.skipTaskbar || !w.normalWindow || !(w.pid > 0)) continue;
+                    windows.push([Number(w.pid), w.output ? String(w.output.name) : "",
+                                  String(w.resourceClass || ""), String(w.caption || "").slice(0, 320)]);
                 }
             }
             callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply",
                      ticket, JSON.stringify({rows: [screens, windows]}));
         }
         if (watchAudio) {
-            for (const w of workspace.windowList()) w.outputChanged.connect(report);
-            workspace.windowAdded.connect(w => {
+            function watch(w) {
+                tracked.add(w);
                 w.outputChanged.connect(report);
+                if (w.captionChanged) w.captionChanged.connect(report);
+            }
+            for (const w of workspace.windowList()) watch(w);
+            workspace.windowAdded.connect(w => {
+                watch(w);
                 report();
             });
-            workspace.windowRemoved.connect(report);
+            workspace.windowRemoved.connect(w => {
+                tracked.delete(w);
+                report();
+            });
             workspace.screensChanged.connect(report);
         }
         report();
