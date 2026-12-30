@@ -27,6 +27,65 @@ public class DisplayEditorTest {
         return field;
     }
 
+    private static void waitFor(java.util.function.BooleanSupplier condition) throws Exception {
+        for (int i = 0; i < 180; i++) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(20);
+        }
+        fail("Timed out waiting for the second monitor");
+    }
+
+    @Test public void tapToKeyboardOverTls() throws Exception {
+        String address = System.getenv("ORBIX_EDITOR_TEST");
+        org.junit.Assume.assumeNotNull(address);
+        Link main = new Link(address, "Editor", null);
+        try (javax.net.ssl.SSLSocket socket = main.connect();
+             ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            java.io.PrintWriter out = new java.io.PrintWriter(socket.getOutputStream(), true);
+            out.println(new JSONObject().put("token", main.token()));
+            assertTrue(new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream()))
+                    .readLine().contains("ready"));
+            Activity activity = controller.get();
+            controller.windowFocusChanged(true);
+            MirrorView viewer = new MirrorView(activity, address, null, null,
+                    new DisplayMode("light", true, false, false, true));
+            try {
+                viewer.show();
+                View image = (View) field("image").get(viewer);
+                Viewport viewport = (Viewport) field("viewport").get(viewer);
+                DisplayEditor editor = (DisplayEditor) field("editor").get(viewer);
+                waitFor(() -> viewport.scale > 0);
+                // Robolectric does not transfer window focus to a shown Dialog.
+                org.robolectric.shadows.ShadowViewRootImpl root =
+                        org.robolectric.shadow.api.Shadow.extract(image.getViewRootImpl());
+
+                float x = viewport.x + viewport.scale * 240;
+                float y = viewport.y + viewport.scale * 20;
+                image.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, x, y, 0));
+                image.dispatchTouchEvent(MotionEvent.obtain(0, 40, MotionEvent.ACTION_UP, x, y, 0));
+                android.view.inputmethod.InputMethodManager ime =
+                        activity.getSystemService(android.view.inputmethod.InputMethodManager.class);
+                waitFor(editor::onCheckIsTextEditor);
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                        .idleFor(220, java.util.concurrent.TimeUnit.MILLISECONDS);
+                root.callWindowFocusChanged(true);
+                waitFor(() -> org.robolectric.Shadows.shadowOf(ime).isSoftInputVisible());
+                InputConnection input = editor.onCreateInputConnection(new EditorInfo());
+                assertTrue(input.commitText("G", 1));
+                Thread.sleep(100);
+                float outside = viewport.y + viewport.scale * 180;
+                image.dispatchTouchEvent(MotionEvent.obtain(100, 100, MotionEvent.ACTION_DOWN, x, outside, 0));
+                image.dispatchTouchEvent(MotionEvent.obtain(100, 140, MotionEvent.ACTION_UP, x, outside, 0));
+                waitFor(() -> !org.robolectric.Shadows.shadowOf(ime).isSoftInputVisible());
+                assertFalse(input.commitText("late", 1));
+            } finally {
+                viewer.close();
+            }
+        }
+    }
+
     @Test public void tapPackets() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             for (boolean independent : new boolean[]{true, false}) {

@@ -1,8 +1,10 @@
 """Check the touched window and focused editor without reading its contents."""
 import asyncio
+import io
 import json
 import time
 
+from PIL import Image, ImageChops
 from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 
@@ -13,6 +15,40 @@ from windows import kwin
 EDITABLE, FOCUSED = 1 << 7, 1 << 12
 COMPONENT = "org.a11y.atspi.Component"
 DBUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus")
+CARET = object()
+
+
+def caret_band(frame, row, point, size):
+    """Keep only a narrow strip of the tapped window, in stream coordinates."""
+    if not frame or not next(coordinates(row, point, size), None):
+        return None
+    _, _, left, top, width, height, x, y, w, h = row
+    with Image.open(io.BytesIO(frame)) as image:
+        image.draft("L", image.size)
+        sx, sy = image.width / width, image.height / height
+        line = round(point[1] * image.height / size[1])
+        box = (max(0, round((x - left) * sx)), max(0, round((y - top) * sy), line - 42),
+               min(image.width, round((x + w - left) * sx)),
+               min(image.height, round((y + h - top) * sy), line + 43))
+        if box[0] >= box[2] or box[1] >= box[3]:
+            return None
+        return image.crop(box).convert("L"), line - box[1]
+
+
+def caret_changed(before, after):
+    if before is None or after is None or before[0].size != after[0].size:
+        return False
+    delta = ImageChops.difference(before[0], after[0])
+    mask = delta.point([0] * 48 + [255] * 208)
+    box = mask.getbbox()
+    if not box:
+        return False
+    x, y, right, bottom = box
+    w, h = right - x, bottom - y
+    if not (1 <= w <= 4 and 7 <= h <= 60 and h >= w * 4 and y - 6 <= after[1] < bottom + 6):
+        return False
+    # Reject moving icons and JPEG speckles. A caret has a solid vertical core.
+    return any(mask.crop((i, y, i + 1, bottom)).histogram()[255] >= h * .85 for i in range(x, right))
 
 
 def strokes(text):
@@ -111,6 +147,7 @@ class Editor:
         self.serial = 0
         self.recent = None
         self.since = 0
+        self.frame = None
         self.queue = asyncio.Queue(32)
 
     async def listen(self, bus):
@@ -131,6 +168,8 @@ class Editor:
             return
         node = [msg.sender, msg.path]
         if msg.member == "StateChanged" and len(msg.body) >= 2 and msg.body[0] == "focused":
+            if self.node is CARET:
+                self.reset()
             if not msg.body[1]:
                 if self.node == node:
                     self.reset()
@@ -144,6 +183,10 @@ class Editor:
             self.recent = now, node
 
     def begin(self):
+        if self.probe:
+            self.probe.cancel()
+        if self.node is CARET:
+            self.reset()
         self.since = time.monotonic()
         self.recent = None
 
@@ -184,10 +227,29 @@ class Editor:
         self.serial = serial
         self.probe = asyncio.create_task(self.inspect(serial, point))
 
+    async def blink(self, point):
+        row = self.row
+        if not row or not self.frame or not self.allowed():
+            return
+        last = None
+        previous = None
+        for _ in range(10):
+            if self.row is not row or not self.allowed():
+                return
+            frame = self.frame
+            if frame is not last and frame != last:
+                current = await asyncio.to_thread(caret_band, frame, row, point, self.size)
+                if current is None or self.row is not row:
+                    return
+                if caret_changed(previous, current):
+                    return CARET
+                previous, last = current, frame
+            await asyncio.sleep(.095)
+
     async def inspect(self, serial, point):
+        node = None
         try:
-            async with asyncio.timeout(.75):
-                # Let the compositor deliver the tap before checking focus.
+            async with asyncio.timeout(1.35):
                 for delay in (.020, .040, .080, .12):
                     await asyncio.sleep(delay)
                     row = self.row
@@ -195,20 +257,22 @@ class Editor:
                         try:
                             async with asyncio.timeout(.14):
                                 node = await self.resolve(row, point)
-                        except TimeoutError:
+                        except (OSError, TimeoutError, ValueError, TypeError):
                             continue
-                        if node and row == self.row and self.allowed() and self.serial == serial:
-                            self.node = node
-                            if self.queue.full():
-                                self.reset()
-                                return
-                            # Open the keyboard while Android animates the IME.
-                            self.queue.put_nowait((serial, node, []))
-                            self.report(True)
-                            return
-        except Exception:
-            pass
-        if self.serial == serial:
+                        if node and row == self.row:
+                            break
+                        node = None
+                if not node:
+                    node = await self.blink(point)
+        except (OSError, TimeoutError, ValueError, TypeError):
+            node = None
+        if self.serial != serial:
+            return
+        if node and self.allowed() and self.row and not self.queue.full():
+            self.node = node
+            self.queue.put_nowait((serial, node, []))
+            self.report(True)
+        else:
             self.report(False)
 
     def submit(self, serial, text):
@@ -237,7 +301,7 @@ class Editor:
                         if not valid():
                             break
                         async with asyncio.timeout(.25):
-                            if not await focused(self.tree, node):
+                            if node is not CARET and not await focused(self.tree, node):
                                 if valid():
                                     self.reset()
                                 break
@@ -246,32 +310,42 @@ class Editor:
                 if valid():
                     self.reset()
 
-    async def run(self):
-        buses, tasks = [], []
+    async def accessibility(self):
+        buses = []
         try:
-            tasks.append(asyncio.create_task(kwin(changed=self.update, editor=self.output)))
             session = await MessageBus().connect()
             buses.append(session)
             address = await call(session, ("org.a11y.Bus", "/org/a11y/bus"), "GetAddress", "org.a11y.Bus")
             bus = await MessageBus(bus_address=address).connect()
             buses.append(bus)
             self.tree = Strip(bus)
-            tasks.append(asyncio.create_task(self.type_keys()))
             try:
                 async with asyncio.timeout(1):
                     await self.listen(bus)
             except (TimeoutError, OSError):
                 pass
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            await bus.wait_for_disconnect()
         except Exception:
+            # Window tracking and caret detection work without the accessibility bus.
             pass
         finally:
             self.tree = None
+            if self.node is not CARET:
+                self.reset()
+            for bus in buses:
+                bus.disconnect()
+
+    async def run(self):
+        watcher = asyncio.create_task(kwin(changed=self.update, editor=self.output))
+        worker = asyncio.create_task(self.type_keys())
+        tasks = [watcher, worker, asyncio.create_task(self.accessibility())]
+        try:
+            await asyncio.wait((watcher, worker), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self.row = self.frame = None
             self.reset()
             if self.probe:
                 tasks.append(self.probe)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            for bus in buses:
-                bus.disconnect()

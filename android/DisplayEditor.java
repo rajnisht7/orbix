@@ -17,7 +17,7 @@ final class DisplayEditor extends View {
     private final InputMethodManager keyboard;
     private final Consumer<String> send;
     private int serial;
-    private boolean active, pending;
+    private boolean active, pending, waitingForFocus;
     private Consumer<String> manual;
     private final Runnable expire = this::dismiss;
 
@@ -32,13 +32,20 @@ final class DisplayEditor extends View {
         removeCallbacks(expire);
         pending = false;
         manual = null;
+        waitingForFocus = false;
         serial = serial == Integer.MAX_VALUE ? 1 : serial + 1;
     }
 
     int request() {
         invalidateSession();
         pending = true;
-        postDelayed(expire, 950);
+        postDelayed(expire, 1650);
+        if (active) {
+            int id = serial;
+            postDelayed(() -> {
+                if (pending && id == serial) hide();
+            }, 180);
+        }
         return serial;
     }
 
@@ -54,6 +61,10 @@ final class DisplayEditor extends View {
 
     void dismiss() {
         invalidateSession();
+        hide();
+    }
+
+    private void hide() {
         if (!active) return;
         active = false;
         keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
@@ -78,7 +89,14 @@ final class DisplayEditor extends View {
 
     private void show(int id, int attempt) {
         if (!active || serial != id || !isAttachedToWindow()) return;
-        if (hasWindowFocus() && (hasFocus() || requestFocus())) {
+        if (!hasWindowFocus()) {
+            waitingForFocus = true;
+            postDelayed(() -> {
+                if (waitingForFocus && id == serial) dismiss();
+            }, 1500);
+            return;
+        }
+        if (hasFocus() || requestFocus()) {
             keyboard.restartInput(this);
             if (android.os.Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null)
                 getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
@@ -86,6 +104,15 @@ final class DisplayEditor extends View {
         }
         if (attempt < 3) postDelayed(() -> show(id, attempt + 1), 50);
         else dismiss();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && waitingForFocus) {
+            waitingForFocus = false;
+            int id = serial;
+            post(() -> show(id, 0));
+        }
     }
 
     @Override public boolean onCheckIsTextEditor() { return active; }

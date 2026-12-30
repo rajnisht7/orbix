@@ -165,3 +165,64 @@ class TestEditor(IsolatedAsyncioTestCase):
         await editor.listen(bus)
         self.assertEqual([c.args[0].member for c in bus.call.await_args_list],
                          ["AddMatch", "RegisterEvent"] * 2)
+
+    def test_caret_filter(self):
+        from PIL import Image, ImageDraw
+
+        for dark in (False, True):
+            background, ink = (0, 255) if dark else (255, 0)
+            base = Image.new("L", (320, 80), background)
+            for x in (0, 35, 170, 315):
+                for width in range(1, 6):
+                    for height in (3, 7, 11, 16, 24, 42, 63):
+                        changed = base.copy()
+                        top = 40 - height // 2
+                        ImageDraw.Draw(changed).rectangle((x, top, x+width-1, top+height-1), ink)
+                        expected = width <= 4 and 7 <= height <= 60 and height >= width * 4
+                        self.assertEqual(ed.caret_changed((base, 40), (changed, 40)), expected)
+                        self.assertFalse(ed.caret_changed((base, 0), (changed, 0)))
+                        self.assertFalse(ed.caret_changed((changed, 40), (changed, 40)))
+
+    async def test_blink_only_inside_focused_window(self):
+        from PIL import Image, ImageDraw
+        from io import BytesIO
+
+        editor = self.editor
+        frames = []
+        for color in ("white", "black"):
+            image = Image.new("RGB", (450, 800), "white")
+            ImageDraw.Draw(image).line((60, 140, 60, 160), color)
+            buffer = BytesIO()
+            image.save(buffer, "JPEG", quality=65)
+            frames.append(buffer.getvalue())
+        self.assertIsNone(ed.caret_band(frames[0], ROW, (0, 0), editor.size))
+        editor.tree = None
+        editor.frame = frames[0]
+        editor.begin()
+        editor.tap(10, (150, 150))
+        asyncio.get_running_loop().call_later(.48, setattr, editor, "frame", frames[1])
+        await editor.probe
+        self.assertIs(editor.node, ed.CARET)
+        editor.update("[]")
+        editor.submit(10, "late")
+        self.assertIsNone(editor.node)
+        self.assertEqual(editor.queue.qsize(), 1)
+        self.assertEqual(editor.queue.get_nowait()[2], [])
+
+    async def test_no_accessibility_bus(self):
+        editor = self.editor
+        ready = asyncio.Event()
+
+        async def watch(changed, editor):
+            ready.set()
+            await asyncio.Future()
+
+        with patch.object(ed, "kwin", watch), patch.object(ed, "MessageBus", side_effect=OSError):
+            job = asyncio.create_task(editor.run())
+            await asyncio.wait_for(ready.wait(), 1)
+            await asyncio.sleep(0)
+            self.assertFalse(job.done())
+            self.assertIsNone(editor.tree)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            self.assertIsNone(editor.row)

@@ -232,6 +232,8 @@ class Live:
             start = time.monotonic()
             self.wake.clear()
             frame = await asyncio.wait_for(self.source.next_frame(), 5)
+            if self.editor:
+                self.editor.frame = frame
             if frame != last or start - sent >= 2:
                 await self.packet("size", frame)
                 last, sent = frame, start
