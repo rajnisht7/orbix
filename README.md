@@ -30,7 +30,7 @@ Save a [routine](docs/GUIDE.md#routines) for one tap or a daily schedule. The op
 
 ## Use Orbix from a local agent
 
-The [Orbix Agent Skill](.agents/skills/orbix/SKILL.md) and optional MCP server let a local coding assistant inspect laptop state, prepare workflows, run saved routines and queue Android alerts. Start in read-only mode. Linux asks before changes and screen sharing. See [setup, examples and limits](docs/AGENT_SKILL.md). This needs the updated Linux host from source.
+The [Orbix Agent Skill](.agents/skills/orbix/SKILL.md) and optional MCP server let [Claude Code](docs/AGENT_SKILL.md#claude-code) and [Codex CLI](docs/AGENT_SKILL.md#codex-cli) inspect laptop state, prepare workflows, run saved routines and queue Android alerts. Start in read-only mode. Linux asks before changes and screen sharing. See [setup, examples and limits](docs/AGENT_SKILL.md). This needs the updated Linux host from source.
 
 ## Install
 

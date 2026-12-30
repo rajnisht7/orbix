@@ -4,14 +4,33 @@ The assistant interprets requests and chooses tools. Orbix validates the propose
 
 ## Setup
 
-Quit any older Linux host completely. Start from the root of the patched, trusted repo on the desktop. Use Python 3.11+ and an MCP client such as Codex CLI. This feature requires the updated host even if an older package has the same version number. No new Android build or Orbix API key is required. Your assistant can require its own login.
+Quit any older Linux host completely. Start from the root of the patched, trusted repo on the desktop. Use Python 3.11+ and a local MCP client. This feature requires the updated host even if an older package has the same version number. No new Android build or Orbix API key is required. Your assistant can require its own login.
 
 ```bash
 python3 -m venv .venv-mcp
 .venv-mcp/bin/python -m pip install -r .agents/skills/orbix/scripts/requirements.txt
+```
+
+Register the server once per client. If you already set up Codex in this checkout, reuse the environment above. Both clients can share the same Linux session.
+
+### Claude Code
+
+Run these commands from the repository root. Local scope keeps the registration private to this user and project.
+
+```bash
+claude mcp add --transport stdio --scope local orbix -- "$PWD/.venv-mcp/bin/python" -I "$PWD/.agents/skills/orbix/scripts/orbix_mcp.py"
+claude mcp get orbix
+```
+
+Start a fresh `claude` session here. Check `/mcp` for a connected `orbix` server. This confirms the adapter started. Follow [First session](#first-session) to enable access on the laptop, then try `/orbix Laptop ki battery aur volume batao`. Claude Code can ask for tool permission separately from Linux review.
+
+The project skill in `.claude/skills/orbix` links to the same instructions and examples as Codex. Use a Git checkout that preserves symlinks. If `/orbix` is missing, check that `.claude/skills/orbix/SKILL.md` opens and restart Claude Code. If the server name is already taken, check its command before changing anything. To remove this checkout's registration, run `claude mcp remove --scope local orbix`.
+
+### Codex CLI
+
+```bash
 codex mcp add orbix -- "$PWD/.venv-mcp/bin/python" -I "$PWD/.agents/skills/orbix/scripts/orbix_mcp.py"
 codex mcp get orbix
-bash start.sh
 ```
 
 Restart the assistant in this checkout. Codex discovers the repository skill here. For use in other projects, optionally link the folder if the name is free.
@@ -21,9 +40,15 @@ mkdir -p "$HOME/.agents/skills"
 ln -sT "$PWD/.agents/skills/orbix" "$HOME/.agents/skills/orbix"
 ```
 
-Other local stdio clients can launch the same absolute Python executable with the same two arguments. Clients without skill support need equivalent instructions. Remote cloud-only clients cannot reach this local session. Allow 90 seconds for calls involving desktop review. If moving the checkout, update paths. To remove the registration use `codex mcp remove orbix` and remove only the symlink you created.
+To remove the registration use `codex mcp remove orbix` and remove only the symlink you created.
+
+### Other clients
+
+Other local stdio clients can launch the same absolute Python executable with the same two arguments. Clients without skill support need equivalent instructions. Remote cloud-only clients cannot reach this local session. Allow 90 seconds for calls involving desktop review. After moving the checkout, register the new paths in each client.
 
 ## First session
+
+Run `bash start.sh` from the repository root in a separate terminal.
 
 1. Select a paired phone on Linux. Enable **Agent**. Enable **Apps & keyboard**, **Connections** or **Power controls** only as needed.
 2. Click **MCP** by the logo. Verify the profile and choose **Read only**. Ask “Use Orbix to check battery, RAM and volume.” A missing reading means unavailable.
@@ -71,11 +96,15 @@ ORBIX_TEST_DISPLAY=isolated xvfb-run -a .venv/bin/python tests/skill_gui.py
 .venv/bin/python tests/skill_matrix.py
 ```
 
+With `claude` on PATH, run `PYTHONPATH=linux .venv/bin/python tests/skill_claude.py`. It uses a temporary home and checkout, the real Claude Code CLI, a local fixture for model responses and an isolated Orbix host. It checks slash command expansion, tool discovery, a simulated volume reading and refusal of a write in read-only mode. No provider key is needed.
+
 The matrix combines 24 scenarios with 256 level combinations. It executes 6,144 distinct structured workflows through the SDK, stdio, TLS, desktop scheduler and disk history. Device, media and app state plus approval choices are simulated. Check real model choices, actual KDE display permissions and physical alerts before relying on them.
 
 ## References
 
 - [Agent Skills format](https://agentskills.io/specification)
+- [Claude Code skills](https://code.claude.com/docs/en/skills)
+- [Claude Code MCP](https://code.claude.com/docs/en/mcp)
 - [Codex skills](https://developers.openai.com/codex/skills/)
 - [Codex MCP](https://developers.openai.com/codex/mcp/)
 - [MCP tools](https://modelcontextprotocol.io/specification/latest/server/tools)

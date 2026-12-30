@@ -8,6 +8,8 @@ compatibility: Requires the local Orbix desktop with MCP enabled and the orbix s
 
 Interpret the whole request, including conditions, time, target device and references to previous turns. Use the user's language. Keep ordinary questions conversational.
 
+Use the tools exposed by the configured Orbix MCP server. In Claude Code, look for `mcp__orbix__orbix_discover` and the same prefix on other tools. If the server is unavailable, ask the user to check the client registration and Linux MCP session. Never substitute shell commands.
+
 1. Call `orbix_discover` first. Check profile, mode, actions, observations, readings and trigger availability. Ask if the target is unclear. If the selected profile changes, stop and confirm the new target.
 2. Resolve missing facts with `orbix_observe` for one named app, browser, tab or network device. Unknown, ambiguous and missing are different outcomes. Use actual app action IDs. Read [examples](references/workflows.md) for step formats, compound requests and recovery.
 3. Prefer the shortest native operation that satisfies the whole request. Use conditions evaluated at execution time. Put dependent steps behind `require` or `wait_until`. A conditional skip does not stop later steps. Never drop a condition to make a command fit.

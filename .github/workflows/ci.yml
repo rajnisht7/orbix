@@ -24,6 +24,8 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt -r .agents/skills/orbix/scripts/requirements.txt skills-ref==0.1.1
           .venv/bin/agentskills validate .agents/skills/orbix
+          test .claude/skills/orbix -ef .agents/skills/orbix
+          .venv/bin/agentskills validate .claude/skills/orbix
           export PYTHONPATH="$PWD/linux"
           .venv/bin/python -m unittest discover -s tests -p test_skill_bridge.py
           ORBIX_TEST_DISPLAY=isolated xvfb-run -a .venv/bin/python tests/skill_gui.py
