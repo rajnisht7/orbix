@@ -19,7 +19,7 @@ fi
 echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jar" | sha256sum -c -
 export PROBE_CP="$out:android/build/core.jar:$jar:$ANDROID_HOME/platforms/android-35/android.jar"
 javac --release 17 -encoding UTF-8 -cp "$PROBE_CP" -d "$out" android/*.java tests/*.java
-for test in ProviderCheck AgentMatrix LiveCheck Gestures QueueCheck Search TimelineCheck ImeCheck; do
+for test in ProviderCheck AgentMatrix LiveCheck Gestures QueueCheck Search TimelineCheck; do
     java -ea -cp "$PROBE_CP" "dev.deskpilot.remote.$test"
 done
 python3 tests/desktop_requests.py
@@ -33,7 +33,6 @@ HOME="$home" xvfb-run -a python3 tests/gui.py
 env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 xvfb-run -a python3 tests/clip_transport.py
 env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 xvfb-run -a python3 tests/mirror_transport.py
 python3 tests/extend_transport.py
-python3 tests/editor_transport.py
 python3 tests/panel_eis.py --single
 (
     if [[ -n ${ORBIX_PANEL_LIBS:-} ]]; then

@@ -4,7 +4,7 @@ Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi networ
 
 ## Touchpad settings
 
-Tap the **gear** beside the battery and CPU readings to open Settings. Changes save automatically. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
+Tap **Settings** beside the battery and CPU readings. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
 
 ## Background and startup
 
@@ -70,14 +70,6 @@ Independent touch needs a multi-region capable libei (tested with 1.3.901). Ubun
 | Light | 960 × 600 | 60 fps | Slower networks and phones |
 
 The compositor chooses the desktop size. Orbix fits the stream inside the selected limits without upscaling. Rotating the viewer changes the phone orientation only. The stream uses JPEG over the local TLS connection. Frame rate depends on the desktop refresh rate, motion, encoding, network and phone. If motion stutters, close the viewer and restart with Light.
-
-### Phone keyboard on the second monitor
-
-On Plasma 6, enable **Apps & keyboard** for the paired phone before extending with touch control. On Android, **Settings > Second monitor > Automatic keyboard** starts on. Tap a search box or editor to show the Android keyboard. Tap outside the field to hide it. Both independent touch and shared cursor mode work with this feature. The regular Mirror view is unchanged.
-
-Orbix checks the virtual output and uses Linux accessibility (AT-SPI) to identify the focused editable field. When the app does not report a field, Orbix briefly checks a strip of the existing display stream at the tap height for a blinking text cursor. It does not save the strip or perform text recognition. This fallback needs a visible cursor in the active window on the phone display. It may take one blink and can miss static cursors or mistake a similar animation for a cursor. Check the focused field before typing. The phone sends keystrokes using the US English layout, including Enter and Backspace. Use an English keyboard on both devices. Emoji and non-ASCII text are outside this mode.
-
-If no keyboard appears, check that the app exposes its text fields to accessibility and that **Keys** works. Choose **••• > Keys** to bring up your default Android keyboard manually. This sends typing to the currently focused Linux window, so check the cursor first. Use **••• > Shortcuts** for Ctrl, Alt, arrows and function keys. After changing permissions, reconnect the second monitor.
 
 ### Second monitor audio
 

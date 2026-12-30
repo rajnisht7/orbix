@@ -340,8 +340,7 @@ class Host:
                     return
                 await self.mirror.serve(self, digest, reader, writer, read, send, live=True,
                                         grants=grants, profile=profile, touch=hello.get("touch", False),
-                                        independent=hello.get("independent", False),
-                                        auto_keyboard=hello.get("autoKeyboard") is True)
+                                        independent=hello.get("independent", False))
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
@@ -513,22 +512,7 @@ class Host:
                                 result = {"type": "error", "action": action, "reason": "Enable Apps for this phone on Linux"}
                             else:
                                 async with self.focus_lock:
-                                    if "text" in msg:
-                                        from display_editor import strokes
-                                        session = self.mirror.task
-
-                                        def typing_allowed():
-                                            return (can_use_apps() and self.mirror.owner == digest
-                                                    and self.mirror.task is session and self.mirror.extended
-                                                    and self.mirror.control and not self.mirror.stopping)
-
-                                        for key, mods in list(strokes(msg["text"])):
-                                            if not typing_allowed():
-                                                break
-                                            await asyncio.to_thread(self.keyboard.press, key, mods, typing_allowed)
-                                    else:
-                                        await asyncio.to_thread(self.keyboard.press, msg.get("key"),
-                                                                msg.get("mods", 0), can_use_apps)
+                                    await asyncio.to_thread(self.keyboard.press, msg.get("key"), msg.get("mods", 0), can_use_apps)
                                 result = None
                         elif action == "media":
                             result = await self.media.handle(msg)

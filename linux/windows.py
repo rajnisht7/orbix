@@ -29,8 +29,7 @@ class WindowReply(ServiceInterface):
             self.response.set_result(payload)
 
 
-async def kwin(target="", factory=MessageBus, changed=None, identity=False,
-               audio_outputs=False, placement=None, pointer=None, editor=None):
+async def kwin(target="", factory=MessageBus, changed=None, identity=False, audio_outputs=False, placement=None, pointer=None):
     ticket = secrets.token_hex(16)
     receiver = WindowReply(ticket, changed)
     bus = await asyncio.wait_for(factory().connect(), 2)
@@ -50,7 +49,7 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False,
     label = "deskpilot-" + ticket
     try:
         source = Path(__file__).with_name("kwin.js").read_text()
-        if changed and not audio_outputs and not pointer and not editor:
+        if changed and not audio_outputs and not pointer:
             source = """
                 function reportFocus() {
                     const w = workspace.activeWindow;
@@ -62,8 +61,6 @@ async def kwin(target="", factory=MessageBus, changed=None, identity=False,
                 reportFocus();
             """
         variables = {"ticket": ticket, "target": target, "destination": bus.unique_name, "identity": identity}
-        if editor:
-            variables.update(editorOutput=editor)
         if pointer:
             variables.update(pointer=pointer)
         if placement:

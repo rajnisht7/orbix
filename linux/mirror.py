@@ -179,29 +179,21 @@ class Live:
         self.wake = asyncio.Event()
         self.pending = deque()
         self.ready = asyncio.Event()
-        self.editor = None
 
-    def queue_touch(self, op, point, serial=None):
+    def queue_touch(self, op, point):
         # Keep contact boundaries even when the compositor falls behind.
         if op == "move" and self.pending and self.pending[-1][0] == "move":
             self.pending.pop()
         if len(self.pending) >= 32:
             raise ValueError("Touch queue full")
-        self.pending.append((op, point, serial))
+        self.pending.append((op, point))
         self.ready.set()
 
     async def deliver_touch(self):
-        start = None
         while True:
             await self.ready.wait()
             while self.pending:
-                op, point, serial = self.pending.popleft()
-                if op == "press" and self.editor:
-                    self.editor.begin()
-                await self.source.input(op, point)
-                if op == "release" and start and self.editor:
-                    self.editor.tap(serial, start)
-                start = point if op == "press" else None
+                await self.source.input(*self.pending.popleft())
             self.ready.clear()
 
     def focus(self, app):
@@ -232,8 +224,6 @@ class Live:
             start = time.monotonic()
             self.wake.clear()
             frame = await asyncio.wait_for(self.source.next_frame(), 5)
-            if self.editor:
-                self.editor.frame = frame
             if frame != last or start - sent >= 2:
                 await self.packet("size", frame)
                 last, sent = frame, start
@@ -278,9 +268,6 @@ class Live:
             message = await asyncio.wait_for(read(reader), 15)
             op = message.get("op")
             cursor = bool(getattr(self.source, "profile", None))
-            if self.editor and op == "ime":
-                self.editor.submit(message.get("editor"), message.get("text"))
-                continue
             if cursor and op == "phoneBrowser" and self.open_browser:
                 if (self.launch is None or self.launch.done()) and time.monotonic() - self.last_launch > 2:
                     self.last_launch = time.monotonic()
@@ -295,24 +282,19 @@ class Live:
             else:
                 op, point = action(message, self.source.control, self.source.size, cursor)
                 if cursor and getattr(self.source, "independent", False):
-                    self.queue_touch(op, point, message.get("editor"))
+                    self.queue_touch(op, point)
                     continue
                 if op in ("prev", "next") and not await browser_active():
                     self.focus("")
                     continue
                 if op != "frame":
-                    if self.editor and op == "tap":
-                        self.editor.begin()
                     await self.source.input(op, point)
-                    if self.editor and op == "tap":
-                        self.editor.tap(message.get("editor"), point)
                     self.wake.set()
 
     async def run(self, reader, read):
         tasks = [asyncio.create_task(self.commands(reader, read)), asyncio.create_task(self.video())]
         if getattr(self.source, "independent", False):
             tasks.append(asyncio.create_task(self.deliver_touch()))
-        editor_task = asyncio.create_task(self.editor.run()) if self.editor else None
         if self.context:
             tasks.append(asyncio.create_task(self.monitor()))
         try:
@@ -320,8 +302,6 @@ class Live:
             for task in done:
                 task.result()
         finally:
-            if editor_task:
-                tasks.append(editor_task)
             if self.launch:
                 tasks.append(self.launch)
             for task in tasks:
@@ -341,9 +321,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False,
-                    grants=(), computer=False, rounds=None, thread=None, profile=None,
-                    touch=False, independent=False, auto_keyboard=False):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False, independent=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -438,15 +416,9 @@ class Mirror:
                 await serve(host, digest, source, reader, writer, read, send, rounds)
                 return
             reply = {"control": source.control, "live": live}
-            editor = None
             if self.extended:
                 if source.control:
                     reply["independent" if independent else "cursor"] = True
-                output = self.audio_output or getattr(source, "mapping", None)
-                if auto_keyboard and live and source.control and output and digest in host.apps:
-                    from display_editor import Editor
-                    editor = Editor(host, digest, output, source.size, writer)
-                    reply["autoKeyboard"] = True
                 if self.audio_output:
                     reply["displayAudio"] = True
                     reply["phoneBrowser"] = True
@@ -455,7 +427,6 @@ class Mirror:
             self.control = source.control
             if live:
                 live_view = Live(source, writer, context)
-                live_view.editor = editor
                 if self.audio_output:
                     from phone_browser import open_window
                     session, output = self.task, self.audio_output

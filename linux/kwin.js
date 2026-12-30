@@ -1,29 +1,4 @@
 (function () {
-    if (typeof editorOutput !== "undefined") {
-        function reportEditor() {
-            const w = workspace.activeWindow;
-            let row = [];
-            if (w && !w.deleted && w.output && String(w.output.name) === editorOutput) {
-                const g = w.output.geometry, c = w.clientGeometry || w.frameGeometry;
-                row = [String(w.internalId), Number(w.pid), g.x, g.y, g.width, g.height,
-                       c.x, c.y, c.width, c.height];
-            }
-            callDBus(destination, "/Orbix", "dev.deskpilot.Windows", "Reply", ticket, JSON.stringify(row));
-        }
-        function track(w) {
-            function changed() {
-                if (workspace.activeWindow === w) reportEditor();
-            }
-            w.outputChanged.connect(changed);
-            if (w.frameGeometryChanged) w.frameGeometryChanged.connect(changed);
-        }
-        for (const w of workspace.windowList()) track(w);
-        workspace.windowAdded.connect(track);
-        workspace.windowActivated.connect(reportEditor);
-        workspace.screensChanged.connect(reportEditor);
-        reportEditor();
-        return;
-    }
     if (typeof pointer !== "undefined") {
         function position() {
             const p = workspace.cursorPos;

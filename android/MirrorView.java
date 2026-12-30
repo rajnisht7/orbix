@@ -38,13 +38,6 @@ final class MirrorView {
     private final LinkedBlockingDeque<String> commands = new LinkedBlockingDeque<>(16);
     private boolean direct;
     private PanelTouch panelTouch;
-    private DisplayEditor editor;
-    private boolean tapped;
-
-    private void displayTap() {
-        tapped = true;
-        speaker.reveal();
-    }
     private final AtomicReference<Bitmap> latest = new AtomicReference<>();
     private AlertDialog picker;
     private volatile boolean closed;
@@ -124,26 +117,7 @@ final class MirrorView {
             canvas.addView(head, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.TOP));
             hideControls();
         }
-        if (display != null && display.touch) {
-            wire.requestKeyboard = activity.getSharedPreferences("touchpad", Activity.MODE_PRIVATE)
-                    .getBoolean("autoKeyboard", true);
-            editor = new DisplayEditor(activity, this::enqueue);
-            canvas.addView(editor, 1, 1);
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
-        }
-        if (keyboard != null) {
-            if (editor != null && activity instanceof Remote) {
-                add("Keys", () -> {
-                    toolbar(false);
-                    ((Remote) activity).openDisplayKeyboard(editor);
-                });
-                add("Shortcuts", () -> {
-                    hideKeyboard();
-                    keyboard.run();
-                });
-            } else add("Keys", keyboard);
-        }
+        if (keyboard != null) add("Keys", keyboard);
         canvas.addView(tools, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.BOTTOM));
         if (display == null) {
             for (LinearLayout row : new LinearLayout[]{head, tools}) {
@@ -253,25 +227,19 @@ final class MirrorView {
                 return true;
             }
         });
-        DisplayCursor cursor = new DisplayCursor(viewport, this::enqueue, this::displayTap,
+        DisplayCursor cursor = new DisplayCursor(viewport, this::enqueue, () -> speaker.reveal(),
                 ViewConfiguration.get(activity).getScaledTouchSlop(), ViewConfiguration.getLongPressTimeout(),
                 Ui.dp(activity, 22));
         if (display != null && display.independent)
-            panelTouch = new PanelTouch(viewport, this::enqueue, this::displayTap,
+            panelTouch = new PanelTouch(viewport, this::enqueue, speaker::reveal,
                     ViewConfiguration.get(activity).getScaledTouchSlop());
         image.setOnTouchListener((view, event) -> {
             if (direct && event.getActionMasked() == MotionEvent.ACTION_DOWN)
                 view.requestUnbufferedDispatch(event);
             if (direct) {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    tapped = false;
-                    if (editor != null) editor.cancelPending();
-                }
                 pinch.onTouchEvent(event);
                 if (panelTouch != null) panelTouch.touch(event);
                 else cursor.touch(event);
-                if (event.getActionMasked() == MotionEvent.ACTION_UP && editor != null
-                        && !viewport.contains(event.getX(), event.getY())) editor.dismiss();
                 if (event.getPointerCount() > 1) position();
                 return true;
             }
@@ -295,12 +263,6 @@ final class MirrorView {
 
     private void enqueue(String message) {
         if (!control || closed || message == null) return;
-        if (tapped && editor != null &&
-                (message.startsWith("{\"op\":\"tap\"") || message.startsWith("{\"op\":\"release\""))) {
-            tapped = false;
-            if (!wire.autoKeyboard) editor.dismiss();
-            else message = message.substring(0, message.length() - 1) + ",\"editor\":" + editor.request() + "}";
-        }
         if (direct && message.startsWith("{\"op\":\"move\"")) {
             String tail = commands.peekLast();
             if (tail != null && tail.startsWith("{\"op\":\"move\"")) commands.removeLastOccurrence(tail);
@@ -389,14 +351,6 @@ final class MirrorView {
             BitmapFactory.Options options = new BitmapFactory.Options();
             while (!closed) {
                 JSONObject header = connection.header();
-                if (connection.autoKeyboard && header.has("editor")) {
-                    int serial = header.getInt("editor");
-                    boolean show = header.getBoolean("show");
-                    activity.runOnUiThread(() -> {
-                        if (!closed && direct && editor != null) editor.reply(serial, show);
-                    });
-                    continue;
-                }
                 if (connection.phoneBrowser && header.has("phoneBrowser")) {
                     String result = header.getString("phoneBrowser");
                     activity.runOnUiThread(() -> {
@@ -448,10 +402,6 @@ final class MirrorView {
         });
     }
 
-    void hideKeyboard() {
-        if (editor != null) editor.dismiss();
-    }
-
     private void stop() {
         if (closed) return;
         closed = true;
@@ -460,7 +410,6 @@ final class MirrorView {
         head.animate().cancel();
         tools.animate().cancel();
         control = false;
-        hideKeyboard();
         if (panelTouch != null) panelTouch.cancel();
         if (speaker != null) speaker.close();
         if (activity.getRequestedOrientation() != originalOrientation) activity.setRequestedOrientation(originalOrientation);

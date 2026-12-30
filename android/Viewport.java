@@ -35,10 +35,6 @@ final class Viewport {
         return gap >= 0 ? gap / 2 : Math.max(gap, Math.min(0, offset));
     }
 
-    boolean contains(float px, float py) {
-        return scale > 0 && px >= x && py >= y && px <= x + imageW * scale && py <= y + imageH * scale;
-    }
-
     String pointer(String op, float px, float py) {
         if (scale == 0) return null;
         float u = (px - x) / (imageW * scale), v = (py - y) / (imageH * scale);
