@@ -131,11 +131,34 @@ class Monitoring(unittest.TestCase):
         system.sensors_battery.side_effect = [None, SimpleNamespace(percent=78, power_plugged=True)]
         system.net_io_counters.side_effect = [SimpleNamespace(bytes_recv=100, bytes_sent=300),
                                              SimpleNamespace(bytes_recv=900, bytes_sent=200)]
-        monitor = Monitor()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        monitor = Monitor(Path(temp.name))
         self.assertEqual(monitor.sample(), {"type": "stats", "ram": 63, "disk": 39})
         self.assertEqual(monitor.sample(), {"type": "stats", "ram": 63, "disk": 39,
-                                          "battery": 78, "plugged": True, "cpu": 25,
+                                          "battery": 78, "plugged": True, "charging": False, "cpu": 25,
                                           "rx": 400, "tx": 0})
+
+    @patch("monitor.psutil.sensors_battery")
+    def test_charge_changes(self, read):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            monitor = Monitor(root)
+            for name in ("BAT1", "BAT0"):
+                (root / name).mkdir()
+                (root / name / "status").write_text("Charging")
+            read.return_value = SimpleNamespace(percent=71, power_plugged=True)
+            status = root / "BAT0" / "status"
+            for state in ("Charging", "Full", "Not charging", "Discharging", "Unknown", "Charging"):
+                status.write_text(state + "\n")
+                self.assertEqual(monitor.sample()["charging"], state == "Charging")
+            read.return_value.power_plugged = False
+            self.assertFalse(monitor.sample()["charging"])
+            status.unlink()
+            read.return_value.power_plugged = True
+            self.assertFalse(monitor.sample()["charging"])
+            read.return_value = None
+            self.assertNotIn("charging", monitor.sample())
 
     def test_live(self):
         monitor = Monitor()

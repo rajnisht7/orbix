@@ -1,11 +1,23 @@
 import time
+from pathlib import Path
 
 import psutil
 
 
 class Monitor:
-    def __init__(self):
+    def __init__(self, supplies=Path("/sys/class/power_supply")):
+        self.supplies = supplies
         self.previous = None
+
+    def charging(self):
+        # Match the first battery used by psutil on Linux.
+        try:
+            names = (p.name for p in self.supplies.iterdir()
+                     if p.name.startswith("BAT") or "battery" in p.name.lower())
+            name = min(names, default=None)
+            return bool(name and (self.supplies / name / "status").read_bytes().strip() == b"Charging")
+        except OSError:
+            return False
 
     def sample(self):
         stats = {"type": "stats"}
@@ -19,6 +31,7 @@ class Monitor:
             if battery is not None:
                 stats["battery"] = round(battery.percent)
                 stats["plugged"] = battery.power_plugged
+                stats["charging"] = battery.power_plugged is not False and self.charging()
         except (OSError, NotImplementedError):
             pass
         try:

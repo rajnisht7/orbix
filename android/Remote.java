@@ -724,7 +724,9 @@ public final class Remote extends Activity implements Link.Listener {
     private void updateMonitor() {
         if (latest == null) return;
         String battery = percent("battery");
-        summary.setText("Battery " + battery + "     CPU " + percent("cpu") + "     RAM " + percent("ram"));
+        boolean charging = !latest.isNull("battery") && latest.optBoolean("charging");
+        summary.setText("Battery " + battery + (charging ? " ⚡" : "")
+                + "     CPU " + percent("cpu") + "     RAM " + percent("ram"));
         if (details == null) return;
         if (latest.has("plugged")) battery += latest.optBoolean("plugged") ? " · Plugged in" : " · On battery";
         details.setText("Battery     " + battery + "\nCPU          " + percent("cpu")

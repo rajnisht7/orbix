@@ -32,6 +32,30 @@ import static org.junit.Assume.assumeNotNull;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35, manifest = Config.NONE, qualifiers = "w390dp-h840dp-mdpi")
 public class OrbixScreenTest {
+    @Test public void chargingBadgeTracksLaptopStatus() throws Exception {
+        try (ActivityController<Remote> controller = Robolectric.buildActivity(Remote.class).setup()) {
+            Remote activity = controller.get();
+            TextView summary = (TextView) field(activity, "summary");
+            Field latest = Remote.class.getDeclaredField("latest");
+            latest.setAccessible(true);
+            var update = Remote.class.getDeclaredMethod("updateMonitor");
+            update.setAccessible(true);
+            JSONObject stats = new JSONObject().put("battery", 71).put("cpu", 9).put("ram", 45)
+                    .put("plugged", true);
+            latest.set(activity, stats);
+            for (Boolean charging : new Boolean[]{true, false, true, null}) {
+                stats.put("charging", charging);
+                update.invoke(activity);
+                String badge = Boolean.TRUE.equals(charging) ? " ⚡" : "";
+                assertEquals("Battery 71%" + badge + "     CPU 9%     RAM 45%", summary.getText().toString());
+            }
+            stats.remove("battery");
+            stats.put("charging", true);
+            update.invoke(activity);
+            assertFalse(summary.getText().toString().contains("⚡"));
+        }
+    }
+
     private static Object field(Object source, String name) {
         try {
             Field field = source.getClass().getDeclaredField(name);
