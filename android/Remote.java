@@ -950,7 +950,10 @@ public final class Remote extends Activity implements Link.Listener {
                     continuity.update(msg);
                     appsAllowed = msg.optBoolean("apps");
                     appPanel.permission(appsAllowed);
-                    if (!appsAllowed) keyboard.close();
+                    if (!appsAllowed) {
+                        keyboard.close();
+                        if (viewer != null) viewer.hideKeyboard();
+                    }
                     clipStatus(msg);
                     latest = msg;
                     powerEnabled = msg.optBoolean("power");

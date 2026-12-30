@@ -1,0 +1,130 @@
+"""Touch, focus and keystroke routing on a virtual output."""
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, patch
+
+import display_editor as ed
+from mirror import Live
+
+ROW = ["w", 12, -900, 100, 900, 1600, -800, 140, 500, 700]
+FIELD = [":1.2", "/edit"]
+
+
+class TestEditor(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.host = SimpleNamespace(focus_lock=asyncio.Lock(), keyboard=Mock(),
+                                    apps={"phone"}, devices={"phone"})
+        self.writer = Mock()
+        self.writer.is_closing.return_value = False
+        self.editor = ed.Editor(self.host, "phone", "Virtual-1", (450, 800), self.writer)
+        self.editor.row = ROW
+        self.editor.tree = Mock()
+
+    def test_coordinates(self):
+        for i in range(3072):
+            x, y = i % 450, (i * 11) % 800
+            points = list(ed.coordinates(ROW, (x, y), (450, 800)))
+            if 50 <= x < 300 and 20 <= y < 370:
+                self.assertEqual(points, [[2*x-100, 2*y-40, 1], [2*x-900, 2*y+100, 0]])
+            else:
+                self.assertFalse(points)
+
+    def test_input(self):
+        self.assertEqual(list(ed.strokes("Az! \b\n")), [
+            ("A", 4), ("Z", 0), ("1", 4), ("SPACE", 0), ("BACKSPACE", 0), ("ENTER", 0)])
+        self.assertEqual(len(list(ed.strokes("".join(map(chr, range(32, 127)))))), 95)
+        for bad in ("", "a"*121, "\x1b", "🙂", None, True):
+            with self.assertRaises(ValueError):
+                list(ed.strokes(bad))
+
+    async def test_qt_viewport(self):
+        tree = self.editor.tree
+        tree.get = AsyncMock(side_effect=[[ed.FOCUSED], [ed.FOCUSED | ed.EDITABLE]])
+        replies = [[":1.2", "/viewport"], [":1.2", "/org/a11y/atspi/null"], SimpleNamespace(value=FIELD)]
+        with patch.object(ed, "call", AsyncMock(side_effect=replies)):
+            self.assertEqual(await ed.hit(tree, ["a", "/frame"], [20, 10, 1]), FIELD)
+
+    async def test_app_and_focus(self):
+        tree = self.editor.tree
+        for pid, active, state in [(12, True, ed.FOCUSED | ed.EDITABLE),
+                                   (13, True, ed.FOCUSED | ed.EDITABLE), (12, False, ed.FOCUSED),
+                                   (12, True, ed.EDITABLE), (12, True, ed.FOCUSED)]:
+            async def call(bus, node, member, *args):
+                if member == "GetConnectionUnixProcessID":
+                    return pid
+                if member == "GetAccessibleAtPoint":
+                    return FIELD
+                raise OSError
+
+            tree.get = AsyncMock(side_effect=lambda node, op, default: (
+                [state] if op == "GetState" else [["a", "/frame"]]))
+            tree.state = AsyncMock(return_value=active)
+            with patch.object(ed, "call", call):
+                node = await ed.locate(tree, ROW, (150, 150), (450, 800))
+                self.assertEqual(node, FIELD if pid == 12 and active and state == ed.FOCUSED | ed.EDITABLE else None)
+
+    async def test_latest_tap_wins(self):
+        editor = self.editor
+        with patch.object(ed, "locate", AsyncMock(return_value=FIELD)):
+            editor.tap(1, (1, 2))
+            editor.tap(2, (3, 4))
+            await editor.probe
+        self.writer.write.assert_called_once()
+        self.assertEqual(json.loads(self.writer.write.call_args.args[0]), {"editor": 2, "show": True})
+        editor.update("[]")
+        self.assertIsNone(editor.node)
+        self.assertFalse(json.loads(self.writer.write.call_args.args[0])["show"])
+
+    async def test_lost_focus_and_permission(self):
+        e = self.editor
+        e.node, e.serial = FIELD, 5
+        e.submit(4, "old")
+        self.host.apps.clear()
+        e.submit(5, "denied")
+        self.assertTrue(e.queue.empty())
+        self.assertIsNone(e.node)
+        self.host.apps.add("phone")
+        e.node = FIELD
+        e.submit(5, "ab")
+        with patch.object(ed, "focused", AsyncMock(side_effect=[True, False])):
+            worker = asyncio.create_task(e.type_keys())
+            try:
+                async with asyncio.timeout(1):
+                    while e.node:
+                        await asyncio.sleep(.001)
+                self.host.keyboard.press.assert_called_once()
+                self.assertEqual(self.host.keyboard.press.call_args.args[:2], ("A", 0))
+            finally:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_independent_contact(self):
+        source = SimpleNamespace(input=AsyncMock())
+        live = Live(source, self.writer)
+        live.editor = Mock()
+        live.queue_touch("press", [2, 3])
+        live.queue_touch("move", [3, 5])
+        live.queue_touch("release", None, 1)
+        live.queue_touch("press", [7, 8])
+        live.queue_touch("release", None, 2)
+        worker = asyncio.create_task(live.deliver_touch())
+        await asyncio.sleep(0)
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        live.editor.tap.assert_called_once_with(2, [7, 8])
+        self.assertEqual(source.input.await_count, 5)
+
+    async def test_cursor_and_ack(self):
+        source = SimpleNamespace(profile="light", control=True, size=(500, 300), input=AsyncMock())
+        live = Live(source, self.writer)
+        live.editor = Mock()
+        await live.slots.acquire()
+        read = AsyncMock(side_effect=[dict(op="tap", x=.5, y=.5, editor=1),
+                                     dict(op="ime", editor=1, text="Hi"), dict(op="ack"), EOFError])
+        with self.assertRaises(EOFError):
+            await live.commands(None, read)
+        live.editor.tap.assert_called_once_with(1, [250, 150])
+        live.editor.submit.assert_called_once_with(1, "Hi")
+        source.input.assert_awaited_once_with("tap", [250, 150])

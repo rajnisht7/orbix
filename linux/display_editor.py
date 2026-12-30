@@ -1,0 +1,217 @@
+"""Check the touched window and focused editor without reading its contents."""
+import asyncio
+import json
+
+from dbus_next.aio import MessageBus
+
+from computer import KEYS, PLAIN, SHIFT
+from tabs import ACCESSIBLE, ACTIVE, ROOT, Strip, call
+from windows import kwin
+
+EDITABLE, FOCUSED = 1 << 7, 1 << 12
+COMPONENT = "org.a11y.atspi.Component"
+DBUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus")
+
+
+def strokes(text):
+    if not isinstance(text, str) or not 1 <= len(text) <= 120:
+        raise ValueError
+    for ch in text:
+        if ch in "\b\n\t":
+            yield {"\b": "BACKSPACE", "\n": "ENTER", "\t": "TAB"}[ch], 0
+        elif ch.isascii() and ch.isalpha():
+            yield ch.upper(), 4 if ch.isupper() else 0
+        elif ch in SHIFT:
+            yield KEYS[SHIFT.index(ch)], 4
+        elif ch in PLAIN:
+            yield KEYS[PLAIN.index(ch)], 0
+        else:
+            raise ValueError
+
+
+def coordinates(row, point, size):
+    _, _, left, top, width, height, x, y, w, h = row
+    u = int(left + point[0] * width / size[0])
+    v = int(top + point[1] * height / size[1])
+    if x <= u < x + w and y <= v < y + h:
+        yield [int(u - x), int(v - y), 1]
+        yield [u, v, 0]
+
+
+async def focused(tree, node):
+    flags = await tree.get(node, "GetState", [])
+    return bool(flags and flags[0] & FOCUSED and flags[0] & EDITABLE)
+
+
+async def hit(tree, frame, coords):
+    node = frame
+    leaf = None
+    seen = set()
+    for _ in range(32):
+        try:
+            node = await call(tree.bus, node, "GetAccessibleAtPoint", COMPONENT, "iiu", coords)
+        except OSError:
+            break
+        if not node[0] or node[1] == "/org/a11y/atspi/null" or tuple(node) in seen:
+            break
+        leaf = node
+        seen.add(tuple(node))
+        if await focused(tree, node):
+            return node
+    # Qt can return the viewport inside a text editor.
+    for _ in range(6):
+        if not leaf or leaf == frame:
+            break
+        try:
+            parent = await call(tree.bus, leaf, "Get", "org.freedesktop.DBus.Properties",
+                                "ss", [ACCESSIBLE, "Parent"])
+        except OSError:
+            break
+        leaf = parent.value
+        if not leaf[0] or tuple(leaf) in seen:
+            break
+        seen.add(tuple(leaf))
+        if await focused(tree, leaf):
+            return leaf
+
+
+async def locate(tree, row, point, size):
+    points = list(coordinates(row, point, size))
+    if not points:
+        return
+
+    async def matches(app):
+        try:
+            return await call(tree.bus, DBUS, "GetConnectionUnixProcessID", DBUS[0], "s", [app[0]]) == row[1]
+        except OSError:
+            return False
+
+    apps = (await tree.get(ROOT, "GetChildren", []))[:128]
+    for app, match in zip(apps, await asyncio.gather(*(matches(app) for app in apps))):
+        if match:
+            for frame in (await tree.get(app, "GetChildren", []))[:32]:
+                if await tree.state(frame, ACTIVE):
+                    for coords in points:
+                        node = await hit(tree, frame, coords)
+                        if node:
+                            return node
+
+
+class Editor:
+    def __init__(self, host, owner, output, size, writer):
+        self.host, self.owner, self.output = host, owner, output
+        self.size, self.writer = size, writer
+        self.row = self.node = self.tree = self.probe = None
+        self.serial = 0
+        self.queue = asyncio.Queue(32)
+
+    def allowed(self):
+        return (self.owner in self.host.apps and self.owner in self.host.devices
+                and not self.writer.is_closing())
+
+    def report(self, show):
+        if not self.writer.is_closing():
+            self.writer.write(json.dumps(dict(editor=self.serial, show=show)).encode() + b"\n")
+
+    def reset(self):
+        if self.node:
+            self.node = None
+            self.report(False)
+
+    def update(self, payload):
+        row = json.loads(payload)
+        if row != self.row:
+            self.reset()
+            self.row = row
+
+    def tap(self, serial, point):
+        if type(serial) is not int or not 0 < serial <= 2147483647:
+            return
+        if self.probe:
+            self.probe.cancel()
+        self.node = None
+        self.serial = serial
+        self.probe = asyncio.create_task(self.inspect(serial, point))
+
+    async def inspect(self, serial, point):
+        try:
+            async with asyncio.timeout(.38):
+                # Let the compositor deliver the tap before checking focus.
+                for delay in (.032, .055, .080):
+                    await asyncio.sleep(delay)
+                    row = self.row
+                    if row and self.tree and self.allowed():
+                        node = await locate(self.tree, row, point, self.size)
+                        if node and row == self.row and self.allowed() and self.serial == serial:
+                            self.node = node
+                            if self.queue.full():
+                                self.reset()
+                                return
+                            # Open the keyboard while Android animates the IME.
+                            self.queue.put_nowait((serial, node, []))
+                            self.report(True)
+                            return
+        except Exception:
+            pass
+        if self.serial == serial:
+            self.report(False)
+
+    def submit(self, serial, text):
+        if not self.allowed():
+            self.reset()
+            return
+        if self.node and type(serial) is int and serial == self.serial:
+            try:
+                self.queue.put_nowait((serial, self.node, list(strokes(text))))
+            except (asyncio.QueueFull, ValueError):
+                self.reset()
+
+    async def type_keys(self):
+        while True:
+            serial, node, keys = await self.queue.get()
+
+            def valid():
+                return self.serial == serial and self.node is node and self.allowed()
+
+            try:
+                async with self.host.focus_lock:
+                    if not valid():
+                        continue
+                    await asyncio.to_thread(self.host.keyboard.open)
+                    for key, mods in keys:
+                        if not valid():
+                            break
+                        async with asyncio.timeout(.25):
+                            if not await focused(self.tree, node):
+                                if valid():
+                                    self.reset()
+                                break
+                        await asyncio.to_thread(self.host.keyboard.press, key, mods, valid)
+            except Exception:
+                if valid():
+                    self.reset()
+
+    async def run(self):
+        buses, tasks = [], []
+        try:
+            tasks.append(asyncio.create_task(kwin(changed=self.update, editor=self.output)))
+            session = await MessageBus().connect()
+            buses.append(session)
+            address = await call(session, ("org.a11y.Bus", "/org/a11y/bus"), "GetAddress", "org.a11y.Bus")
+            bus = await MessageBus(bus_address=address).connect()
+            buses.append(bus)
+            self.tree = Strip(bus)
+            tasks.append(asyncio.create_task(self.type_keys()))
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except Exception:
+            pass
+        finally:
+            self.tree = None
+            self.reset()
+            if self.probe:
+                tasks.append(self.probe)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for bus in buses:
+                bus.disconnect()

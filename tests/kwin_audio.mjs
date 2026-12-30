@@ -78,3 +78,23 @@ for (let i = 0; i < 2052; i++) {
     assert.deepEqual(coords, [workspace.cursorPos.x, workspace.cursorPos.y, -900, 200, 900, 1600]);
 }
 console.log("2052 phone browser placements and cursor reports passed with simulated KWin");
+
+const active = {internalId: "editor", pid: 51, outputChanged: signal(), frameGeometryChanged: signal(),
+    clientGeometry: {x: -800, y: 140, width: 500, height: 700}, output: workspace.screens[1]};
+active.output.geometry = {x: -900, y: 100, width: 900, height: 1600};
+windows.push(active);
+workspace.activeWindow = active;
+workspace.windowActivated = signal();
+let editor;
+vm.runInNewContext(readFileSync("linux/kwin.js", "utf8"), {
+    workspace, editorOutput: "Virtual-test", ticket: "t", destination: ":1.3",
+    callDBus(...args) { editor = JSON.parse(args.at(-1)); }
+});
+assert.deepEqual(editor, ["editor", 51, -900, 100, 900, 1600, -800, 140, 500, 700]);
+active.output = workspace.screens[0];
+active.outputChanged.emit();
+assert.deepEqual(editor, []);
+workspace.activeWindow = null;
+workspace.windowActivated.emit();
+assert.deepEqual(editor, []);
+console.log("Virtual editor window geometry and focus loss passed");

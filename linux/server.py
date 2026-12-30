@@ -340,7 +340,8 @@ class Host:
                     return
                 await self.mirror.serve(self, digest, reader, writer, read, send, live=True,
                                         grants=grants, profile=profile, touch=hello.get("touch", False),
-                                        independent=hello.get("independent", False))
+                                        independent=hello.get("independent", False),
+                                        auto_keyboard=hello.get("autoKeyboard") is True)
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,

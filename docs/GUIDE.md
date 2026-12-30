@@ -71,6 +71,14 @@ Independent touch needs a multi-region capable libei (tested with 1.3.901). Ubun
 
 The compositor chooses the desktop size. Orbix fits the stream inside the selected limits without upscaling. Rotating the viewer changes the phone orientation only. The stream uses JPEG over the local TLS connection. Frame rate depends on the desktop refresh rate, motion, encoding, network and phone. If motion stutters, close the viewer and restart with Light.
 
+### Phone keyboard on the second monitor
+
+On Plasma 6, enable **Apps & keyboard** for the paired phone before extending with touch control. Tap a search box or editor to show the Android keyboard. Tap outside the field to hide it. Both independent touch and shared cursor mode work with this feature. The regular Mirror view is unchanged.
+
+Orbix checks the virtual output and uses Linux accessibility (AT-SPI) to identify the focused editable field. It does not read field contents or sync the clipboard. The phone sends keystrokes using the US English layout, including Enter and Backspace. Use an English keyboard on both devices. Emoji, non-ASCII text and custom editors without accessibility support are outside this mode.
+
+If no keyboard appears, check that the app exposes its text fields to accessibility and that **Keys** works. Use **••• > Keys** for manual input when the app, window or display cannot be identified. After changing permissions, reconnect the second monitor.
+
 ### Second monitor audio
 
 On Plasma 6, **Play second-screen audio on phone** starts enabled. Turn it off before extending to start on laptop speakers. Android uses its current media output, including connected headphones. Approve laptop audio on Linux if asked. The existing **Laptop audio** approval applies.

@@ -13,7 +13,7 @@ final class MirrorWire implements AutoCloseable {
     private int requested;
     boolean watchTabs;
     private final DisplayMode display;
-    boolean feedback, displayAudio, cursor, phoneBrowser;
+    boolean autoKeyboard, feedback, displayAudio, cursor, phoneBrowser;
     String thread = "";
 
     boolean computer(int rounds) throws Exception {
@@ -46,7 +46,7 @@ final class MirrorWire implements AutoCloseable {
         JSONObject message = new JSONObject().put("token", link.token());
         if (display != null) {
             message.put("channel", "extend").put("profile", display.profile).put("touch", display.touch)
-                    .put("independent", display.independent);
+                    .put("independent", display.independent).put("autoKeyboard", display.touch);
         } else {
             message.put("rounds", requested).put("live", live).put("context", live && watchTabs).put("thread", thread)
                     .put("channel", computer ? (thread.isEmpty() ? "computer" : "computer_tab") : "mirror");
@@ -55,6 +55,7 @@ final class MirrorWire implements AutoCloseable {
         if (display != null && !display.matches(hello))
             throw new Denied("Second monitor unavailable. Update Orbix on Linux.");
         phoneBrowser = display != null && Boolean.TRUE.equals(hello.opt("phoneBrowser"));
+        autoKeyboard = display != null && Boolean.TRUE.equals(hello.opt("autoKeyboard"));
         cursor = display != null && Boolean.TRUE.equals(hello.opt("cursor"));
         displayAudio = display != null && Boolean.TRUE.equals(hello.opt("displayAudio"));
         feedback = computer && requested > 0 && hello.optInt("rounds") == requested;
