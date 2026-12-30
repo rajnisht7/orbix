@@ -205,6 +205,19 @@ async def dashboard(folder):
     for switch in ui.switches:
         switch.event_generate("<Button-1>", x=5, y=5)
     assert all("abcdef" in group for group in (host.apps, host.sharing, host.network, host.agents, host.power))
+    ui.companion()
+    panel = next(w for w in children(window) if isinstance(w, tk.Toplevel) and "Companion" in w.title())
+    with patch("orbix.filedialog.askdirectory", return_value=str(Path.cwd())), \
+            patch("orbix.messagebox.askyesno", side_effect=[False, True]), \
+            patch("companion.shutil.which", return_value="/usr/bin/false"):
+        share = next(w for w in children(panel) if isinstance(w, ttk.Button) and "+ Codex" == w.cget("text"))
+        share.invoke()
+        assert not host.companion.sessions
+        share.invoke()
+        assert len(host.companion.sessions) == 1
+        next(w for w in children(panel) if isinstance(w, ttk.Button) and w.cget("text") == "Revoke").invoke()
+        assert not host.companion.sessions
+    panel.destroy()
     ui.links()
     panel = next(w for w in children(window) if isinstance(w, tk.Toplevel) and "Continuity" in w.title())
     next(w for w in children(panel) if isinstance(w, ttk.Checkbutton) and "Allow" in w.cget("text")).invoke()

@@ -57,6 +57,7 @@ public final class Remote extends Activity implements Link.Listener {
     private ClipSync clips;
     private Continuity continuity;
     private Automation automation;
+    private Companion companion;
     private Button connections, agent;
     private TextView summary, details;
     private AlertDialog dashboard, confirmation;
@@ -189,7 +190,7 @@ public final class Remote extends Activity implements Link.Listener {
 
     private void deviceMenu() {
         new AlertDialog.Builder(this).setTitle("Laptop connection")
-            .setItems(new String[]{"Update laptop IP", "Scan QR code", "Routines", "Notifications", "Forget laptop"}, (dialog, which) -> {
+            .setItems(new String[]{"Update laptop IP", "Scan QR code", "Routines", "Notifications", "Agent Companion", "Forget laptop"}, (dialog, which) -> {
                 if (which == 0) changeAddress();
                 else if (which == 1) scan();
                 else if (which == 2) {
@@ -197,6 +198,10 @@ public final class Remote extends Activity implements Link.Listener {
                     else toast("Reconnect to manage routines");
                 }
                 else if (which == 3) alerts.show();
+                else if (which == 4) {
+                    if (agent.isEnabled()) companion.show();
+                    else toast("Reconnect to manage agents");
+                }
                 else new AlertDialog.Builder(this).setTitle("Forget this laptop?")
                     .setMessage("Local chats and the saved provider key will be removed. You will need a new pairing code to connect again.")
                     .setNegativeButton("Cancel", null)
@@ -344,6 +349,14 @@ public final class Remote extends Activity implements Link.Listener {
             viewer = new MirrorView(this, prefs.getString("host", ""), null, this::viewerKeys, mode);
             viewer.show();
         });
+        streams.liveWindow = profile -> {
+            if (link == null || !mirror.isEnabled()) {
+                toast("Reconnect to the laptop first");
+                return;
+            }
+            viewer = new MirrorView(this, prefs.getString("host", ""), null, null);
+            viewer.showWindow(profile);
+        };
         brand.addView(streams.launcher, dp(60), dp(46));
         brand.addView(refresh, dp(48), dp(46));
         brand.addView(device, dp(76), dp(46));
@@ -383,6 +396,8 @@ public final class Remote extends Activity implements Link.Listener {
         continuity = new Continuity(this, prefs, message -> { if (link != null) link.send(message); });
         clips = new ClipSync(this, prefs, clipButton, enabled -> send("sync", ",\"enabled\":" + enabled));
         automation = new Automation(this, args -> send("automation", args));
+        companion = new Companion(this, message -> { if (link != null) link.send(message); });
+        automation.companion = companion::show;
         connections = button("Network", () -> automation.show(false));
         connections.setContentDescription("Wi-Fi and Bluetooth");
         agent = button("Agent", () -> automation.show(true));
@@ -688,17 +703,20 @@ public final class Remote extends Activity implements Link.Listener {
         super.onResume();
         alerts.refresh();
         automation.foreground(true);
+        companion.foreground(true);
         clips.resume();
     }
 
     protected void onPause() {
         automation.pauseVoice();
         automation.foreground(false);
+        companion.foreground(false);
         clips.pause();
         super.onPause();
     }
 
     protected void onDestroy() {
+        companion.close();
         if (settingsPage != null) settingsPage.dismiss();
         alerts.close();
         back.clear();
@@ -899,6 +917,7 @@ public final class Remote extends Activity implements Link.Listener {
         if (expanded) expand(false);
         now.setVisibility(View.GONE);
         now.setText("");
+        companion.close();
         automation.close();
         connections.setEnabled(false);
         agent.setEnabled(false);
@@ -995,6 +1014,9 @@ public final class Remote extends Activity implements Link.Listener {
                     media.setEnabled(true);
                     clipButton.setEnabled(true);
                     handler.post(monitor);
+                    break;
+                case "companion":
+                    companion.receive(msg);
                     break;
                 case "automation":
                     automation.receive(msg);

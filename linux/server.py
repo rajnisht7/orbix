@@ -8,6 +8,7 @@ import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 
+import companion
 import continuity
 from routines import Routines
 from notifications import Bridge
@@ -97,6 +98,7 @@ class Host:
         self.tasks = Tasks(self, folder)
         self.routines = Routines(self.tasks, folder)
         self.notifications = Bridge()
+        self.companion = companion.Companion(self)
         self.skill = skill_bridge.Bridge(self, folder)
         self.sharing = set()
         self.clip_channels = {}
@@ -223,12 +225,14 @@ class Host:
         else:
             if self.skill.owner == digest:
                 self.skill.stop()
+            self.companion.close(digest)
             self.agents.discard(digest)
             self.tasks.private_tabs.clear(digest)
             if self.mirror.owner == digest and self.mirror.computer:
                 self.mirror.stop()
 
     def revoke(self, digest):
+        self.companion.close(digest)
         if self.skill.owner == digest:
             self.skill.stop()
         if digest in self.approvals:
@@ -253,6 +257,7 @@ class Host:
                 writer.close()
 
     def close(self):
+        self.companion.close()
         self.skill.stop()
         self.streams.stop()
         self.mirror.stop()
@@ -341,6 +346,10 @@ class Host:
                 await self.mirror.serve(self, digest, reader, writer, read, send, live=True,
                                         grants=grants, profile=profile, touch=hello.get("touch", False),
                                         independent=hello.get("independent", False))
+                return
+            if hello.get("channel") == "window":
+                await self.mirror.serve(self, digest, reader, writer, read, send,
+                                        live=True, window=hello.get("profile") or "")
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,
@@ -497,6 +506,21 @@ class Host:
             while True:
                 msg = await queue.get()
                 action = msg.get("type")
+                if action == "companion":
+                    if writer.is_closing() or self.sessions.get(writer) != digest:
+                        return
+                    serial = msg.get("serial")
+                    if type(serial) is not int:
+                        continue
+                    try:
+                        payload = self.companion.request(digest, msg)
+                    except (ValueError, UnicodeError) as error:
+                        payload = {"error": str(error)[:150]}
+                    reply = dict(type="companion", serial=serial, **payload)
+                    if len(json.dumps(reply)) >= 16000:
+                        reply = dict(type="companion", serial=serial, error="Session output too large")
+                    await send(writer, reply)
+                    continue
                 if action == "automation":
                     await self.automation(digest, msg, writer)
                     continue

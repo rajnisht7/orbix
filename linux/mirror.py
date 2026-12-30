@@ -312,6 +312,7 @@ class Live:
 class Mirror:
     def __init__(self):
         self.audio_output = None
+        self.window = False
         self.owner = self.control = None
         self.task = self.main = self.approve = self.dismiss = None
         self.stopping = self.computer = self.extended = False
@@ -321,7 +322,7 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False, independent=False):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False, independent=False, window=None):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -340,6 +341,13 @@ class Mirror:
                 await send(writer, {"error": "Second monitor needs Wayland. Use Mirror on X11."})
                 return
             context = False
+        if window is not None:
+            from portal import PROFILES
+            if (not isinstance(window, str) or window not in PROFILES or not live
+                    or profile or computer or not self.approve):
+                await send(writer, {"error": "Invalid window request"})
+                return
+        self.window = window is not None
         self.extended = profile is not None
         self.computer = computer
         self.owner = digest
@@ -364,6 +372,13 @@ class Mirror:
                         host.set_approvals(digest, host.approvals.get(digest, frozenset()) | {"computer"})
                     elif decision is not True:
                         raise RuntimeError("Computer control declined")
+            elif self.window:
+                from portal import Portal as WindowPortal
+                if await asyncio.wait_for(self.approve(host.devices[digest], ip, "window"), 45) is not True:
+                    raise RuntimeError("Window sharing declined")
+                source = WindowPortal(False)
+                source.window_quality = window
+                mode = False
             elif "mirror" in grants:
                 mode = "control" in grants and (not self.extended or touch)
             elif self.extended:
@@ -379,7 +394,7 @@ class Mirror:
                 source = Portal(mode, profile) if self.extended else screen(mode)
             if self.extended and mode and independent:
                 source.independent = True
-            if not computer and saved and "restore" in grants and hasattr(source, "remember"):
+            if not self.window and not computer and saved and "restore" in grants and hasattr(source, "remember"):
                 source.remember(host, digest)
             before = None
             if self.extended:
@@ -416,6 +431,8 @@ class Mirror:
                 await serve(host, digest, source, reader, writer, read, send, rounds)
                 return
             reply = {"control": source.control, "live": live}
+            if self.window:
+                reply["window"] = window
             if self.extended:
                 if source.control:
                     reply["independent" if independent else "cursor"] = True
@@ -468,6 +485,7 @@ class Mirror:
                 if source:
                     await source.close()
             finally:
+                self.window = False
                 self.owner = self.control = None
                 self.task = self.main = None
                 self.stopping = self.computer = self.extended = False

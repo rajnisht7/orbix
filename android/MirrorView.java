@@ -331,6 +331,13 @@ final class MirrorView {
         });
     }
 
+    void showWindow(String profile) {
+        wire.windowQuality = profile;
+        image.setContentDescription("Live Window. Pinch to zoom and drag to pan.");
+        state.setText("Pick on Linux");
+        show();
+    }
+
     void show() {
         dialog.show();
         if (display != null && display.landscape) rotate();
@@ -389,7 +396,7 @@ final class MirrorView {
                     });
                     continue;
                 }
-                if (display != null && !header.has("size"))
+                if ((display != null || connection.windowQuality != null) && !header.has("size"))
                     throw new MirrorWire.Denied("Unexpected display message");
                 if (header.has("tabs")) continue;
                 if (header.has("windows")) {
@@ -401,10 +408,14 @@ final class MirrorView {
                 options.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(buffer, 0, size, options);
                 int w = options.outWidth, h = options.outHeight;
-                if (display != null ? !display.accepts(w, h) : w <= 0 || w > 1280 || h <= 0 || h > 800)
+                int limit = "sharp".equals(connection.windowQuality) ? 1920 :
+                        "light".equals(connection.windowQuality) ? 960 : 1280;
+                boolean invalid = w < 1 || h < 1 || w > limit || h > (connection.windowQuality == null ? 800 : limit);
+                if (display != null ? !display.accepts(w, h) : invalid)
                     throw new MirrorWire.Denied("Invalid display frame");
                 options.inJustDecodeBounds = false;
-                options.inPreferredConfig = display != null && display.profile.equals("sharp")
+                options.inPreferredConfig = "sharp".equals(connection.windowQuality)
+                        || display != null && display.profile.equals("sharp")
                         ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
                 Bitmap bitmap = BitmapFactory.decodeByteArray(buffer, 0, size, options);
                 if (bitmap == null) break;

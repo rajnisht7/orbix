@@ -18,6 +18,67 @@ import org.robolectric.shadows.ShadowAlertDialog;
 public class DisplayTest {
     private Activity app;
     private DisplayMode selected;
+    private View find(Dialog page, String title) {
+        java.util.ArrayList<View> matches = new java.util.ArrayList<>();
+        page.getWindow().getDecorView().findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(title, 1, matches.size());
+        return matches.get(0);
+    }
+
+    @Test public void liveWindowProfiles() {
+        java.util.List<String> choices = new java.util.ArrayList<>();
+        Streams streams = new Streams(app, mode -> fail());
+        streams.liveWindow = choices::add;
+        streams.connected("deskpilot1|127.0.0.1|1|" + "a".repeat(64) + "|" + "x".repeat(43));
+        for (int i = 0; i < 3; i++) {
+            streams.launcher.performClick();
+            find(ShadowAlertDialog.getLatestAlertDialog(), "Live Window").performClick();
+            AlertDialog picker = ShadowAlertDialog.getLatestAlertDialog();
+            picker.getListView().performItemClick(null, i, i);
+        }
+        assertEquals(java.util.List.of("smooth", "sharp", "light"), choices);
+    }
+
+    @Test public void companionSession() throws Exception {
+        java.util.List<String> sent = new java.util.ArrayList<>();
+        Companion client = new Companion(app, sent::add);
+        client.show();
+        Dialog page = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals("list", new JSONObject(sent.get(0)).getString("op"));
+        client.receive(new JSONObject("{serial:1,rows:[{id:'abc',title:'Codex',state:'Ready'}]}"));
+        find(page, "Codex").performClick();
+        assertEquals("abc", new JSONObject(sent.get(1)).getString("id"));
+        client.receive(new JSONObject("{serial:1,error:'old'}"));
+        client.receive(new JSONObject("{serial:2,id:'abc',revision:4,state:'Ready'}"));
+        Field f = Companion.class.getDeclaredField("input");
+        f.setAccessible(true);
+        EditText editor = (EditText) f.get(client);
+        editor.setText("🪐".repeat(650));
+        find(page, "Send").performClick();
+        assertEquals(2, sent.size());
+        editor.setText("Review");
+        find(page, "Send").performClick();
+        find(page, "Send").performClick();
+        assertEquals(3, sent.size());
+        assertEquals("Review", new JSONObject(sent.get(2)).getString("text"));
+        client.receive(new JSONObject("{serial:3,id:'abc',revision:7,state:'Needs input',ticket:'t',question:'Run tests?'}"));
+        find(page, "Allow once").performClick();
+        JSONObject answer = new JSONObject(sent.get(3));
+        assertEquals("allow", answer.getString("text"));
+        assertEquals("t", answer.getString("ticket"));
+        assertEquals(7, answer.getInt("revision"));
+        client.receive(new JSONObject("{serial:4,id:'abc',revision:8,state:'Running'}"));
+        client.foreground(false);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));
+        assertEquals(4, sent.size());
+        client.foreground(true);
+        find(page, "Stop").performClick();
+        assertEquals("stop", new JSONObject(sent.get(5)).getString("op"));
+        client.close();
+        assertFalse(page.isShowing());
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11));
+        assertEquals(6, sent.size());
+    }
 
     @Before public void setup() {
         app = Robolectric.buildActivity(Activity.class).setup().get();

@@ -303,6 +303,21 @@ public class OrbixScreenTest {
         try {
             Object clips = field(activity, "clips");
             until("Sharing ready", () -> (Boolean) field(clips, "allowed"));
+            Companion companion = (Companion) field(activity, "companion");
+            companion.show();
+            android.widget.LinearLayout projects = (android.widget.LinearLayout) field(companion, "body");
+            until("Shared project", () -> projects.getChildCount() == 1);
+            assertTrue(((Button) projects.getChildAt(0)).getText().toString().contains("Codex"));
+            projects.getChildAt(0).performClick();
+            until("Ready to send", () -> field(companion, "output") != null);
+            companion.close();
+            MirrorView live = new MirrorView(activity, address, null, null);
+            live.showWindow("smooth");
+            android.widget.ImageView window = (android.widget.ImageView) field(live, "image");
+            until("Live Window portrait frame", () -> window.getDrawable() != null);
+            assertFalse((Boolean) field(live, "control"));
+            assertEquals(360, window.getDrawable().getIntrinsicHeight());
+            live.close();
             ((Button) field(activity, "clipButton")).performClick();
             TextView preview = (TextView) field(clips, "remoteText");
             until("Remote preview", () -> preview.getText().toString().contains("Laptop 1"));

@@ -22,6 +22,7 @@ def token():
     return "orbix" + secrets.token_hex(10)
 
 
+WINDOW = 2
 VIRTUAL = 4
 EMBEDDED = 2
 POINTER = 2
@@ -44,6 +45,19 @@ def encoding(size, profile):
     return w, h, rate, quality
 
 
+def window_stream(streams, quality):
+    if len(streams) != 1 or quality not in PROFILES:
+        raise RuntimeError("Pick exactly one window")
+    node, info = streams[0]
+    if (type(node) is not int or not 0 < node < 0xffffffff
+            or getattr(info.get("source_type"), "value", None) != WINDOW):
+        raise RuntimeError("The portal did not confirm a window. No screen shared.")
+    # Negotiate fresh caps when the window is resized.
+    limit, _, _, jpeg = PROFILES[quality]
+    filters = video_filters(f"[2,{limit}]", f"[2,{limit}]", jpeg, borders=True)
+    return node, filters
+
+
 def virtual_stream(streams):
     if len(streams) != 1:
         raise RuntimeError("Choose exactly one virtual display")
@@ -58,9 +72,9 @@ def virtual_stream(streams):
     return node, size
 
 
-def video_filters(width, height, quality):
+def video_filters(width, height, quality, borders=False):
     return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
-            "!", "videoconvertscale", "n-threads=2", "add-borders=false",
+            "!", "videoconvertscale", "n-threads=2", "add-borders=true" if borders else "add-borders=false",
             "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
             "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
@@ -68,6 +82,7 @@ def video_filters(width, height, quality):
 class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
+        self.window_quality = None
         self.independent = False
         self.restore_path = None
         self.capabilities = {}
@@ -176,6 +191,10 @@ class Portal:
             member="AddMatch", signature="s", body=[match]))
         if result.message_type == MessageType.ERROR:
             raise RuntimeError("Cannot listen to the desktop portal")
+        if self.window_quality:
+            available = await self.properties(CAST)
+            if self.control or not getattr(available.get("AvailableSourceTypes"), "value", 0) & WINDOW:
+                raise RuntimeError("Window sharing requires a compatible desktop portal")
         if self.profile:
             available = await self.properties(CAST)
             if not getattr(available.get("AvailableSourceTypes"), "value", 0) & VIRTUAL:
@@ -193,6 +212,8 @@ class Portal:
                 raise RuntimeError("No touchscreen portal. Turn off independent touch to use the shared mouse.")
         persistence = await self.persistence(interface)
         options = {"types": Variant("u", VIRTUAL if self.profile else 1)}
+        if self.window_quality:
+            options.update(types=Variant("u", WINDOW), multiple=Variant("b", False))
         if self.control:
             await self.request(REMOTE, "SelectDevices", [self.session], {"types": Variant("u", devices), **persistence})
         else:
@@ -204,7 +225,11 @@ class Portal:
         if self.control and getattr(values.get("devices"), "value", 0) & devices != devices:
             raise RuntimeError("Input access not granted. Try view only.")
         streams = values["streams"].value
-        if self.profile:
+        if self.window_quality:
+            self.node, filters = window_stream(streams, self.window_quality)
+            self.rate = PROFILES[self.window_quality][2]
+            self.size = (0, 0)
+        elif self.profile:
             self.node, self.size = virtual_stream(streams)
             self.mapping = getattr(streams[0][1].get("mapping_id"), "value", None)
             width, height, self.rate, quality = encoding(self.size, self.profile)

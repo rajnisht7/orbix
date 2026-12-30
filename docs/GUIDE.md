@@ -89,6 +89,31 @@ Orbix uses KWin window ownership and PulseAudio playback streams. It follows a p
 
 Use the [audio dependencies](#audio-and-video) above, with a recent pactl supporting JSON and a working KWin scripting interface. If you already started **A/V → Laptop audio**, that separate whole-output stream continues until you stop it or choose a speaker. Selecting phone audio replaces it with second-screen playback.
 
+## Live Window
+
+Update both apps. On Android, open **A/V → Live Window**. Pick Smooth (1280 px, up to 60 fps), Sharp (1920 px, up to 30 fps) or Light (960 px, up to 60 fps). These are long-edge limits. Use Light on a busy network.
+
+Approve the phone on Linux and choose one window in the system picker. This requires the PipeWire and GStreamer dependencies under [Mirror](#mirror) and a ScreenCast portal that reports window sources. Orbix checks the source type and stops if it cannot verify a single window. It never substitutes a desktop capture or reuses a remembered monitor permission. Switching the laptop's active app leaves the stream on the selected window. What happens when you minimize it depends on the compositor.
+
+Pinch to zoom, pan or rotate the viewer. Live Window is view-only and silent. Other Orbix controls retain their own permissions. Use Close on the phone or Stop on Linux. Only one Live Window, Mirror, second monitor or computer-control session can use the viewer at a time.
+
+## Agent Companion
+
+Companion starts new coding sessions on Linux. It cannot attach to existing terminals. The [local agent skill](AGENT_SKILL.md) is separate.
+
+1. Install and sign into Codex CLI or Claude Code on Linux. Check that the desktop app can find `codex` or `claude` on its PATH.
+2. Select a trusted paired phone, enable **Agent**, then open **Companion**. Choose **+ Codex** or **+ Claude Code**, select a trusted directory and confirm. Share up to four sessions across phones. **Refresh** updates their status.
+3. On Android open **Agent → sidebar → Agent Companion**, or **Device → Agent Companion**. Select the session and send a prompt. The first prompt launches the CLI. Follow-ups use the same running process. The phone shows recent output, a Codex diff preview and token count or Claude's cost when available. Use **Sessions** to switch. Optional laptop notifications send status alerts while the bridge is connected.
+4. Review the whole request before selecting **Allow once**. You can deny it or reply to supported questions. A pending question expires after three minutes and stops the session. CLI silence during a turn times out after 15 minutes. **Stop** ends the process. Revoke stopped or failed sessions and share again to restart.
+
+**Trust boundary.** A shared phone can read output, direct code changes and approve commands with your account. The directory sets the starting location. CLI permissions, configured tools and hooks still apply. Codex requests workspace write with on-request approval. Extra file grants and unsupported permission expansions are declined. Claude uses default permissions. Some operations run without a prompt. Provider charges may apply and content may go to the provider. Never share sensitive projects with an untrusted phone.
+
+Closing the panel or disconnecting the phone leaves the job running. Use **Revoke** on Linux to end access. Disabling Agent, unpairing or quitting the host also ends sessions. Stopping does not undo changes or external effects. Orbix keeps a limited preview in memory. CLI history and project files follow the CLI's own settings.
+
+### Verification
+
+From the source root with Linux dependencies installed, run `PYTHONPATH=linux python3 tests/live_matrix.py` for paired TLS and scripted CLI peers. Run `PYTHONPATH=linux python3 tests/window_pipeline.py` with GStreamer for synthetic capture and pacing. Add `--bars` for moving bars. Run `PYTHONPATH=linux python3 tests/companion_cli.py` with both CLIs installed for isolated two-turn tests with local provider responses. Android integration tests use `tests/robolectric/run.sh`.
+
 ## Mirror
 
 1. On the connected phone, tap **Mirror** beside Touchpad. If prompted, approve the named phone on Linux within 45 seconds. On Wayland choose a display in the desktop picker.

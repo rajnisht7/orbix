@@ -5,7 +5,7 @@ import socket
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import qrcode
 from PIL import Image, ImageDraw, ImageTk
@@ -129,6 +129,9 @@ class NotificationWindow:
               10, MUTED, wraplength=490, justify="left").pack(fill="x")
         self.state = label(win, "", 10, MINT, wraplength=490, justify="left")
         self.state.pack(fill="x", pady=8)
+        self.timer = None
+        self.win.bind("<Destroy>", lambda event: self.win.after_cancel(self.timer)
+                      if event.widget is self.win and self.timer else None)
         self.refresh()
 
     def toggle(self):
@@ -136,6 +139,9 @@ class NotificationWindow:
             self.bridge.enable(self.owner, self.owner not in self.bridge.enabled)
 
     def refresh(self):
+        if self.timer:
+            self.win.after_cancel(self.timer)
+            self.timer = None
         if self.owner not in self.host.devices:
             self.win.destroy()
             return
@@ -145,7 +151,7 @@ class NotificationWindow:
         status = "Connected" if channel else "Start the bridge on your phone"
         widget = " · Reply widget online" if self.bridge.widget() else ""
         self.state.configure(text=(status + "\n" + self.bridge.source + widget) if enabled else "Off")
-        self.win.after(350, self.refresh)
+        self.timer = self.win.after(350, self.refresh)
 
 
 class LinksWindow:
@@ -176,6 +182,9 @@ class LinksWindow:
         self.status = label(win, "Paste a web link to add it to the shared reading list.", 10, MINT)
         self.status.pack(fill="x")
         self.rev = -1
+        self.timer = None
+        self.win.bind("<Destroy>", lambda event: self.win.after_cancel(self.timer)
+                      if event.widget is self.win and self.timer else None)
         self.refresh()
 
     def toggle(self):
@@ -218,6 +227,9 @@ class LinksWindow:
                 self.status.configure(text="Could not open link")
 
     def refresh(self):
+        if self.timer:
+            self.win.after_cancel(self.timer)
+            self.timer = None
         if self.owner not in self.host.devices:
             self.win.destroy()
             return
@@ -231,7 +243,7 @@ class LinksWindow:
             for field in ("saved", "recent"):
                 for url in state[field]:
                     self.items.insert("end", field.title() + "   " + url)
-        self.win.after(400, self.refresh)
+        self.timer = self.win.after(400, self.refresh)
 
 
 class ClipboardWindow:
@@ -455,8 +467,61 @@ class Dashboard:
         self.open_clip = button(actions, "Open clipboard", self.clipboard)
         self.open_clip.pack(side="left")
         button(actions, "Continuity", self.links).pack(side="left", padx=5)
+        button(actions, "Companion", self.companion).pack(side="left")
         button(actions, "Unpair", self.revoke, "Red.TButton").pack(side="right")
         self.update()
+
+    def companion(self):
+        key = self.selected()
+        hub = self.host.companion
+        if key not in self.host.agents:
+            messagebox.showinfo("Agent Companion", "Enable Agent for this phone first.")
+            return
+        win = tk.Toplevel(self.root, bg=PANEL, padx=20, pady=20)
+        win.title("Agent Companion · Orbix")
+        label(win, self.host.devices[key], 16, MINT, True).pack(anchor="w")
+        label(win, "Choose a trusted project. This phone can send prompts, see code and "
+              "tool output, and approve commands. The CLI uses your local account and "
+              "its own permissions. Closing this panel keeps sessions active.",
+              wraplength=430, justify="left").pack(pady=12)
+        rows = tk.Frame(win, bg=PANEL)
+        rows.pack(fill="x")
+        controls = tk.Frame(win, bg=PANEL)
+        controls.pack(fill="x", pady=8)
+
+        def share(engine):
+            folder = filedialog.askdirectory(parent=win, mustexist=True)
+            if not folder or key not in self.host.agents:
+                return
+            if not messagebox.askyesno("Share with phone?",
+                    f"Allow {self.host.devices[key]} to direct {engine} in {folder}?\n"
+                    "This can modify files or run commands and incur API charges.", parent=win):
+                return
+            try:
+                hub.share(key, engine, folder)
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Cannot share", str(error), parent=win)
+            refresh()
+
+        def revoke(uid):
+            if uid in hub.sessions:
+                hub.remove(uid)
+            refresh()
+
+        def refresh():
+            for child in rows.winfo_children():
+                child.destroy()
+            for item in hub.sessions.values():
+                if item.owner == key:
+                    row = tk.Frame(rows, bg=PANEL)
+                    row.pack(fill="x", pady=4)
+                    button(row, "Revoke", lambda uid=item.id: revoke(uid), "Red.TButton").pack(side="right")
+                    label(row, f"{item.engine} · {item.folder.name[:24]} · {item.state}", 10).pack(side="left")
+
+        for engine in ("Codex", "Claude Code"):
+            button(controls, "+ " + engine, lambda name=engine: share(name)).pack(side="left", padx=4)
+        button(controls, "Refresh", refresh).pack(side="right")
+        refresh()
 
     def mcp_access(self):
         bridge = self.host.skill
@@ -592,6 +657,8 @@ class Dashboard:
 
             button(row, "Stop", stop, "Stop.TButton").pack(side="right")
             display = "Second monitor" if mirror.extended else "Screen mirror"
+            if mirror.window:
+                display = "Live Window"
             label(row, TITLES.get(kind, display), 9, MINT, True).pack(fill="x")
             label(row, f"{host.devices.get(key, '')[:14]} · {mode}", 9, MUTED).pack(fill="x")
 
@@ -859,6 +926,9 @@ async def run_desktop(ip, port, background, folder, instance):
         box.resizable(False, False)
         answer = asyncio.get_running_loop().create_future()
         question = "Create a second monitor?" if extended else "Allow computer use?" if computer else "Share your screen?"
+        if computer == "window":
+            box.title("Live Window · Orbix")
+            question = "Share one window?"
         title = label(box, question, 15, bold=True)
         title.pack(fill="x")
         label(box, f"{name}  ·  {address}", 10, MINT).pack(fill="x", pady=6)
@@ -866,7 +936,10 @@ async def run_desktop(ip, port, background, folder, instance):
         options = tk.Frame(box, bg=PANEL)
         options.pack(fill="x")
         remember = tk.BooleanVar(box, False)
-        if extended:
+        if computer == "window":
+            label(box, "View only. Choose the window in the desktop picker.", 10, INK).pack(pady=8)
+            controls.set(True)
+        elif extended:
             label(box, "Drag windows onto the new display. Close the viewer to remove it.", 10, INK).pack(pady=8)
             if computer == "extend_touch":
                 label(box, "Allow touch gestures or shared mouse control on this display.", 10, INK).pack(pady=4)
@@ -885,7 +958,7 @@ async def run_desktop(ip, port, background, folder, instance):
             if not answer.done():
                 answer.set_result(mode)
 
-        if computer and not extended:
+        if computer and not extended and computer != "window":
             tk.Checkbutton(box, text="Always allow this phone for desktop and private page control",
                            variable=remember, bg=PANEL, fg=INK, activebackground=PANEL,
                            activeforeground=INK, selectcolor=BG).pack(before=options, pady=6)
@@ -1027,6 +1100,7 @@ async def run_desktop(ip, port, background, folder, instance):
         discovery.close()
         server.close()
         streams_running = [task for _, task in host.streams.active.values()]
+        streams_running.extend(host.companion.jobs)
         task = host.mirror.task
         host.close()
         if task:

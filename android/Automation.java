@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 final class Automation {
     private final Activity app;
     final Routines routines;
+    Runnable companion;
     private final ProviderStore credentials;
     private final Consumer<String> send;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -214,6 +215,10 @@ final class Automation {
             drawer.dismiss();
             book.open("");
             restore();
+        });
+        if (companion != null) button(panel, "Agent Companion", () -> {
+            drawer.dismiss();
+            companion.run();
         });
         button(panel, "Routines", () -> {
             drawer.dismiss();

@@ -1,12 +1,15 @@
 """Test Android sync with a temporary Linux clipboard."""
 import asyncio
 import hashlib
+import io
+from PIL import Image
+from portal import Portal
 import os
 from pathlib import Path
 import secrets
 import sys
 import tempfile
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from clipboard_sync import Preview
 from controls import Controls
@@ -28,6 +31,17 @@ async def test(folder, command):
     host.save({key: "Phone"})
     host.set_sharing(key, True)
     host.set_agent(key, True)
+    with patch("companion.shutil.which", return_value="/usr/bin/false"):
+        host.companion.share(key, "Codex", folder)
+    host.mirror.approve = AsyncMock(return_value=True)
+
+    async def start(source):
+        assert source.window_quality == "smooth" and not source.control
+        frame = io.BytesIO()
+        Image.new("RGB", (240, 360), "blue").save(frame, "JPEG")
+        source.size = (0, 0)
+        source.next_frame = lambda: asyncio.sleep(.05, result=frame.getvalue())
+
     host.set_apps(key, True)
     host.set_network(key, True)
     host.set_power(key, True)
@@ -37,7 +51,8 @@ async def test(folder, command):
     props = {"Metadata": {"mpris:length": SimpleNamespace(value=10000000)}, "Position": 9900000}
     playing = Player("test", "Playing", "Film", props, ":1.2")
     ended = Player("test", "Paused", "Film", dict(props, Position=10000000), ":1.2")
-    with patch.object(host.media.mpris, "discover", return_value=[playing]), \
+    with patch.object(Portal, "start", start), \
+            patch.object(host.media.mpris, "discover", return_value=[playing]), \
             patch.object(host.media.mpris, "describe", return_value=ended), \
             patch("events.active_window", return_value=("Brave", "test")), \
             patch.object(host.keyboard, "open"), patch.object(host.keyboard, "press") as press, \
