@@ -214,25 +214,27 @@ public class OrbixScreenTest {
         Remote activity = controller.get();
         Touchpad pad = (Touchpad) field(activity, "padInput");
         assertFalse(pad.invertScroll);
-        find((View) field(activity, "controls"), "Settings").performClick();
-        AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
-        android.widget.ListView list = dialog.getListView();
-        list.performItemClick(list.getChildAt(0), 0, 0);
-        assertTrue(pad.invertScroll);
-        dialog.dismiss();
-        controller.recreate();
-        activity = controller.get();
-        pad = (Touchpad) field(activity, "padInput");
-        assertTrue(pad.invertScroll);
-        find((View) field(activity, "controls"), "Settings").performClick();
-        dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
-        list = dialog.getListView();
-        assertTrue(list.isItemChecked(0));
-        list.performItemClick(list.getChildAt(0), 0, 0);
-        assertFalse(pad.invertScroll);
-        dialog.dismiss();
+        for (int i = 0; i < 2; i++) {
+            View controls = (View) field(activity, "controls");
+            java.util.ArrayList<View> icons = new java.util.ArrayList<>();
+            controls.findViewsWithText(icons, "Settings", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertEquals(1, icons.size());
+            assertTrue(icons.get(0) instanceof android.widget.ImageButton);
+            icons.get(0).performClick();
+            Dialog dialog = (Dialog) field(activity, "settingsPage");
+            assertEquals(-1, dialog.getWindow().getAttributes().height);
+            View root = dialog.getWindow().getDecorView();
+            Switch scroll = (Switch) find(root, "Invert two-finger scrolling");
+            assertEquals(i == 1, scroll.isChecked());
+            scroll.performClick();
+            assertEquals(i == 0, pad.invertScroll);
+            find(root, "×").performClick();
+            assertFalse(dialog.isShowing());
+            controller.recreate();
+            activity = controller.get();
+            pad = (Touchpad) field(activity, "padInput");
+            assertEquals(i == 0, pad.invertScroll);
+        }
         controller.pause().stop().destroy();
     }
 

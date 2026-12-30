@@ -4,7 +4,7 @@ Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi networ
 
 ## Touchpad settings
 
-Tap **Settings** beside the battery and CPU readings. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
+Tap the **Settings** gear beside the battery and CPU readings. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
 
 ## Background and startup
 
@@ -61,7 +61,7 @@ Independent touch needs a multi-region capable libei (tested with 1.3.901). Ubun
 3. Choose **Allow touch** or **View only** on Linux when prompted. For saved approvals, enable **Allow mirror and display input** for touch. Grant touchscreen access in independent mode or pointer access in shared mode. Select a virtual output if the system shows a picker. Orbix cancels if it cannot verify a single virtual display. It never substitutes an existing screen.
 4. Open Linux Display Settings to check which side the phone is on. Arrange the displays side by side. Drag a window by its title bar across the matching edge with your laptop mouse. An empty desktop is normal before moving a window.
 5. Tap or swipe with one finger in independent mode. Use two fingers for local zoom and pan. Orbix sends touch events only to the virtual display. Your desktop may hide the mouse until it moves, change keyboard focus or emulate clicks for legacy apps. A long press depends on the app. If touch is unavailable, reconnect with **Independent touch** unchecked to use the shared cursor. This mode moves the mouse, supports hold and slide for drag, long press for right-click and two fingers for scrolling. If you see **View only**, check the Linux display input permission and reconnect.
-6. Tap **•••** for **Keys** (with control and Apps & keyboard enabled), rotation, **Fit** and **Close**. **Hide** restores the full display. Closing, leaving Orbix, disconnecting or pressing **Stop** on Linux ends the virtual session. Keys go to the focused Linux window. Focus the intended field first. Move important windows back first. Your desktop handles window placement after removal.
+6. Tap **•••** for **Keys** (with control and Apps & keyboard enabled), rotation, **Fit** and **Close**. Controls overlay the display and fade after 5.5 seconds. Tap **Hide** to dismiss them sooner. Closing, leaving Orbix, disconnecting or pressing **Stop** on Linux ends the virtual session. Keys go to the focused Linux window. Focus the intended field first. Move important windows back first. Your desktop handles window placement after removal.
 
 | Profile | Maximum stream size in landscape | Frame rate target | Best for |
 | --- | --- | --- | --- |
@@ -94,7 +94,9 @@ Use the [audio dependencies](#audio-and-video) above, with a recent pactl suppor
 1. On the connected phone, tap **Mirror** beside Touchpad. If prompted, approve the named phone on Linux within 45 seconds. On Wayland choose a display in the desktop picker.
 2. **Landscape** rotates the viewer. Pinch or tap **+** to zoom, drag to pan, and use **Fit** to reset. These controls work in view-only mode.
 3. To control the laptop, enable the checkbox before sharing. Tap to click, hold to right-click and swipe vertically at **Fit** to scroll. **Windows** lists open windows on Plasma 6 and X11, including minimized windows. Select one to restore and focus it, or use **Refresh**. Switching to another monitor does not change which monitor the Wayland picker shares.
-4. Tap once to show the overlay without clicking the desktop. Tap again while visible to click in control mode. Controls fade after 10 seconds of inactivity. Apps and Keys use the Apps & keyboard permission.
+4. Tap once to show the overlay without clicking the desktop. Tap again while visible to click in control mode. Controls fade after 5.5 seconds of inactivity. Apps and Keys use the Apps & keyboard permission.
+
+In Mirror and Second Monitor, focus the Linux text field first, then tap **Keys** to open your phone keyboard. Back hides the keyboard. Input follows Linux keyboard focus even when the active window changes. Use a US English layout for punctuation. Each edit supports up to 120 ASCII characters, including Backspace, Tab and Enter. For shortcuts and function keys, use **Keyboard** on the home screen. Update both apps together.
 5. Use **Close** on Android or **Stop** on Linux. Leaving the Android activity, losing the connection or unpairing also ends the share.
 
 Update both apps for the low-latency viewer. Mirror streams JPEG frames up to 1280 x 800, targeting 30 FPS during motion. Unchanged frames are skipped. Actual response time depends on capture speed, Wi-Fi and phone decoding. Use **A/V** separately for sound. X11 shares the entire desktop and needs Pillow with XCB and libXtst for input. Install wmctrl and xprop for window switching. Wayland needs PipeWire, a working ScreenCast portal, display dimensions and GStreamer. Control also requires RemoteDesktop portal support.
@@ -398,7 +400,7 @@ Close Orbix and remove the temporary grant with `sudo setfacl -x "u:$(id -un)" /
 ## Pair and use
 
 1. Install the signed Orbix APK from the same release on the phone.
-2. Select **Pair a phone** in the Linux window. Open **Scan QR** on Android and grant camera permission. Scan within two minutes. Keep the code private.
+2. Select **Pair a phone** to show the QR code inside the Linux dashboard. Open **Scan QR** on Android and grant camera permission. Scan within two minutes. Keep the code private.
 3. Check the requesting device name and address on the laptop. Approve only your own phone within 45 seconds.
 4. Drag a slider and release it, or use the five-point buttons. Brightness has a 1% floor. Tap Mute to toggle sound.
 5. Move one finger to point. Tap once or twice for left clicks. Tap with two fingers for right click. Slide two fingers vertically to scroll. The virtual mouse is initialized when the service starts.

@@ -99,8 +99,28 @@ async def dashboard(folder):
     window = tk.Tk()
     host = Host(folder, None, None)
     ui = Dashboard(window, host, "127.0.0.1")
+    ui.ip = "127.0.0.1"
     window.update()
     assert ui.empty.winfo_ismapped()
+    window.geometry("770x604")
+    window.update()
+    ui.invite()
+    window.update()
+    ticket = host.ticket
+    ui.invite()
+    assert ticket and host.ticket == ticket
+    assert ui.qr.winfo_toplevel() is window and ui.qr.winfo_ismapped()
+    assert not any(isinstance(w, tk.Toplevel) for w in children(window))
+    cancel = next(w for w in children(ui.pair) if isinstance(w, ttk.Button))
+    assert cancel.winfo_rooty() + cancel.winfo_height() <= window.winfo_rooty() + window.winfo_height()
+    cancel.invoke()
+    assert ui.pair is None and host.ticket is None
+    ui.invite()
+    assert host.ticket != ticket
+    host.expires = 0
+    ui.update()
+    assert ui.pair is None and host.ticket is None
+    window.geometry("880x670")
     host.save({"abcdef": "Test phone", "bbbbbb": "Second"})
     host.sessions[1] = "abcdef"
     ui.update()

@@ -75,6 +75,10 @@ final class Link extends Thread {
 
     String token() { return fields[4]; }
 
+    boolean typeText(String text) {
+        return ready && queue.offer("{\"type\":\"key\",\"text\":" + JSONObject.quote(text) + "}");
+    }
+
     void send(String command) {
         if (ready && !queue.offer(command)) shutdown();
     }

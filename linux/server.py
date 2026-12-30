@@ -510,6 +510,22 @@ class Host:
                         if action == "key":
                             if not can_use_apps():
                                 result = {"type": "error", "action": action, "reason": "Enable Apps for this phone on Linux"}
+                            elif "text" in msg:
+                                session = msg.pop("_viewer", None)
+
+                                def allowed(session=session):
+                                    return (session is not None and self.mirror.task is session
+                                            and self.mirror.main is writer and self.mirror.owner == digest
+                                            and self.mirror.control and not self.mirror.computer
+                                            and not self.mirror.stopping and can_use_apps())
+
+                                if not allowed():
+                                    result = {"type": "error", "action": action,
+                                              "reason": "Enable viewer control before typing"}
+                                else:
+                                    async with self.focus_lock:
+                                        await asyncio.to_thread(self.keyboard.type_text, msg["text"], allowed)
+                                    result = None
                             else:
                                 async with self.focus_lock:
                                     await asyncio.to_thread(self.keyboard.press, msg.get("key"), msg.get("mods", 0), can_use_apps)
@@ -569,6 +585,8 @@ class Host:
                 elif queue.full() or worker.done():
                     break
                 else:
+                    if action == "key" and "text" in msg:
+                        msg["_viewer"] = self.mirror.task if self.mirror.control and can_use_apps() else None
                     queue.put_nowait(msg)
         finally:
             jobs = [worker] if transfer is None else [worker, transfer]

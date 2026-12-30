@@ -44,6 +44,28 @@ class Keyboard:
                 self.device.write(ecodes.EV_KEY, CODES[name], 0)
                 self.device.syn()
 
+    def type_text(self, text, allowed):
+        from computer import KEYS, PLAIN, SHIFT
+
+        if not isinstance(text, str) or not 1 <= len(text) <= 120:
+            raise ValueError("Invalid edit")
+        strokes = []
+        for ch in text:
+            if ch in "\b\n\t":
+                strokes.append(({"\b": "BACKSPACE", "\n": "ENTER", "\t": "TAB"}[ch], 0))
+            elif ch.isascii() and ch.isalpha():
+                strokes.append((ch.upper(), 4 if ch.isupper() else 0))
+            elif ch in SHIFT:
+                strokes.append((KEYS[SHIFT.index(ch)], 4))
+            elif ch in PLAIN:
+                strokes.append((KEYS[PLAIN.index(ch)], 0))
+            else:
+                raise ValueError("Unsupported character")
+        for key, modifiers in strokes:
+            if not allowed():
+                raise ValueError("Keyboard access ended")
+            self.press(key, modifiers, allowed)
+
     def close(self):
         if self.device:
             self.device.close()

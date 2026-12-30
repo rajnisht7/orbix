@@ -19,6 +19,7 @@ final class MirrorView {
     private final Activity activity;
     private final int originalOrientation;
     private final Dialog dialog;
+    private final DisplayEditor editor;
     private final MirrorWire wire;
     private final DisplayMode display;
     private final LinearLayout head;
@@ -56,12 +57,19 @@ final class MirrorView {
         dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
         Window window = dialog.getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(Ui.BG);
         panel.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } else {
+                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            }
             return insets;
         });
         head = new LinearLayout(activity);
@@ -77,7 +85,7 @@ final class MirrorView {
         head.addView(Ui.button(activity, "+", () -> zoom(1.5f)), Ui.dp(activity, 42), -1);
         head.addView(Ui.button(activity, "Close", this::close), Ui.dp(activity, 58), -1);
         if (display != null) head.addView(Ui.button(activity, "Hide", () -> toolbar(false)), Ui.dp(activity, 54), -1);
-        if (display != null) panel.addView(head, -1, Ui.dp(activity, 48));
+
 
         image = new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.MATRIX);
@@ -88,6 +96,8 @@ final class MirrorView {
         });
         FrameLayout canvas = new FrameLayout(activity);
         canvas.addView(image, -1, -1);
+        editor = new DisplayEditor(activity);
+        canvas.addView(editor, 1, 1);
         reveal = Ui.button(activity, "•••", () -> toolbar(true));
         reveal.setContentDescription("Show display controls");
         reveal.setAlpha(.65f);
@@ -101,8 +111,10 @@ final class MirrorView {
             }
         });
         browserButton.setVisibility(View.GONE);
-        canvas.addView(browserButton, new FrameLayout.LayoutParams(Ui.dp(activity, 156), Ui.dp(activity, 48),
-                Gravity.TOP | Gravity.START));
+        FrameLayout.LayoutParams browserLayout = new FrameLayout.LayoutParams(
+                Ui.dp(activity, 156), Ui.dp(activity, 48), Gravity.TOP | Gravity.START);
+        browserLayout.topMargin = Ui.dp(activity, 52);
+        canvas.addView(browserButton, browserLayout);
         speaker = display == null ? null : new DisplayAudio(activity, address, canvas);
         panel.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         tools = new LinearLayout(activity);
@@ -110,52 +122,67 @@ final class MirrorView {
         if (display == null) {
             add("Windows", () -> command("windows"));
             if (apps != null) add("Apps", apps);
-            head.setBackgroundColor(Ui.BG);
-            tools.setBackgroundColor(Ui.BG);
-            head.setClickable(true);
-            tools.setClickable(true);
-            canvas.addView(head, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.TOP));
-            hideControls();
         }
         if (keyboard != null) add("Keys", keyboard);
+        canvas.addView(head, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.TOP));
         canvas.addView(tools, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.BOTTOM));
-        if (display == null) {
-            for (LinearLayout row : new LinearLayout[]{head, tools}) {
-                for (int i = 0; i < row.getChildCount(); i++)
-                    row.getChildAt(i).setOnTouchListener((v, e) -> {
-                        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) resetControls();
-                        return false;
-                    });
-            }
+        for (LinearLayout row : new LinearLayout[]{head, tools}) {
+            row.setBackgroundColor(0xe618202b);
+            row.setClickable(true);
+            for (int i = 0; i < row.getChildCount(); i++)
+                row.getChildAt(i).setOnTouchListener((v, e) -> {
+                    if (e.getActionMasked() == MotionEvent.ACTION_DOWN) resetControls();
+                    return false;
+                });
         }
+        hideControls();
+        if (display != null) window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         gestures();
         dialog.setContentView(panel);
         dialog.setOnDismissListener(d -> stop());
     }
 
-    private void toolbar(boolean show) {
-        tools.setVisibility(show && control && tools.getChildCount() > 0 ? View.VISIBLE : View.GONE);
-        browserButton.setVisibility(show && browserAvailable ? View.VISIBLE : View.GONE);
-        head.setVisibility(show ? View.VISIBLE : View.GONE);
-        reveal.setVisibility(show ? View.GONE : View.VISIBLE);
-        dialog.getWindow().getDecorView().setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_VISIBLE
-                : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+    void openKeyboard(java.util.function.Predicate<String> typing) {
+        if (!closed && control) {
+            hideControls();
+            editor.open(typing);
+        }
     }
 
-    private void resetControls() {
-        if (display != null || closed) return;
+    void hideKeyboard() {
+        editor.dismiss();
+    }
+
+    private void toolbar(boolean show) {
+        if (show) resetControls();
+        else hideControls();
+    }
+
+    private void cancelFade() {
         head.removeCallbacks(hideControls);
         head.removeCallbacks(finishHide);
         if (fading) {
             head.animate().cancel();
             tools.animate().cancel();
+            browserButton.animate().cancel();
             fading = false;
         }
+    }
+
+    private void resetControls() {
+        if (closed) return;
+        cancelFade();
         head.setAlpha(1);
         tools.setAlpha(1);
+        browserButton.setAlpha(1);
         head.setVisibility(View.VISIBLE);
-        tools.setVisibility(control ? View.VISIBLE : View.GONE);
-        head.postDelayed(hideControls, 10000);
+        reveal.setVisibility(View.GONE);
+        browserButton.setVisibility(browserAvailable ? View.VISIBLE : View.GONE);
+        tools.setVisibility(control && tools.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        head.postDelayed(hideControls, 5500);
     }
 
     private void fadeControls() {
@@ -163,12 +190,16 @@ final class MirrorView {
         fading = true;
         head.animate().alpha(0).setDuration(180).start();
         tools.animate().alpha(0).setDuration(180).start();
+        browserButton.animate().alpha(0).setDuration(180).start();
         head.postDelayed(finishHide, 180);
     }
 
     private void hideControls() {
+        cancelFade();
         head.setVisibility(View.GONE);
         tools.setVisibility(View.GONE);
+        browserButton.setVisibility(View.GONE);
+        if (display != null) reveal.setVisibility(View.VISIBLE);
     }
 
     private void rotate() {
@@ -405,10 +436,8 @@ final class MirrorView {
     private void stop() {
         if (closed) return;
         closed = true;
-        head.removeCallbacks(hideControls);
-        head.removeCallbacks(finishHide);
-        head.animate().cancel();
-        tools.animate().cancel();
+        cancelFade();
+        hideKeyboard();
         control = false;
         if (panelTouch != null) panelTouch.cancel();
         if (speaker != null) speaker.close();

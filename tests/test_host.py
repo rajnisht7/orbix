@@ -47,6 +47,49 @@ class Pairing(unittest.IsolatedAsyncioTestCase):
         reader, _ = await self.connect(token)
         self.assertEqual(await asyncio.wait_for(reader.read(1), 2), b"")
 
+    async def test_viewer_typing_over_tls(self):
+        reader, writer = await self.connect(self.ticket)
+        await read(reader)
+        main, digest = next(iter(self.host.sessions.items()))
+        viewer = self.host.mirror
+        self.host.keyboard.press = Mock()
+        press = self.host.keyboard.press
+        edit = {"type": "key", "text": "Hi! 7\b\t\n"}
+        self.host.set_apps(digest, True)
+        with patch.object(viewer, "task", Mock()), patch.object(viewer, "main", main), \
+                patch.object(viewer, "owner", digest), patch.object(viewer, "control", True):
+            for field, value in [("control", False), ("stopping", True), ("computer", True),
+                                 ("owner", "other"), ("main", None), ("task", None)]:
+                with patch.object(viewer, field, value):
+                    await send(writer, edit)
+                    self.assertEqual((await asyncio.wait_for(read(reader), 2))["type"], "error")
+                    press.assert_not_called()
+            self.host.set_apps(digest, False)
+            await send(writer, edit)
+            self.assertEqual((await asyncio.wait_for(read(reader), 2))["type"], "error")
+            press.assert_not_called()
+            self.host.set_apps(digest, True)
+            for extended in (True, False):
+                viewer.extended = extended
+                await send(writer, edit)
+                await send(writer, {"type": "state"})
+                self.assertEqual((await asyncio.wait_for(read(reader), 2))["type"], "state")
+                self.assertEqual([c.args[:2] for c in press.call_args_list],
+                                 [("H", 4), ("I", 0), ("1", 4), ("SPACE", 0), ("7", 0),
+                                  ("BACKSPACE", 0), ("TAB", 0), ("ENTER", 0)])
+                press.reset_mock()
+
+    def test_edit_validation_and_revocation(self):
+        keyboard = self.host.keyboard
+        keyboard.press = Mock()
+        for invalid in ("", "hi\x00", "a" * 121, "abह", None, 3, []):
+            with self.assertRaises(ValueError):
+                keyboard.type_text(invalid, lambda: True)
+        keyboard.press.assert_not_called()
+        with self.assertRaises(ValueError):
+            keyboard.type_text("hello", lambda: not keyboard.press.called)
+        self.assertEqual(keyboard.press.call_count, 1)
+
     async def test_background_audio_revocation(self):
         from streams import Device
 

@@ -115,6 +115,16 @@ public final class Remote extends Activity implements Link.Listener {
         if (link != null) link.send("{\"type\":\"" + type + "\"" + args + "}");
     }
 
+    private void viewerKeys() {
+        if (!appsAllowed) {
+            toast("Enable Apps & keyboard on Linux");
+            return;
+        }
+        Link target = link;
+        if (viewer != null && target != null)
+            viewer.openKeyboard(text -> appsAllowed && link == target && target.typeText(text));
+    }
+
     private void adjust(SeekBar bar, String type, int delta) {
         if (!bar.isEnabled()) return;
         bar.setProgress(bar.getProgress() + delta);
@@ -215,15 +225,62 @@ public final class Remote extends Activity implements Link.Listener {
         padInput.invertScroll = options.getBoolean("scroll", false);
     }
 
+    private android.app.Dialog settingsPage;
+
+    private void preference(LinearLayout body, String section, String title, String detail,
+                            String key, boolean initial) {
+        TextView heading = text(section, 13, Ui.MINT);
+        heading.setPadding(dp(4), dp(24), 0, dp(10));
+        body.addView(heading);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.tile(this, Ui.PANEL, 18));
+        card.setPadding(dp(16), dp(10), dp(16), dp(18));
+        body.addView(card, -1, -2);
+        Switch option = new Switch(this);
+        option.setText(title);
+        option.setTextSize(16);
+        option.setTextColor(Ui.TEXT);
+        option.setSwitchPadding(dp(12));
+        option.setMinHeight(dp(48));
+        option.setChecked(initial);
+        option.setOnCheckedChangeListener((v, enabled) -> {
+            getSharedPreferences("touchpad", MODE_PRIVATE).edit().putBoolean(key, enabled).apply();
+            if (key.equals("scroll")) padInput.invertScroll = enabled;
+        });
+        card.addView(option, -1, -2);
+        card.addView(text(detail, 14, Ui.MUTED));
+    }
+
     private void settings() {
-        String[] labels = {"Invert two-finger scrolling"};
-        new AlertDialog.Builder(this).setTitle("Touchpad settings")
-                .setMultiChoiceItems(labels, new boolean[]{padInput.invertScroll}, (dialog, index, enabled) -> {
-                    getSharedPreferences("touchpad", MODE_PRIVATE).edit()
-                            .putBoolean("scroll", enabled).apply();
-                    padInput.invertScroll = enabled;
-                })
-                .setPositiveButton("Done", null).show();
+        if (settingsPage != null) return;
+        android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        settingsPage = dialog;
+        dialog.setOnDismissListener(d -> settingsPage = null);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BG);
+        root.setFitsSystemWindows(true);
+        LinearLayout header = line(root, 72);
+        header.setPadding(dp(20), 0, dp(14), 0);
+        TextView title = text("Settings", 25, Ui.TEXT);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        fill(header, title);
+        Button close = button("×", dialog::dismiss);
+        close.setContentDescription("Close settings");
+        close.setTextSize(26);
+        header.addView(close, dp(48), dp(48));
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll, -1, -1);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), 0, dp(16), dp(24));
+        scroll.addView(body);
+        preference(body, "Touchpad", "Invert two-finger scrolling",
+                "Reverse scroll direction on the touchpad, including full screen.", "scroll", padInput.invertScroll);
+        dialog.setContentView(root);
+        dialog.show();
+        dialog.getWindow().setLayout(-1, -1);
     }
 
     private void expand(boolean on) {
@@ -284,10 +341,7 @@ public final class Remote extends Activity implements Link.Listener {
                 toast("Reconnect to the laptop first");
                 return;
             }
-            viewer = new MirrorView(this, prefs.getString("host", ""), null, () -> {
-                if (appsAllowed) keyboard.show();
-                else toast("Enable Apps & keyboard on Linux");
-            }, mode);
+            viewer = new MirrorView(this, prefs.getString("host", ""), null, this::viewerKeys, mode);
             viewer.show();
         });
         brand.addView(streams.launcher, dp(60), dp(46));
@@ -295,10 +349,15 @@ public final class Remote extends Activity implements Link.Listener {
         brand.addView(device, dp(76), dp(46));
         summary = text("Battery   -      CPU   -      RAM   -", 12, Ui.MUTED);
         summary.setGravity(Gravity.CENTER);
-        LinearLayout info = line(controls, 44);
+        LinearLayout info = line(controls, 48);
         fill(info, summary);
-        Button settings = button("Settings", this::settings);
-        info.addView(settings, dp(82), -1);
+        ImageButton settings = new ImageButton(this);
+        settings.setImageResource(getResources().getIdentifier("ic_settings", "drawable", getPackageName()));
+        settings.setBackground(Ui.tile(this, Ui.CARD, 15));
+        settings.setContentDescription("Settings");
+        settings.setTooltipText("Settings");
+        settings.setOnClickListener(v -> settings());
+        info.addView(settings, dp(48), dp(48));
 
         LinearLayout sliders = new LinearLayout(this);
         sliders.setOrientation(LinearLayout.VERTICAL);
@@ -355,7 +414,7 @@ public final class Remote extends Activity implements Link.Listener {
         fill(head, padLabel);
         mirror = button("Mirror", () -> {
             viewer = new MirrorView(this, prefs.getString("host", ""),
-                    appsAllowed ? appPanel::show : null, () -> { if (appsAllowed) keyboard.show(); });
+                    appsAllowed ? appPanel::show : null, this::viewerKeys);
             viewer.show();
         });
         mirror.setEnabled(false);
@@ -640,6 +699,7 @@ public final class Remote extends Activity implements Link.Listener {
     }
 
     protected void onDestroy() {
+        if (settingsPage != null) settingsPage.dismiss();
         alerts.close();
         back.clear();
         clips.destroy();
@@ -950,7 +1010,10 @@ public final class Remote extends Activity implements Link.Listener {
                     continuity.update(msg);
                     appsAllowed = msg.optBoolean("apps");
                     appPanel.permission(appsAllowed);
-                    if (!appsAllowed) keyboard.close();
+                    if (!appsAllowed) {
+                        keyboard.close();
+                        if (viewer != null) viewer.hideKeyboard();
+                    }
                     clipStatus(msg);
                     latest = msg;
                     powerEnabled = msg.optBoolean("power");

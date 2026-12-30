@@ -181,7 +181,7 @@ public class DisplayTest {
         tap(image, 80, 70);
         assertEquals(View.VISIBLE, head.getVisibility());
         assertEquals(View.GONE, tools.getVisibility());
-        clock.idleFor(java.time.Duration.ofMillis(10300));
+        clock.idleFor(java.time.Duration.ofMillis(5800));
         assertEquals(View.GONE, head.getVisibility());
         Field flag = MirrorView.class.getDeclaredField("control");
         flag.setAccessible(true);
@@ -189,11 +189,11 @@ public class DisplayTest {
         tap(image, 50, 50);
         assertTrue(queue.isEmpty());
         assertEquals(View.VISIBLE, tools.getVisibility());
-        clock.idleFor(java.time.Duration.ofMillis(9800));
+        clock.idleFor(java.time.Duration.ofMillis(5300));
         ((Viewport) field(view, "viewport")).layout(800, 450, 800, 450);
         tap(image, 90, 65);
         assertEquals(1, queue.size());
-        clock.idleFor(java.time.Duration.ofMillis(9999));
+        clock.idleFor(java.time.Duration.ofMillis(5499));
         assertEquals(View.VISIBLE, head.getVisibility());
         clock.idleFor(java.time.Duration.ofMillis(250));
         assertEquals(View.GONE, tools.getVisibility());
@@ -242,6 +242,70 @@ public class DisplayTest {
                 toolbar.invoke(view, false);
                 assertEquals(View.GONE, tools.getVisibility());
             }
+            view.close();
+        }
+    }
+
+    @Test public void viewerEditorAndStableCanvas() throws Exception {
+        String address = "deskpilot1|127.0.0.1|1|" + "a".repeat(64) + "|" + "x".repeat(43);
+        var clock = Shadows.shadowOf(Looper.getMainLooper());
+        for (boolean extended : new boolean[]{true, false}) {
+            var edits = new java.util.ArrayList<String>();
+            MirrorView view = new MirrorView(app, address, null, () -> {},
+                    extended ? new DisplayMode("smooth", true, false) : null);
+            Dialog dialog = (Dialog) field(view, "dialog");
+            dialog.show();
+            clock.idle();
+            DisplayEditor editor = (DisplayEditor) field(view, "editor");
+            view.openKeyboard(edits::add);
+            assertFalse(editor.onCheckIsTextEditor());
+            Field flag = MirrorView.class.getDeclaredField("control");
+            flag.setAccessible(true);
+            flag.setBoolean(view, true);
+            View head = (View) field(view, "head");
+            ImageView image = (ImageView) field(view, "image");
+            View canvas = (View) image.getParent();
+            View reveal = (View) field(view, "reveal");
+            assertSame(canvas, head.getParent());
+            assertSame(canvas, ((View) field(view, "tools")).getParent());
+            for (int w : new int[]{320, 840}) {
+                int h = w == 320 ? 840 : 320;
+                if (extended) reveal.performClick();
+                else tap(image, 90, 80);
+                for (boolean shown : new boolean[]{true, false}) {
+                    canvas.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+                    canvas.layout(0, 0, w, h);
+                    assertEquals(w, image.getWidth());
+                    assertEquals(h, image.getHeight());
+                    assertEquals(0, image.getTop());
+                    assertEquals(shown, head.getVisibility() == View.VISIBLE);
+                    if (shown) {
+                        clock.idleFor(java.time.Duration.ofMillis(5499));
+                        assertEquals(View.VISIBLE, head.getVisibility());
+                        clock.idleFor(java.time.Duration.ofMillis(201));
+                    }
+                }
+            }
+            org.robolectric.shadows.ShadowViewRootImpl root =
+                    org.robolectric.shadow.api.Shadow.extract(editor.getViewRootImpl());
+            root.callWindowFocusChanged(true);
+            clock.idle();
+            assertTrue(editor.hasWindowFocus());
+            view.openKeyboard(edits::add);
+            clock.idle();
+            assertTrue(editor.onCheckIsTextEditor());
+            assertTrue(Shadows.shadowOf(app.getSystemService(
+                    android.view.inputmethod.InputMethodManager.class)).isSoftInputVisible());
+            var input = editor.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            assertTrue(input.setComposingText("he", 1));
+            assertTrue(input.commitText("Hi!", 1));
+            assertTrue(input.deleteSurroundingText(1, 0));
+            assertTrue(input.performEditorAction(0));
+            assertEquals(java.util.List.of("he", "\b\bHi!", "\b", "\n"), edits);
+            view.hideKeyboard();
+            assertFalse(input.commitText("x", 1));
+            assertFalse(editor.onCheckIsTextEditor());
             view.close();
         }
     }
