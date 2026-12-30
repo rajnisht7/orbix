@@ -196,6 +196,8 @@ class Live:
             await self.ready.wait()
             while self.pending:
                 op, point, serial = self.pending.popleft()
+                if op == "press" and self.editor:
+                    self.editor.begin()
                 await self.source.input(op, point)
                 if op == "release" and start and self.editor:
                     self.editor.tap(serial, start)
@@ -297,6 +299,8 @@ class Live:
                     self.focus("")
                     continue
                 if op != "frame":
+                    if self.editor and op == "tap":
+                        self.editor.begin()
                     await self.source.input(op, point)
                     if self.editor and op == "tap":
                         self.editor.tap(message.get("editor"), point)

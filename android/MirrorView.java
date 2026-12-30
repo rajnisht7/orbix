@@ -124,12 +124,25 @@ final class MirrorView {
             canvas.addView(head, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.TOP));
             hideControls();
         }
-        if (keyboard != null) add("Keys", keyboard);
         if (display != null && display.touch) {
+            wire.requestKeyboard = activity.getSharedPreferences("touchpad", Activity.MODE_PRIVATE)
+                    .getBoolean("autoKeyboard", true);
             editor = new DisplayEditor(activity, this::enqueue);
             canvas.addView(editor, 1, 1);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        }
+        if (keyboard != null) {
+            if (editor != null && activity instanceof Remote) {
+                add("Keys", () -> {
+                    toolbar(false);
+                    ((Remote) activity).openDisplayKeyboard(editor);
+                });
+                add("Shortcuts", () -> {
+                    hideKeyboard();
+                    keyboard.run();
+                });
+            } else add("Keys", keyboard);
         }
         canvas.addView(tools, new FrameLayout.LayoutParams(-1, Ui.dp(activity, 48), Gravity.BOTTOM));
         if (display == null) {
@@ -282,10 +295,11 @@ final class MirrorView {
 
     private void enqueue(String message) {
         if (!control || closed || message == null) return;
-        if (tapped && editor != null && wire.autoKeyboard &&
+        if (tapped && editor != null &&
                 (message.startsWith("{\"op\":\"tap\"") || message.startsWith("{\"op\":\"release\""))) {
             tapped = false;
-            message = message.substring(0, message.length() - 1) + ",\"editor\":" + editor.request() + "}";
+            if (!wire.autoKeyboard) editor.dismiss();
+            else message = message.substring(0, message.length() - 1) + ",\"editor\":" + editor.request() + "}";
         }
         if (direct && message.startsWith("{\"op\":\"move\"")) {
             String tail = commands.peekLast();

@@ -513,7 +513,22 @@ class Host:
                                 result = {"type": "error", "action": action, "reason": "Enable Apps for this phone on Linux"}
                             else:
                                 async with self.focus_lock:
-                                    await asyncio.to_thread(self.keyboard.press, msg.get("key"), msg.get("mods", 0), can_use_apps)
+                                    if "text" in msg:
+                                        from display_editor import strokes
+                                        session = self.mirror.task
+
+                                        def typing_allowed():
+                                            return (can_use_apps() and self.mirror.owner == digest
+                                                    and self.mirror.task is session and self.mirror.extended
+                                                    and self.mirror.control and not self.mirror.stopping)
+
+                                        for key, mods in list(strokes(msg["text"])):
+                                            if not typing_allowed():
+                                                break
+                                            await asyncio.to_thread(self.keyboard.press, key, mods, typing_allowed)
+                                    else:
+                                        await asyncio.to_thread(self.keyboard.press, msg.get("key"),
+                                                                msg.get("mods", 0), can_use_apps)
                                 result = None
                         elif action == "media":
                             result = await self.media.handle(msg)

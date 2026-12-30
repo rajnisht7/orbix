@@ -4,7 +4,7 @@ Control a Linux laptop from an Android 8+ phone on the same trusted Wi-Fi networ
 
 ## Touchpad settings
 
-Tap **Settings** beside the battery and CPU readings. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
+Tap the **gear** beside the battery and CPU readings to open Settings. Changes save automatically. **Invert two-finger scrolling** reverses scrolling immediately on the regular and full-screen touchpad. It starts off and stays on this phone until you change it. Pointer movement, clicks, Mirror and Second Monitor gestures stay the same.
 
 ## Background and startup
 
@@ -73,11 +73,11 @@ The compositor chooses the desktop size. Orbix fits the stream inside the select
 
 ### Phone keyboard on the second monitor
 
-On Plasma 6, enable **Apps & keyboard** for the paired phone before extending with touch control. Tap a search box or editor to show the Android keyboard. Tap outside the field to hide it. Both independent touch and shared cursor mode work with this feature. The regular Mirror view is unchanged.
+On Plasma 6, enable **Apps & keyboard** for the paired phone before extending with touch control. On Android, **Settings > Second monitor > Automatic keyboard** starts on. Tap a search box or editor to show the Android keyboard. Tap outside the field to hide it. Both independent touch and shared cursor mode work with this feature. The regular Mirror view is unchanged.
 
 Orbix checks the virtual output and uses Linux accessibility (AT-SPI) to identify the focused editable field. It does not read field contents or sync the clipboard. The phone sends keystrokes using the US English layout, including Enter and Backspace. Use an English keyboard on both devices. Emoji, non-ASCII text and custom editors without accessibility support are outside this mode.
 
-If no keyboard appears, check that the app exposes its text fields to accessibility and that **Keys** works. Use **••• > Keys** for manual input when the app, window or display cannot be identified. After changing permissions, reconnect the second monitor.
+If no keyboard appears, check that the app exposes its text fields to accessibility and that **Keys** works. Choose **••• > Keys** to bring up your default Android keyboard manually. This sends typing to the currently focused Linux window, so check the cursor first. Use **••• > Shortcuts** for Ctrl, Alt, arrows and function keys. After changing permissions, reconnect the second monitor.
 
 ### Second monitor audio
 

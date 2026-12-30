@@ -128,3 +128,40 @@ class TestEditor(IsolatedAsyncioTestCase):
         live.editor.tap.assert_called_once_with(1, [250, 150])
         live.editor.submit.assert_called_once_with(1, "Hi")
         source.input.assert_awaited_once_with("tap", [250, 150])
+
+    async def test_focus_signal_without_hit_testing(self):
+        editor = self.editor
+        signal = SimpleNamespace(message_type=ed.MessageType.SIGNAL, sender=FIELD[0], path=FIELD[1],
+                                 interface="org.a11y.atspi.Event.Object", member="StateChanged",
+                                 body=["focused", 1])
+        editor.event(signal)
+        self.assertIsNone(editor.recent)
+        editor.begin()
+        editor.event(signal)
+        with patch.object(ed, "process", AsyncMock(return_value=ROW[1])), \
+                patch.object(ed, "focused", AsyncMock(return_value=True)), \
+                patch.object(ed, "locate", AsyncMock(return_value=None)) as locate:
+            editor.tap(15, [150, 150])
+            await editor.probe
+            self.assertEqual(editor.node, FIELD)
+            locate.assert_not_called()
+            self.assertIsNone(await editor.resolve(ROW, [0, 0]))
+            self.assertIsNone(await editor.resolve(["other", 313] + ROW[2:], [150, 150]))
+            signal.body[1] = 0
+            editor.event(signal)
+            self.assertIsNone(editor.node)
+            self.assertIsNone(editor.recent)
+            self.assertEqual(json.loads(self.writer.write.call_args.args[0]), {"editor": 15, "show": False})
+
+    async def test_caret_and_next_contact(self):
+        editor = self.editor
+        editor.begin()
+        editor.event(SimpleNamespace(message_type=ed.MessageType.SIGNAL, sender=FIELD[0], path=FIELD[1],
+                     interface="org.a11y.atspi.Event.Object", member="TextCaretMoved", body=[]))
+        self.assertEqual(editor.recent[1], FIELD)
+        editor.begin()
+        self.assertIsNone(editor.recent)
+        bus = Mock(call=AsyncMock())
+        await editor.listen(bus)
+        self.assertEqual([c.args[0].member for c in bus.call.await_args_list],
+                         ["AddMatch", "RegisterEvent"] * 2)

@@ -4,7 +4,7 @@
             const w = workspace.activeWindow;
             let row = [];
             if (w && !w.deleted && w.output && String(w.output.name) === editorOutput) {
-                const g = w.output.geometry, c = w.clientGeometry;
+                const g = w.output.geometry, c = w.clientGeometry || w.frameGeometry;
                 row = [String(w.internalId), Number(w.pid), g.x, g.y, g.width, g.height,
                        c.x, c.y, c.width, c.height];
             }
@@ -15,7 +15,7 @@
                 if (workspace.activeWindow === w) reportEditor();
             }
             w.outputChanged.connect(changed);
-            w.frameGeometryChanged.connect(changed);
+            if (w.frameGeometryChanged) w.frameGeometryChanged.connect(changed);
         }
         for (const w of workspace.windowList()) track(w);
         workspace.windowAdded.connect(track);

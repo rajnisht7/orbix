@@ -25,7 +25,9 @@ public final class EditorProbe {
         try (SSLSocket socket = main.connect(); MirrorWire wire = new MirrorWire(address, mode)) {
             PrintWriter output = new PrintWriter(socket.getOutputStream(), true);
             output.println("{\"token\":\"" + main.token() + "\"}");
-            assert new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine().contains("ready");
+            BufferedReader replies = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+            assert replies.readLine().contains("ready");
+            wire.requestKeyboard = true;
             assert wire.start(true) && wire.autoKeyboard;
             wire.send("{\"op\":\"press\",\"x\":0.25,\"y\":0.5}");
             wire.send("{\"op\":\"release\",\"editor\":1}");
@@ -36,6 +38,9 @@ public final class EditorProbe {
             wire.send("{\"op\":\"press\",\"x\":0.75,\"y\":0.5}");
             wire.send("{\"op\":\"release\",\"editor\":2}");
             assert !result(wire, 2);
+            output.println("{\"type\":\"key\",\"text\":\"Test\"}");
+            output.println("{\"type\":\"stats\"}");
+            assert replies.readLine().contains("stats");
         }
     }
 }

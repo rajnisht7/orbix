@@ -18,6 +18,7 @@ final class DisplayEditor extends View {
     private final Consumer<String> send;
     private int serial;
     private boolean active, pending;
+    private Consumer<String> manual;
     private final Runnable expire = this::dismiss;
 
     DisplayEditor(Context context, Consumer<String> send) {
@@ -30,14 +31,21 @@ final class DisplayEditor extends View {
     private void invalidateSession() {
         removeCallbacks(expire);
         pending = false;
+        manual = null;
         serial = serial == Integer.MAX_VALUE ? 1 : serial + 1;
     }
 
     int request() {
         invalidateSession();
         pending = true;
-        postDelayed(expire, 550);
+        postDelayed(expire, 950);
         return serial;
+    }
+
+    void open(Consumer<String> typing) {
+        int id = request();
+        manual = typing;
+        reply(id, true);
     }
 
     void cancelPending() {
@@ -58,18 +66,26 @@ final class DisplayEditor extends View {
             dismiss();
             return;
         }
-        if (!pending || !isAttachedToWindow() || !hasWindowFocus()) return;
+        if (!pending || !isAttachedToWindow()) return;
         pending = false;
         removeCallbacks(expire);
-        if (active) {
-            keyboard.restartInput(this);
-            keyboard.showSoftInput(this, 0);
-            return;
-        }
         active = true;
         setFocusableInTouchMode(true);
         requestFocus();
-        keyboard.showSoftInput(this, 0);
+        // Let the window register this editor before requesting the IME.
+        post(() -> show(id, 0));
+    }
+
+    private void show(int id, int attempt) {
+        if (!active || serial != id || !isAttachedToWindow()) return;
+        if (hasWindowFocus() && (hasFocus() || requestFocus())) {
+            keyboard.restartInput(this);
+            if (android.os.Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null)
+                getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
+            if (keyboard.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)) return;
+        }
+        if (attempt < 3) postDelayed(() -> show(id, attempt + 1), 50);
+        else dismiss();
     }
 
     @Override public boolean onCheckIsTextEditor() { return active; }
@@ -91,7 +107,8 @@ final class DisplayEditor extends View {
                     Toast.makeText(getContext(), "Use an English keyboard for this display", Toast.LENGTH_SHORT).show();
                     return false;
                 }
-                send.accept("{\"op\":\"ime\",\"editor\":" + id + ",\"text\":" + JSONObject.quote(text) + "}");
+                if (manual != null) manual.accept(text);
+                else send.accept("{\"op\":\"ime\",\"editor\":" + id + ",\"text\":" + JSONObject.quote(text) + "}");
                 return true;
             }
 

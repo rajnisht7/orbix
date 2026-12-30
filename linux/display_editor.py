@@ -1,7 +1,9 @@
 """Check the touched window and focused editor without reading its contents."""
 import asyncio
 import json
+import time
 
+from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 
 from computer import KEYS, PLAIN, SHIFT
@@ -75,16 +77,20 @@ async def hit(tree, frame, coords):
             return leaf
 
 
+async def process(bus, sender):
+    try:
+        return await call(bus, DBUS, "GetConnectionUnixProcessID", DBUS[0], "s", [sender])
+    except OSError:
+        return None
+
+
 async def locate(tree, row, point, size):
     points = list(coordinates(row, point, size))
     if not points:
         return
 
     async def matches(app):
-        try:
-            return await call(tree.bus, DBUS, "GetConnectionUnixProcessID", DBUS[0], "s", [app[0]]) == row[1]
-        except OSError:
-            return False
+        return await process(tree.bus, app[0]) == row[1]
 
     apps = (await tree.get(ROOT, "GetChildren", []))[:128]
     for app, match in zip(apps, await asyncio.gather(*(matches(app) for app in apps))):
@@ -103,7 +109,52 @@ class Editor:
         self.size, self.writer = size, writer
         self.row = self.node = self.tree = self.probe = None
         self.serial = 0
+        self.recent = None
+        self.since = 0
         self.queue = asyncio.Queue(32)
+
+    async def listen(self, bus):
+        bus.add_message_handler(self.event)
+        for member, event in (("StateChanged", "object:state-changed:focused"),
+                              ("TextCaretMoved", "object:text-caret-moved")):
+            rule = "type='signal',interface='org.a11y.atspi.Event.Object',member='" + member + "'"
+            if member == "StateChanged":
+                rule += ",arg0='focused'"
+            await bus.call(Message(destination=DBUS[0], path=DBUS[1], interface=DBUS[0],
+                                   member="AddMatch", signature="s", body=[rule]))
+            await bus.call(Message(destination=ROOT[0], path="/org/a11y/atspi/registry",
+                                   interface="org.a11y.atspi.Registry", member="RegisterEvent",
+                                   signature="sass", body=[event, [], ""]))
+
+    def event(self, msg):
+        if msg.message_type != MessageType.SIGNAL or msg.interface != "org.a11y.atspi.Event.Object":
+            return
+        node = [msg.sender, msg.path]
+        if msg.member == "StateChanged" and len(msg.body) >= 2 and msg.body[0] == "focused":
+            if not msg.body[1]:
+                if self.node == node:
+                    self.reset()
+                if self.recent and self.recent[1] == node:
+                    self.recent = None
+                return
+        elif msg.member != "TextCaretMoved":
+            return
+        now = time.monotonic()
+        if self.since and now - self.since < .8:
+            self.recent = now, node
+
+    def begin(self):
+        self.since = time.monotonic()
+        self.recent = None
+
+    async def resolve(self, row, point):
+        # Some Wayland clients expose focus but cannot hit-test global coordinates.
+        if self.recent and next(coordinates(row, point, self.size), None):
+            when, node = self.recent
+            if (when >= self.since and await process(self.tree.bus, node[0]) == row[1]
+                    and await focused(self.tree, node)):
+                return node
+        return await locate(self.tree, row, point, self.size)
 
     def allowed(self):
         return (self.owner in self.host.apps and self.owner in self.host.devices
@@ -135,13 +186,17 @@ class Editor:
 
     async def inspect(self, serial, point):
         try:
-            async with asyncio.timeout(.38):
+            async with asyncio.timeout(.75):
                 # Let the compositor deliver the tap before checking focus.
-                for delay in (.032, .055, .080):
+                for delay in (.020, .040, .080, .12):
                     await asyncio.sleep(delay)
                     row = self.row
                     if row and self.tree and self.allowed():
-                        node = await locate(self.tree, row, point, self.size)
+                        try:
+                            async with asyncio.timeout(.14):
+                                node = await self.resolve(row, point)
+                        except TimeoutError:
+                            continue
                         if node and row == self.row and self.allowed() and self.serial == serial:
                             self.node = node
                             if self.queue.full():
@@ -202,6 +257,11 @@ class Editor:
             buses.append(bus)
             self.tree = Strip(bus)
             tasks.append(asyncio.create_task(self.type_keys()))
+            try:
+                async with asyncio.timeout(1):
+                    await self.listen(bus)
+            except (TimeoutError, OSError):
+                pass
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         except Exception:
             pass

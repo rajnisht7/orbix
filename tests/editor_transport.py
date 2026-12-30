@@ -69,7 +69,7 @@ async def test(folder):
                     await client.communicate((address + "\n").encode())
                     assert client.returncode == 0
                     assert locate.await_args.args[2] == [200, 300]
-                    assert keys == [("H", 4), ("I", 0), ("1", 4)], keys
+                    assert keys == [("H", 4), ("I", 0), ("1", 4), ("T", 4), ("E", 0), ("S", 0), ("T", 0)], keys
                 finally:
                     if client.returncode is None:
                         client.kill()

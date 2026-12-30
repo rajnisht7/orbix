@@ -56,6 +56,33 @@ public class DisplayEditorTest {
         }
     }
 
+    @Test public void defaultKeyboardShowsAndHides() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            DisplayEditor editor = new DisplayEditor(activity, packet -> fail("Unexpected automatic input"));
+            activity.setContentView(editor);
+            controller.windowFocusChanged(true);
+            android.view.inputmethod.InputMethodManager ime =
+                    activity.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            int tap = editor.request();
+            editor.reply(tap, true);
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue(org.robolectric.Shadows.shadowOf(ime).isSoftInputVisible());
+            editor.reply(editor.request(), false);
+            assertFalse(org.robolectric.Shadows.shadowOf(ime).isSoftInputVisible());
+            ArrayList<String> sent = new ArrayList<>();
+            editor.open(sent::add);
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue(org.robolectric.Shadows.shadowOf(ime).isSoftInputVisible());
+            InputConnection connection = editor.onCreateInputConnection(new EditorInfo());
+            connection.commitText("Hi", 1);
+            assertEquals("Hi", sent.get(0));
+            editor.dismiss();
+            assertFalse(connection.commitText("late", 1));
+            assertFalse(org.robolectric.Shadows.shadowOf(ime).isSoftInputVisible());
+        }
+    }
+
     @Test public void typingAndStaleFocus() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get();
