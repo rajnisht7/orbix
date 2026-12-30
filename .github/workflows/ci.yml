@@ -10,6 +10,25 @@ permissions:
   contents: read
 
 jobs:
+  skill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test the Orbix skill and local MCP server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-tk python3-dev build-essential xvfb xauth
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt -r .agents/skills/orbix/scripts/requirements.txt skills-ref==0.1.1
+          .venv/bin/agentskills validate .agents/skills/orbix
+          export PYTHONPATH="$PWD/linux"
+          .venv/bin/python -m unittest discover -s tests -p test_skill_bridge.py
+          ORBIX_TEST_DISPLAY=isolated xvfb-run -a .venv/bin/python tests/skill_gui.py
+          .venv/bin/python tests/skill_matrix.py
+
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

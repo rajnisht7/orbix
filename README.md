@@ -28,6 +28,10 @@ Use your phone as a touchpad, switch windows, share a screenshot or ask Orbix to
 
 Save a [routine](docs/GUIDE.md#routines) for one tap or a daily schedule. The opt-in [notification bridge](docs/GUIDE.md#notification-bridge) sends new KDE Plasma alerts to the Android bell inbox. Supported replies and actions need the optional Plasma widget. Orbix does not read phone notifications.
 
+## Use Orbix from a local agent
+
+The [Orbix Agent Skill](.agents/skills/orbix/SKILL.md) and optional MCP server let a local coding assistant inspect laptop state, prepare workflows, run saved routines and queue Android alerts. Start in read-only mode. Linux asks before changes and screen sharing. See [setup, examples and limits](docs/AGENT_SKILL.md). This needs the updated Linux host from source.
+
 ## Install
 
 Open **Releases** in this repository. Download the signed APK and one matching Linux package. The examples below use version 0.4.1. Run installation commands from your downloads directory.

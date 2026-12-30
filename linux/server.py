@@ -13,6 +13,7 @@ from routines import Routines
 from notifications import Bridge
 import observations
 import private_tab
+import skill_bridge
 from clipboard_sync import Clipboard
 from controls import POWER
 from tasks import Tasks
@@ -96,6 +97,7 @@ class Host:
         self.tasks = Tasks(self, folder)
         self.routines = Routines(self.tasks, folder)
         self.notifications = Bridge()
+        self.skill = skill_bridge.Bridge(self, folder)
         self.sharing = set()
         self.clip_channels = {}
         self.previews = {}
@@ -219,12 +221,16 @@ class Host:
         if enabled and digest in self.devices:
             self.agents.add(digest)
         else:
+            if self.skill.owner == digest:
+                self.skill.stop()
             self.agents.discard(digest)
             self.tasks.private_tabs.clear(digest)
             if self.mirror.owner == digest and self.mirror.computer:
                 self.mirror.stop()
 
     def revoke(self, digest):
+        if self.skill.owner == digest:
+            self.skill.stop()
         if digest in self.approvals:
             self.set_approvals(digest, ())
         if self.streams.listener == digest:
@@ -247,6 +253,7 @@ class Host:
                 writer.close()
 
     def close(self):
+        self.skill.stop()
         self.streams.stop()
         self.mirror.stop()
         self.notifications.close()

@@ -364,6 +364,8 @@ class Dashboard:
         brand.pack(fill="x", padx=20, pady=(18, 18))
         label(brand, "", image=root.mark).pack(side="left")
         label(brand, "Orbix", 21, bold=True).pack(side="left", padx=10)
+        self.mcp = button(brand, "MCP", self.mcp_access, "Quiet.TButton")
+        self.mcp.pack(side="right")
         label(sidebar, "PAIRED PHONES", 9, MUTED, True).pack(fill="x", padx=24)
         foot = tk.Frame(sidebar, bg=PANEL)
         foot.pack(side="bottom", fill="x", padx=20, pady=14)
@@ -454,6 +456,92 @@ class Dashboard:
         button(actions, "Continuity", self.links).pack(side="left", padx=5)
         button(actions, "Unpair", self.revoke, "Red.TButton").pack(side="right")
         self.update()
+
+    def mcp_access(self):
+        bridge = self.host.skill
+        if bridge.owner:
+            bridge.stop()
+            self.mcp.configure(text="MCP")
+            return
+        key = self.selected()
+        if key not in self.host.agents:
+            messagebox.showinfo("Orbix MCP", "Select a paired phone and enable Agent first.")
+            return
+        if bridge.starting:
+            return
+        dialog = tk.Toplevel(self.root, bg=PANEL, padx=20, pady=16)
+        dialog.title("Local agent access")
+        label(dialog, "Local MCP access", 15, bold=True).pack(anchor="w")
+        label(dialog, self.host.devices[key] + " · " + key[:8], color=MINT).pack(anchor="w", pady=8)
+        label(dialog, "Local programs running as you can inspect desktop readings, routine names "
+              "and permitted app or connection status. An agent may send results to its provider. "
+              "Review mode also allows individual requests for actions and screenshots. "
+              "Stop MCP here to end access and cancel unfinished MCP work.",
+              wraplength=400, justify="left").pack(pady=8)
+
+        async def activate(write):
+            try:
+                await bridge.start(key, write, self.review_mcp)
+                self.mcp.configure(text="Stop MCP")
+            except (ValueError, OSError) as exc:
+                messagebox.showerror("MCP unavailable", str(exc))
+
+        def choose(write):
+            dialog.destroy()
+            background(activate(write))
+
+        button(dialog, "Cancel", dialog.destroy).pack(side="left")
+        button(dialog, "Read only", lambda: choose(False), "Mint.TButton").pack(side="left", padx=5)
+        button(dialog, "Review requests", lambda: choose(True)).pack(side="right")
+        dialog.grab_set()
+
+    async def review_mcp(self, owner, preview):
+        import json
+        future = asyncio.get_running_loop().create_future()
+        dialog = tk.Toplevel(self.root, bg=PANEL, padx=16, pady=14)
+        dialog.title("Orbix · Local agent request")
+        label(dialog, self.host.devices[owner] + " · " + owner[:8], color=MINT).pack(anchor="w")
+        title = ("Share one screen image with the agent and its provider?"
+                 if preview.get("screenshot") else "Allow this exact request once?")
+        label(dialog, title, 12, bold=True).pack(pady=10)
+        if preview.get("private_page"):
+            label(dialog, "Share one PRIVATE tab screenshot with the agent and provider?", color=MINT).pack()
+        if not preview.get("screenshot"):
+            area = tk.Frame(dialog, bg=PANEL)
+            area.pack(fill="both", expand=True, pady=8)
+            body = tk.Text(area, width=60, height=14, wrap="char", bg=TILE, fg=INK, padx=8, pady=8)
+            scroll = ttk.Scrollbar(area, command=body.yview)
+            scroll.pack(side="right", fill="y")
+            body.configure(yscrollcommand=scroll.set)
+            body.pack(side="left", fill="both", expand=True)
+            if "steps" in preview:
+                for i, row in enumerate(preview["steps"], 1):
+                    condition = "" if row["when"] == "always" else f' if {row["when"]} {row["match"]}'
+                    body.insert("end", f'{i}. {row["action"]}  {row["value"]}{condition}\n')
+                if preview["delay"]:
+                    body.insert("end", f'\nDelay in seconds: {preview["delay"]}')
+                if preview["trigger"]:
+                    body.insert("end", f'\nTrigger: {preview["trigger"]}')
+                if preview["private_session"]:
+                    body.insert("end", "\nReuse private session " + preview["private_session"][:8])
+            else:
+                body.insert("1.0", json.dumps(preview, ensure_ascii=False, indent=2))
+            body.configure(state="disabled")
+
+        def resolve(choice):
+            if not future.done():
+                future.set_result(choice)
+
+        button(dialog, "Deny", lambda: resolve(False)).pack(side="left")
+        button(dialog, "Allow once", lambda: resolve(True), "Mint.TButton").pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW", lambda: resolve(False))
+        dialog.bind("<Escape>", lambda _: resolve(False))
+        dialog.lift()
+        try:
+            return await future
+        finally:
+            if dialog.winfo_exists():
+                dialog.destroy()
 
     def show_policy(self, enabled):
         self.access_tab.configure(style="TButton" if enabled else "Mint.TButton")
@@ -624,6 +712,8 @@ class Dashboard:
     def update(self):
         host = self.host
         self.show_sessions()
+        if not host.skill.owner and self.mcp["text"] != "MCP":
+            self.mcp.configure(text="MCP")
         rows = [(key, name, key in host.sessions.values()) for key, name in host.devices.items()]
         if self.rows != rows:
             selected = self.selected()

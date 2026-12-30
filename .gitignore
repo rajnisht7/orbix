@@ -19,3 +19,5 @@ local.properties
 .idea/
 .vscode/
 .DS_Store
+
+.venv-mcp/

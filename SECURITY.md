@@ -55,3 +55,9 @@ Use GitHub private vulnerability reporting under the repository's Security tab w
 Saved routines contain the name, schedule, actions and targets in the Linux configuration directory. They can run with the phone disconnected. Disable Agent to block runs. Review desktop entry actions before confirming. The installed application defines what each action does.
 
 Android only needs permission to post its own alerts. Orbix has no phone notification listener. Only replies and selected actions return to Linux. Laptop forwarding includes all eligible new Plasma alerts. Filters for secret messages and likely codes are incomplete. Treat both screens, notification history and any enabled screenshot sharing as potential disclosures. Stop sharing before sensitive work. The bridge uses the paired TLS channel and keeps message content in memory. It does not send a notification feed to the agent. Replies are manual and may reach a real conversation. The optional widget runs inside Plasma and uses the desktop user's session bus.
+
+## Local MCP access
+
+MCP is off at startup. The dedicated desktop endpoint binds to IPv4 loopback only while enabled. The stdio process checks the certificate fingerprint before sending the random session credential. The private session file is separate from phone credentials. A new session requires fresh discovery. Never share the session file or run adapters from untrusted checkouts.
+
+Enabling access trusts processes running as the desktop user. It does not sandbox an assistant with shell or filesystem access. Routine names, desktop readings, target-specific observations and approved results may go to a remote model. Review the profile and every action. Image requests need separate approval. Screen content can contain hostile instructions or private information. Stop MCP to revoke the session. See [scope and retention](docs/AGENT_SKILL.md).
