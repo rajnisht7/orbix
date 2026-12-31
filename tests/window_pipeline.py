@@ -22,6 +22,7 @@ async def run(profile, width, height):
 
     pattern = ["pattern=smpte75", "horizontal-speed=3"] if "--bars" in sys.argv else ["pattern=ball"]
 
+    ratio = ",pixel-aspect-ratio=1/2147483647" if "--overflow" in sys.argv else ""
     attempts = 0
     gpu = "--gl" in sys.argv
     fallback = "--compat" in sys.argv and not gpu
@@ -34,7 +35,7 @@ async def run(profile, width, height):
             # Feed actual GL memory to every attempt. Only the GL path can download it.
             offset = 6 if args[5] == "use-bufferpool=false" else 5
             return await launch(*args[:2], "videotestsrc", "is-live=true", *pattern, "!",
-                                f"video/x-raw,format=RGBA,width={width},height={height},framerate=60/1",
+                                f"video/x-raw,format=RGBA,width={width},height={height},framerate=60/1{ratio}",
                                 "!", "glupload", "!", "video/x-raw(memory:GLMemory),format=RGBA",
                                 "!", "identity", *args[offset:], **options)
         if fallback and attempts == 1:
@@ -44,7 +45,7 @@ async def run(profile, width, height):
         if fallback:
             assert args[5] == "use-bufferpool=false"
         return await launch(*args[:2], "videotestsrc", "is-live=true", *pattern, "!",
-                            f"video/x-raw,format=BGRx,width={width},height={height},framerate=60/1", "!", "identity",
+                            f"video/x-raw,format=BGRx,width={width},height={height},framerate=60/1{ratio}", "!", "identity",
                             *args[6 if fallback else 5:], **options)
 
     async def request(interface, member, args, options):
@@ -77,6 +78,7 @@ async def run(profile, width, height):
                 stamps.append(time.monotonic())
                 img = Image.open(io.BytesIO(frame))
                 img.verify()
+                assert abs(img.width * height - img.height * width) <= 2 * max(width, height), img.size
                 assert max(img.size) <= PROFILES[profile][0]
                 if i == 0:
                     print(profile, (width, height), "to", img.size, flush=True)

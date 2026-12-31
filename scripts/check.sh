@@ -6,6 +6,7 @@ python3 -m unittest discover -s tests
 python3 tests/automation_matrix.py
 python3 tests/live_matrix.py
 python3 tests/window_recovery.py
+python3 tests/window_scaling.py
 dbus-run-session -- python3 tests/notification_bus.py
 node tests/plasma_reply.mjs
 node tests/kwin_audio.mjs

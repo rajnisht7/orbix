@@ -101,7 +101,7 @@ If the first video pipeline fails, Orbix tries a compatibility pipeline for the 
 
 For the EGL path, install `gst-plugins-base-libs` on Arch or `gstreamer1.0-gl` on Debian and Ubuntu. Check `gst-inspect-1.0 glupload`, `gst-inspect-1.0 glcolorconvert` and `gst-inspect-1.0 gldownload`. Importing GPU buffers depends on the graphics driver and the formats supported by the compositor.
 
-For startup errors, quit Orbix on Linux including its background process, then run `ORBIX_WINDOW_DEBUG=1 orbix` in a terminal. From a source checkout use `ORBIX_WINDOW_DEBUG=1 bash start.sh`. Select the window again. GStreamer diagnostics stay on Linux and may include local paths. Remove private details before sharing logs.
+Orbix normalizes the window's pixel aspect ratio before scaling. No terminal setup is needed to start capture. If sharing fails, open **Live Window details** in the Linux sidebar. Review the latest error and use **Copy details** if needed. The report can include local paths. Clipboard sync may share copied text. Starting another approved Live Window session clears the previous report.
 
 ## Agent Companion
 

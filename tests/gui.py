@@ -202,6 +202,19 @@ async def dashboard(folder):
     ui.access_tab.invoke()
     window.update()
     assert not ui.live.winfo_children()
+    host.mirror.window_error = "Test failure\nDirect: integer overflow"
+    ui.update()
+    next(w for w in children(ui.live) if w.cget("text") == "Live Window details").invoke()
+    window.update()
+    assert ui.report.winfo_ismapped()
+    report_buttons = {w.cget("text"): w for w in children(ui.report) if isinstance(w, ttk.Button)}
+    report_buttons["Copy details"].invoke()
+    assert window.clipboard_get() == host.mirror.window_error
+    report_buttons["Close"].invoke()
+    assert ui.report is None
+    host.mirror.window_error = None
+    ui.update()
+    assert not ui.live.winfo_children()
     for switch in ui.switches:
         switch.event_generate("<Button-1>", x=5, y=5)
     assert all("abcdef" in group for group in (host.apps, host.sharing, host.network, host.agents, host.power))

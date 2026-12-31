@@ -51,14 +51,16 @@ WINDOW_FIRST_FRAME = 5
 WINDOW_ERRORS = {
     "missing": "Live Window needs GStreamer pipewiresrc and jpegenc. Check gst-plugin-pipewire and gst-plugins-good.",
     "permission": "PipeWire denied window access. Check the desktop portal and share again.",
-    "format": "Window format unsupported. Run ORBIX_WINDOW_DEBUG=1 orbix on Linux for capture details.",
+    "format": "Unsupported window format. Open Live Window details in Orbix on Linux.",
+    "scale": "Window scaling failed. Open Live Window details in Orbix on Linux.",
+    "caps": "Missing capssetter. Install gst-plugins-good (Arch) or gstreamer1.0-plugins-good (Debian).",
     "gl_missing": "Missing GStreamer OpenGL. Install gst-plugins-base-libs (Arch) or gstreamer1.0-gl (Debian).",
     "gl_context": "Cannot open EGL for window capture. Check Linux graphics drivers and session access.",
     "timeout": "No frame from PipeWire. Keep the window visible and check the desktop portal.",
     "large": "Window frame exceeds 2 MiB. Choose Light or resize the window.",
     "invalid": "GStreamer returned an invalid JPEG frame. Check the JPEG plugin.",
     "node": "PipeWire lost the selected window. Reopen it and select it again.",
-    "exit": "Window capture exited. Restart Orbix on Linux with ORBIX_WINDOW_DEBUG=1 for details.",
+    "exit": "Window capture exited. Open Live Window details in Orbix on Linux.",
 }
 
 
@@ -67,6 +69,8 @@ def window_failure(diagnostic):
     for code, matches in (
         ("missing", (b'no element "pipewiresrc"', b'no element "jpegenc"')),
         ("permission", (b"permission denied", b"access denied", b"not permitted")),
+        ("caps", (b'no element "capssetter"',)),
+        ("scale", (b"output scaled size - integer overflow",)),
         ("gl_missing", (b'no element "glupload"', b'no element "glcolorconvert"', b'no element "gldownload"')),
         ("gl_context", (b"egl_not_initialized", b"failed to initialize egl", b"failed to create context",
                         b"cannot create egl", b"failed to create gl context", b"could not initialize window")),
@@ -76,6 +80,10 @@ def window_failure(diagnostic):
         if any(word in detail for word in matches):
             return code
     return "exit"
+
+
+# Desktop pixels are square. Correct the metadata before the scaler computes a size.
+SQUARE_PIXELS = ("!", "capssetter", "caps=video/x-raw,pixel-aspect-ratio=(fraction)1/1")
 
 
 def compatibility_filters(info, profile, large):
@@ -91,7 +99,7 @@ def compatibility_filters(info, profile, large):
         width = height = f"[2,{limit}]"
     return ["use-bufferpool=false", "!", "video/x-raw", "!", "queue", "leaky=downstream",
             "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
-            "!", "videoconvert", "!", "videoscale", "add-borders=true",
+            *SQUARE_PIXELS, "!", "videoconvert", "!", "videoscale", "add-borders=true",
             "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
             "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
@@ -102,7 +110,7 @@ def gl_filters(profile):
     return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
             "!", "glupload", "!", "glcolorconvert", "!", "video/x-raw(memory:GLMemory),format=RGBA",
             "!", "gldownload", "!", "video/x-raw,format=RGBA",
-            "!", "videoconvertscale", "n-threads=2", "add-borders=true",
+            *SQUARE_PIXELS, "!", "videoconvertscale", "n-threads=2", "add-borders=true",
             "!", f"video/x-raw,format=I420,width=[2,{limit}],height=[2,{limit}],pixel-aspect-ratio=1/1",
             "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
@@ -116,7 +124,7 @@ def window_stream(streams, quality):
         raise RuntimeError("The portal did not confirm a window. No screen shared.")
     # Negotiate fresh caps when the window is resized.
     limit, _, _, jpeg = PROFILES[quality]
-    filters = video_filters(f"[2,{limit}]", f"[2,{limit}]", jpeg, borders=True)
+    filters = video_filters(f"[2,{limit}]", f"[2,{limit}]", jpeg, borders=True, window=True)
     return node, filters
 
 
@@ -134,9 +142,10 @@ def virtual_stream(streams):
     return node, size
 
 
-def video_filters(width, height, quality, borders=False):
+def video_filters(width, height, quality, borders=False, window=False):
+    normalize = ("!", "video/x-raw", *SQUARE_PIXELS) if window else ()
     return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
-            "!", "videoconvertscale", "n-threads=2", "add-borders=true" if borders else "add-borders=false",
+            *normalize, "!", "videoconvertscale", "n-threads=2", "add-borders=true" if borders else "add-borders=false",
             "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
             "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
@@ -145,6 +154,7 @@ class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
         self.window_quality = self.failure = self.errors = None
+        self.window_log = []
         self.diagnostic = b""
         self.independent = False
         self.restore_path = None
@@ -374,9 +384,15 @@ class Portal:
                 return
             if os.getenv("ORBIX_WINDOW_DEBUG") == "1" and sys.stderr:
                 print(f"Live Window ({mode}): {self.failure}", file=sys.stderr)
-            if self.failure in ("missing", "permission"):
+            self.window_log.append(self.capture_details(mode))
+            if self.failure in ("missing", "permission", "caps"):
                 break
         raise RuntimeError(WINDOW_ERRORS[self.failure])
+
+    def capture_details(self, mode):
+        text = self.diagnostic[-2048:].decode(errors="replace")
+        text = "".join(c for c in text if c.isprintable() or c == "\n").strip()
+        return f"{mode} ({self.failure})\n{text}".strip()
 
     async def read_errors(self):
         while chunk := await self.process.stderr.read(4096):
@@ -429,6 +445,7 @@ class Portal:
         if self.window_quality:
             self.check_session()
             if self.failure:
+                self.window_log.append(self.capture_details("stream"))
                 raise RuntimeError(WINDOW_ERRORS[self.failure])
             return
         if self.closed or not self.bus.connected:

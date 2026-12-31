@@ -393,6 +393,7 @@ class Dashboard:
         self.live = tk.Frame(sidebar, bg=PANEL)
         self.live.pack(side="bottom", fill="x", padx=14)
         self.current_sessions = None
+        self.report = self.last_error = None
         style = ttk.Style(root)
         style.configure("Stop.TButton", font=(FONT, 9, "bold"), padding=(6, 5),
                         background=TILE, foreground="#ffacae", width=5)
@@ -632,6 +633,46 @@ class Dashboard:
             messagebox.showerror("Approvals", "Could not save permissions. No changes made.", parent=self.root)
         self.update()
 
+    def window_details(self):
+        report = self.host.mirror.window_error
+        if not report:
+            return
+        if self.report:
+            self.report.destroy()
+        self.report = panel = tk.Frame(self.main, bg=BG)
+        panel.place(relwidth=1, relheight=1)
+        header = tk.Frame(panel, bg=BG)
+        header.pack(fill="x", pady=(0, 18))
+        button(header, "Close", self.hide_report, "Quiet.TButton").pack(side="right")
+        label(header, "Live Window", 18, bold=True).pack(side="left")
+        label(panel, "Last capture error", 11, MINT, True).pack(fill="x", pady=(0, 8))
+        label(panel, "Review local paths before sharing. Copying may sync your clipboard.",
+              10, MUTED, wraplength=380, justify="left").pack(fill="x", pady=(0, 12))
+
+        def copy():
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(report)
+                copy_button.configure(text="Copied")
+            except tk.TclError:
+                copy_button.configure(text="Copy failed")
+
+        copy_button = button(panel, "Copy details", copy, "Mint.TButton")
+        copy_button.pack(side="bottom", anchor="e", pady=12)
+        view = tk.Text(panel, wrap="word", bg=PANEL, fg=INK, padx=14, pady=14, bd=0,
+                       highlightthickness=0, font=(FONT, 10), exportselection=False)
+        scroll = ttk.Scrollbar(panel, command=view.yview)
+        scroll.pack(side="right", fill="y")
+        view.configure(yscrollcommand=scroll.set)
+        view.pack(fill="both", expand=True)
+        view.insert("1.0", report)
+        view.configure(state="disabled")
+
+    def hide_report(self):
+        if self.report:
+            self.report.destroy()
+            self.report = None
+
     def show_sessions(self):
         host = self.host
         sessions = []
@@ -644,11 +685,16 @@ class Dashboard:
             if mirror.computer:
                 mode = "Computer"
             sessions.append(("mirror", mirror.owner, mirror.task, mode))
-        if sessions == self.current_sessions:
+        if sessions == self.current_sessions and mirror.window_error == self.last_error:
             return
         self.current_sessions = sessions
+        if self.last_error != mirror.window_error:
+            self.hide_report()
+            self.last_error = mirror.window_error
         for widget in self.live.winfo_children():
             widget.destroy()
+        if self.last_error:
+            button(self.live, "Live Window details", self.window_details).pack(fill="x", pady=4)
         for kind, key, task, mode in sessions:
             row = tk.Frame(self.live, bg=PANEL)
             row.pack(fill="x", pady=3)
@@ -752,6 +798,7 @@ class Dashboard:
             self.viewer = ClipboardWindow(self.root, self.host, key)
 
     def invite(self):
+        self.hide_report()
         if self.pair:
             self.pair.lift()
             return

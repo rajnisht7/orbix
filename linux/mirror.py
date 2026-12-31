@@ -313,6 +313,7 @@ class Mirror:
     def __init__(self):
         self.audio_output = None
         self.window = False
+        self.window_error = None
         self.owner = self.control = None
         self.task = self.main = self.approve = self.dismiss = None
         self.stopping = self.computer = self.extended = False
@@ -376,6 +377,7 @@ class Mirror:
                 from portal import Portal as WindowPortal
                 if await asyncio.wait_for(self.approve(host.devices[digest], ip, "window"), 45) is not True:
                     raise RuntimeError("Window sharing declined")
+                self.window_error = None
                 source = WindowPortal(False)
                 source.window_quality = window
                 mode = False
@@ -470,6 +472,8 @@ class Mirror:
             pass
         except Exception as exc:
             reason = str(exc) if isinstance(exc, RuntimeError) else "Sharing failed. Check display permissions and dependencies."
+            if self.window and source is not None:
+                self.window_error = "\n\n".join([reason, *source.window_log])
             await send(writer, {"error": reason[:120]})
         finally:
             self.stopping = True

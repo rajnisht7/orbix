@@ -27,6 +27,19 @@ async def windows(host, connect, token):
     writer.close()
     await wait(lambda: not host.mirror.task)
     host.mirror.approve.return_value = True
+    async def broken(source):
+        source.failure = "scale"
+        source.diagnostic = b"local path /home/test/window\x00"
+        source.window_log.append(source.capture_details("direct"))
+        raise RuntimeError("Window scaling failed")
+
+    with patch.object(Portal, "start", broken):
+        reader, writer = await connect(token, "window", "smooth")
+        assert await read(reader) == {"error": "Window scaling failed"}
+        writer.close()
+        await wait(lambda: not host.mirror.task)
+        assert host.mirror.window_error == "Window scaling failed\n\ndirect (scale)\nlocal path /home/test/window"
+
     frames = asyncio.Queue(1)
 
     async def start(source):
@@ -38,6 +51,7 @@ async def windows(host, connect, token):
         for profile, (limit, _, _, quality) in PROFILES.items():
             reader, writer = await connect(token, "window", profile)
             assert await read(reader) == dict(control=False, live=True, window=profile)
+            assert host.mirror.window_error is None
             for n in range(1, 685):
                 info = dict(source_type=Variant("u", 2))
                 node, args = window_stream([(n, info)], profile)
