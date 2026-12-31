@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Orbix · Live Window</title>
+<style>
+body {background:#10161c;color:#f2f6fa;font:17px system-ui;max-width:30rem;margin:16vh auto;padding:2rem}
+strong {color:#74e0c8} button {font:inherit;background:#74e0c8;color:#0d1816;border:0;border-radius:1rem;padding:.8rem 1.5rem}
+p {color:#c4cdd4;line-height:1.5}
+</style>
+<strong>Orbix · Live Window</strong>
+<h1></h1>
+<p>Only the selected source goes to your connected phone. Leave this page open while sharing. Audio is off.</p>
+<button disabled>Choose source</button>
+<script>
+const kind = "@kind@";
+const heading = document.querySelector("h1");
+const button = document.querySelector("button");
+const key = location.hash.slice(1);
+history.replaceState(null, "", "/");
+const socket = new WebSocket("ws://" + location.host + "/frame/" + key);
+const name = kind === "browser" ? "browser tab" : "window";
+let track, resume, stopped = false;
+function stop(message = "Sharing ended") {
+    if (track) track.stop();
+    if (stopped) return;
+    stopped = true;
+    if (resume) resume();
+    socket.close();
+    heading.textContent = message;
+    button.hidden = true;
+}
+socket.onclose = () => stop();
+socket.onmessage = () => { if (resume) resume(); };
+window.addEventListener("pagehide", () => stop());
+socket.onopen = () => {
+    heading.textContent = "Choose one " + name;
+    button.disabled = false;
+};
+button.onclick = async () => {
+    button.disabled = true;
+    try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+            video: {displaySurface: kind, frameRate: {ideal:60, max:60}},
+            audio:false, monitorTypeSurfaces:"exclude", surfaceSwitching:"exclude", selfBrowserSurface:"exclude"
+        });
+        track = stream.getVideoTracks()[0];
+        const matches = () => track.getSettings().displaySurface === kind;
+        if (stopped || !matches()) return stop("Select one " + name + " next time");
+        track.onended = () => stop();
+        button.textContent = "Stop sharing";
+        button.onclick = () => stop();
+        button.disabled = false;
+        heading.textContent = "Sharing one " + name;
+        const reader = new MediaStreamTrackProcessor({track, maxBufferSize:1}).readable.getReader();
+        const canvas = new OffscreenCanvas(1, 1);
+        const ctx = canvas.getContext("2d", {alpha:false});
+        while (!stopped) {
+            const {value: frame, done} = await reader.read();
+            if (done) break;
+            try {
+                if (!matches()) return stop("Source changed");
+                if (stopped) break;
+                const scale = Math.min(1, 1280 / Math.max(frame.displayWidth, frame.displayHeight));
+                const w = Math.max(1, Math.round(frame.displayWidth * scale));
+                const h = Math.max(1, Math.round(frame.displayHeight * scale));
+                if (canvas.width !== w || canvas.height !== h) {
+                    canvas.width = w;
+                    canvas.height = h;
+                }
+                ctx.drawImage(frame, 0, 0, w, h);
+            } finally {
+                frame.close();
+            }
+            const jpeg = await canvas.convertToBlob({type:"image/jpeg", quality:0.72});
+            if (stopped || !matches()) break;
+            const ack = new Promise(done => resume = done);
+            socket.send(jpeg);
+            await ack;
+            resume = null;
+        }
+        stop();
+    } catch (error) {
+        stop("Sharing cancelled or unsupported. Try Chrome or Brave.");
+    }
+};
+</script>

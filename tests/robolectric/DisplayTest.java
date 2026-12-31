@@ -30,13 +30,13 @@ public class DisplayTest {
         Streams streams = new Streams(app, mode -> fail());
         streams.liveWindow = choices::add;
         streams.connected("deskpilot1|127.0.0.1|1|" + "a".repeat(64) + "|" + "x".repeat(43));
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 5; i++) {
             streams.launcher.performClick();
             find(ShadowAlertDialog.getLatestAlertDialog(), "Live Window").performClick();
             AlertDialog picker = ShadowAlertDialog.getLatestAlertDialog();
             picker.getListView().performItemClick(null, i, i);
         }
-        assertEquals(java.util.List.of("smooth", "sharp", "light"), choices);
+        assertEquals(java.util.List.of("smooth", "sharp", "light", "browser", "window"), choices);
     }
 
     @Test public void companionSession() throws Exception {

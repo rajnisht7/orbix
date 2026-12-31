@@ -12,7 +12,7 @@ desktop-file-validate packaging/orbix.desktop
 install -Dm755 packaging/orbix "$root/usr/bin/orbix"
 install -Dm644 packaging/orbix.desktop "$root/usr/share/applications/orbix.desktop"
 install -Dm644 packaging/orbix.svg "$root/usr/share/icons/hicolor/scalable/apps/orbix.svg"
-install -Dm644 -t "$root/usr/share/orbix" linux/*.py linux/kwin.js
+install -Dm644 -t "$root/usr/share/orbix" linux/*.py linux/kwin.js linux/window_surface.html
 cp -R packaging/org.orbix.replies "$root/usr/share/orbix/"
 install -Dm644 -t "$root/usr/share/doc/orbix" docs/GUIDE.md SECURITY.md
 install -Dm644 LICENSE "$root/usr/share/doc/orbix/copyright"
@@ -24,7 +24,7 @@ Section: net
 Priority: optional
 Architecture: all
 Maintainer: Orbix maintainers <${GITHUB_REPOSITORY_OWNER:-rajnisht7}@users.noreply.github.com>
-Depends: python3 (>= 3.11), python3-tk, python3-pil.imagetk, python3-cryptography, python3-evdev, python3-dbus-next, python3-psutil, python3-qrcode
+Depends: python3 (>= 3.11), python3-tk, python3-pil.imagetk, python3-cryptography, python3-evdev, python3-dbus-next, python3-psutil, python3-qrcode, python3-aiohttp
 Recommends: libei1, wireplumber, brightnessctl, wl-clipboard, xclip, libglib2.0-bin, wmctrl, x11-utils, xdg-utils, acl, libxtst6, xdg-desktop-portal, gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-gl, gstreamer1.0-plugins-base, gstreamer1.0-pipewire
 Suggests: network-manager, bluez, pulseaudio-utils, ffmpeg, v4l2loopback-dkms, v4l2loopback-utils, pkexec
 Description: Android remote for a Linux desktop
@@ -56,6 +56,7 @@ depend = python-evdev
 depend = python-dbus-next
 depend = python-psutil
 depend = python-qrcode
+depend = python-aiohttp
 optdepend = wireplumber: volume controls
 optdepend = wl-clipboard: Wayland clipboard
 optdepend = xclip: X11 clipboard
@@ -90,7 +91,7 @@ for pkg in deb arch; do
     python3 -B "$work/$pkg/usr/share/orbix/orbix.py" --help >/dev/null
 done
 folder=orbix-$version
-install -Dm644 -t "$work/$folder/linux" linux/*.py linux/kwin.js
+install -Dm644 -t "$work/$folder/linux" linux/*.py linux/kwin.js linux/window_surface.html
 cp -R packaging/org.orbix.replies "$work/$folder/"
 install -Dm644 -t "$work/$folder" requirements.txt SECURITY.md LICENSE
 install -Dm644 docs/GUIDE.md "$work/$folder/README.md"

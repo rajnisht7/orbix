@@ -69,7 +69,7 @@ async def send(writer, msg):
     await writer.drain()
 
 
-REQUESTS = frozenset(TITLES) | {"mirror", "refresh"}
+REQUESTS = frozenset(TITLES) | {"mirror", "window", "refresh"}
 
 
 class Host:
@@ -145,7 +145,8 @@ class Host:
         for kind in old - items:
             if self.mirror.owner == key and (
                     (kind == "computer" and self.mirror.computer)
-                    or (kind in ("mirror", "control", "restore") and not self.mirror.computer)):
+                    or (kind == "window" and self.mirror.window)
+                    or (kind in ("mirror", "control", "restore") and not self.mirror.computer and not self.mirror.window)):
                 self.mirror.stop()
             elif self.streams.owners.get(kind) == key:
                 self.streams.stop(kind=kind)
@@ -347,9 +348,16 @@ class Host:
                                         grants=grants, profile=profile, touch=hello.get("touch", False),
                                         independent=hello.get("independent", False))
                 return
+            if hello.get("channel") == "surface":
+                if hello.get("surface") not in ("window", "browser") or hello.get("profile") != "smooth":
+                    await send(writer, {"error": "Invalid browser capture request"})
+                    return
+                await self.mirror.serve(self, digest, reader, writer, read, send,
+                                        live=True, grants=grants, window="smooth", surface=hello["surface"])
+                return
             if hello.get("channel") == "window":
                 await self.mirror.serve(self, digest, reader, writer, read, send,
-                                        live=True, window=hello.get("profile") or "")
+                                        live=True, grants=grants, window=hello.get("profile") or "")
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,

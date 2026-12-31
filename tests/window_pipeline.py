@@ -33,7 +33,7 @@ async def run(profile, width, height):
         assert args[2] == "pipewiresrc" and args[4] == "path=51"
         if gpu:
             # Feed actual GL memory to every attempt. Only the GL path can download it.
-            offset = 6 if args[5] == "use-bufferpool=false" else 5
+            offset = args.index("!")
             return await launch(*args[:2], "videotestsrc", "is-live=true", *pattern, "!",
                                 f"video/x-raw,format=RGBA,width={width},height={height},framerate=60/1{ratio}",
                                 "!", "glupload", "!", "video/x-raw(memory:GLMemory),format=RGBA",
@@ -43,10 +43,10 @@ async def run(profile, width, height):
             return await launch(*args[:2], "videotestsrc", "num-buffers=1", "!",
                                 "audio/x-raw", "!", "fakesink", **options)
         if fallback:
-            assert args[5] == "use-bufferpool=false"
+            assert "use-bufferpool=false" in args
         return await launch(*args[:2], "videotestsrc", "is-live=true", *pattern, "!",
                             f"video/x-raw,format=BGRx,width={width},height={height},framerate=60/1{ratio}", "!", "identity",
-                            *args[6 if fallback else 5:], **options)
+                            *args[args.index("!"):], **options)
 
     async def request(interface, member, args, options):
         assert interface == CAST

@@ -338,6 +338,16 @@ public class OrbixScreenTest {
             assertFalse((Boolean) field(live, "control"));
             assertEquals(360, window.getDrawable().getIntrinsicHeight());
             live.close();
+            for (String surface : new String[]{"browser", "window"}) {
+                Thread.sleep(250);
+                MirrorView viewer = new MirrorView(activity, address, null, null);
+                viewer.showWindow(surface);
+                android.widget.ImageView target = (android.widget.ImageView) field(viewer, "image");
+                until("Pinned " + surface, () -> target.getDrawable() != null);
+                assertFalse((Boolean) field(viewer, "control"));
+                assertEquals(surface.equals("browser") ? 224 : 320, target.getDrawable().getIntrinsicWidth());
+                viewer.close();
+            }
             ((Button) field(activity, "clipButton")).performClick();
             TextView preview = (TextView) field(clips, "remoteText");
             until("Remote preview", () -> preview.getText().toString().contains("Laptop 1"));

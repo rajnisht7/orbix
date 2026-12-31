@@ -46,6 +46,9 @@ def encoding(size, profile):
     return w, h, rate, quality
 
 
+WINDOW_POLICY = ("stream-properties=props,node.dont-reconnect=(boolean)true,"
+                 "node.dont-move=(boolean)true,node.dont-fallback=(boolean)true,"
+                 "node.follow-default-target=(boolean)false")
 WINDOW_RETRY_DELAY = .18
 WINDOW_FIRST_FRAME = 5
 WINDOW_ERRORS = {
@@ -86,6 +89,10 @@ def window_failure(diagnostic):
 SQUARE_PIXELS = ("!", "capssetter", "caps=video/x-raw,pixel-aspect-ratio=(fraction)1/1")
 
 
+# Scale and encode on separate threads without building a backlog.
+LATEST = ("!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0")
+
+
 def compatibility_filters(info, profile, large):
     # Some sources cannot negotiate a pooled buffer with the combined scaler.
     if large:
@@ -97,22 +104,21 @@ def compatibility_filters(info, profile, large):
     else:
         limit, _, _, quality = PROFILES[profile]
         width = height = f"[2,{limit}]"
-    return ["use-bufferpool=false", "!", "video/x-raw", "!", "queue", "leaky=downstream",
-            "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
+    return ["use-bufferpool=false", "!", "video/x-raw", *LATEST,
             *SQUARE_PIXELS, "!", "videoconvert", "!", "videoscale", "add-borders=true",
             "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
-            "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
+            *LATEST, "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
 
 def gl_filters(profile):
     # Let glupload negotiate DMA-BUF modifiers with EGL before requesting CPU pixels.
     limit, _, _, quality = PROFILES[profile]
-    return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
+    return [*LATEST,
             "!", "glupload", "!", "glcolorconvert", "!", "video/x-raw(memory:GLMemory),format=RGBA",
             "!", "gldownload", "!", "video/x-raw,format=RGBA",
             *SQUARE_PIXELS, "!", "videoconvertscale", "n-threads=2", "add-borders=true",
             "!", f"video/x-raw,format=I420,width=[2,{limit}],height=[2,{limit}],pixel-aspect-ratio=1/1",
-            "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
+            *LATEST, "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
 
 def window_stream(streams, quality):
@@ -120,6 +126,7 @@ def window_stream(streams, quality):
         raise RuntimeError("Pick exactly one window")
     node, info = streams[0]
     if (type(node) is not int or not 0 < node < 0xffffffff
+            or not isinstance(info, dict) or "mapping_id" in info
             or getattr(info.get("source_type"), "value", None) != WINDOW):
         raise RuntimeError("The portal did not confirm a window. No screen shared.")
     # Negotiate fresh caps when the window is resized.
@@ -144,10 +151,11 @@ def virtual_stream(streams):
 
 def video_filters(width, height, quality, borders=False, window=False):
     normalize = ("!", "video/x-raw", *SQUARE_PIXELS) if window else ()
-    return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
+    encoder_queue = LATEST if window else ()
+    return [*LATEST,
             *normalize, "!", "videoconvertscale", "n-threads=2", "add-borders=true" if borders else "add-borders=false",
             "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
-            "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
+            *encoder_queue, "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
 
 class Portal:
@@ -368,7 +376,7 @@ class Portal:
             try:
                 self.check_session()
                 self.process = await asyncio.create_subprocess_exec(
-                    "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", target, *filters,
+                    "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", target, WINDOW_POLICY, *filters,
                     pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                     env=env, limit=2**21)
             finally:

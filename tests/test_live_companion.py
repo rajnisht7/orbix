@@ -14,7 +14,8 @@ from portal import Portal, window_stream
 class Window(unittest.IsolatedAsyncioTestCase):
     def test_reject_mixed_selection(self):
         window = (35, {"source_type": Variant("u", 2)})
-        for rows in ([], [window, window], [window, (1, {})], [(0, window[1])],
+        for rows in ([], [(35, None)], [(35, {**window[1], "mapping_id": Variant("s", "HDMI-1")})],
+                     [window, window], [window, (1, {})], [(0, window[1])],
                      [(True, window[1])], [(-1, window[1])], [(0xffffffff, window[1])]):
             with self.assertRaises(RuntimeError):
                 window_stream(rows, "light")

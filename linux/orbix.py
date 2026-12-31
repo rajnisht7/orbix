@@ -436,10 +436,11 @@ class Dashboard:
                 ("listen", "Laptop audio"),
                 ("mic", "Phone microphone"),
                 ("camera", "Phone webcam"),
+                ("window", "Live Window · View only"),
                 ("mirror", "Mirror and second monitor"),
                 ("restore", "Remember Wayland sharing permission"),
                 ("control", "Allow mirror and display input")]:
-            row = tk.Frame(self.policy, bg=PANEL, padx=14, pady=4)
+            row = tk.Frame(self.policy, bg=PANEL, padx=14, pady=2)
             row.pack(fill="x", pady=(0, 3))
             switch = Switch(row, lambda k=key: self.change_rule(k))
             switch.pack(side="right")
@@ -984,7 +985,7 @@ async def run_desktop(ip, port, background, folder, instance):
         options.pack(fill="x")
         remember = tk.BooleanVar(box, False)
         if computer == "window":
-            label(box, "View only. Choose the window in the desktop picker.", 10, INK).pack(pady=8)
+            label(box, "View only. Choose a window or tab on this laptop.", 10, INK).pack(pady=8)
             controls.set(True)
         elif extended:
             label(box, "Drag windows onto the new display. Close the viewer to remove it.", 10, INK).pack(pady=8)
@@ -1005,8 +1006,10 @@ async def run_desktop(ip, port, background, folder, instance):
             if not answer.done():
                 answer.set_result(mode)
 
-        if computer and not extended and computer != "window":
-            tk.Checkbutton(box, text="Always allow this phone for desktop and private page control",
+        if computer and not extended:
+            prompt = ("Always allow Live Window for this phone" if computer == "window"
+                      else "Always allow this phone for desktop and private page control")
+            tk.Checkbutton(box, text=prompt,
                            variable=remember, bg=PANEL, fg=INK, activebackground=PANEL,
                            activeforeground=INK, selectcolor=BG).pack(before=options, pady=6)
         button(options, "Deny", lambda: decide(None)).pack(side="left")

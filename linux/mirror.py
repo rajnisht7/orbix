@@ -212,8 +212,13 @@ class Live:
     async def packet(self, kind, data):
         if not 0 < len(data) <= 2**21:
             raise ValueError("Invalid packet")
-        self.writer.write(json.dumps({kind: len(data)}).encode() + b"\n")
-        self.writer.write(data)
+        header = json.dumps({kind: len(data)}).encode() + b"\n"
+        if getattr(self.source, "window_quality", None):
+            # Avoid a tiny TLS record and a second write for every frame.
+            self.writer.write(header + data)
+        else:
+            self.writer.write(header)
+            self.writer.write(data)
         await asyncio.wait_for(self.writer.drain(), 5)
 
     async def video(self):
@@ -323,11 +328,13 @@ class Mirror:
             self.stopping = True
             self.task.cancel()
 
-    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False, grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False, independent=False, window=None):
+    async def serve(self, host, digest, reader, writer, read, send, live=False, context=False,
+                    grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False,
+                    independent=False, window=None, surface=None):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
-        saved = ("computer" if computer else "mirror") in grants
+        saved = ("computer" if computer else "window" if window is not None else "mirror") in grants
         if main is None or digest not in host.devices or (not self.approve and not saved) or self.task:
             await send(writer, {"error": "Mirror unavailable or already in use"})
             return
@@ -345,7 +352,7 @@ class Mirror:
         if window is not None:
             from portal import PROFILES
             if (not isinstance(window, str) or window not in PROFILES or not live
-                    or profile or computer or not self.approve):
+                    or profile or computer):
                 await send(writer, {"error": "Invalid window request"})
                 return
         self.window = window is not None
@@ -375,11 +382,22 @@ class Mirror:
                         raise RuntimeError("Computer control declined")
             elif self.window:
                 from portal import Portal as WindowPortal
-                if await asyncio.wait_for(self.approve(host.devices[digest], ip, "window"), 45) is not True:
-                    raise RuntimeError("Window sharing declined")
+                if not saved:
+                    decision = await asyncio.wait_for(self.approve(host.devices[digest], ip, "window"), 45)
+                    if decision == "remember":
+                        if (main.is_closing() or host.sessions.get(main) != digest
+                                or digest not in host.devices or self.stopping):
+                            raise RuntimeError("Window access changed")
+                        host.set_approvals(digest, host.approvals.get(digest, frozenset()) | {"window"})
+                    elif decision is not True:
+                        raise RuntimeError("Window sharing declined")
                 self.window_error = None
-                source = WindowPortal(False)
-                source.window_quality = window
+                if surface:
+                    from window_surface import BrowserSurface
+                    source = BrowserSurface(surface)
+                else:
+                    source = WindowPortal(False)
+                    source.window_quality = window
                 mode = False
             elif "mirror" in grants:
                 mode = "control" in grants and (not self.extended or touch)
@@ -435,6 +453,8 @@ class Mirror:
             reply = {"control": source.control, "live": live}
             if self.window:
                 reply["window"] = window
+                if surface:
+                    reply["surface"] = surface
             if self.extended:
                 if source.control:
                     reply["independent" if independent else "cursor"] = True

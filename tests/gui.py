@@ -48,11 +48,14 @@ def check():
         assert await mode is False
         assert not any(isinstance(w, tk.Toplevel) and w.title() == "Mirror · Orbix" for w in children(root))
         active[0].mirror.dismiss()
-        for scope, save, choice, expected in [(True, False, "Allow", True), ("tab", True, "Allow", "remember"),
+        for scope, save, choice, expected in [("window", True, "Allow", "remember"),
+                                              ("window", True, "Deny", None), (True, False, "Allow", True),
+                                              ("tab", True, "Allow", "remember"),
                                               (True, True, "Deny", None)]:
             decision = asyncio.create_task(active[0].mirror.approve("Phone", "127.0.0.1", scope))
             await asyncio.sleep(.08)
-            dialog = next(w for w in children(root) if isinstance(w, tk.Toplevel) and w.title() == "Mirror · Orbix")
+            dialog = next(w for w in children(root) if isinstance(w, tk.Toplevel) and w.title() ==
+                          ("Live Window · Orbix" if scope == "window" else "Mirror · Orbix"))
             if save:
                 next(w for w in children(dialog) if isinstance(w, tk.Checkbutton)).invoke()
             next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == choice).invoke()
@@ -156,6 +159,11 @@ async def dashboard(folder):
     assert ui.rules["mirror"].state and not ui.rules["control"].state
     assert ui.rules["control"].winfo_ismapped()
     assert ui.rules["restore"].winfo_ismapped()
+    assert ui.rules["window"].state
+    toggle("window")
+    assert "window" not in host.load_approvals()["abcdef"]
+    toggle("window")
+    assert "window" in host.load_approvals()["abcdef"]
     toggle("restore")
     assert "restore" in host.load_approvals()["abcdef"]
     toggle("control")

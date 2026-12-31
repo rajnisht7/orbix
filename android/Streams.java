@@ -64,9 +64,10 @@ final class Streams {
         if (liveWindow != null) body.addView(Ui.button(activity, "Live Window", () -> {
             if (address == null || pending >= 0) return;
             panel.dismiss();
-            new AlertDialog.Builder(activity).setTitle("Share one window")
-                    .setItems(new String[]{"Smooth · 60 fps", "Sharp · 30 fps", "Light · 60 fps"},
-                            (d, i) -> liveWindow.accept(new String[]{"smooth", "sharp", "light"}[i]))
+            new AlertDialog.Builder(activity).setTitle("Live Window")
+                    .setItems(new String[]{"Smooth · 60 fps", "Sharp · 30 fps", "Light · 60 fps",
+                            "Pin one browser tab", "Window via browser picker"},
+                            (d, i) -> liveWindow.accept(new String[]{"smooth", "sharp", "light", "browser", "window"}[i]))
                     .setNegativeButton("Cancel", null).show();
         }), -1, Ui.dp(activity, 52));
         for (int i = 0; i < buttons.length; i++) {

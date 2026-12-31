@@ -93,7 +93,13 @@ Use the [audio dependencies](#audio-and-video) above, with a recent pactl suppor
 
 Update both apps. On Android, open **A/V → Live Window**. Pick Smooth (1280 px, up to 60 fps), Sharp (1920 px, up to 30 fps) or Light (960 px, up to 60 fps). These are long-edge limits. Use Light on a busy network.
 
-Approve the phone on Linux and choose one window in the system picker. This requires the PipeWire and GStreamer dependencies under [Mirror](#mirror) and a ScreenCast portal that reports window sources. Orbix checks the source type and stops if it cannot verify a single window. It never substitutes a desktop capture or reuses a remembered monitor permission. Switching the laptop's active app leaves the stream on the selected window. What happens when you minimize it depends on the compositor.
+On Linux, select your phone and enable **Approvals → Live Window · View only** to skip Orbix's approval prompt. You can also tick **Always allow Live Window for this phone** when approving. Turn it off to stop an auto-approved share. The system or browser still asks you to choose the source each time.
+
+- **Smooth**, **Sharp** and **Light** capture one window through the desktop picker. They need the PipeWire and GStreamer packages under [Mirror](#mirror). Orbix requests a fixed PipeWire target and rejects monitors. Closing the window ends the share. Minimized windows may stop rendering. If your desktop shows a different app, stop sharing and try the browser picker.
+- **Pin one browser tab** keeps a tab on the phone while you use another tab. An ordinary window share follows the contents of that window, including its current tab.
+- **Window via browser picker** uses a browser capture track for one app window. Choose a window, never the whole desktop.
+
+For either browser option, Orbix opens a local page in your default Linux browser. Click **Choose source** within a minute. Select a tab in that browser or a window as requested. Keep the sharing page open. Choose **Stop sharing** there or close the viewer to finish. These modes need a browser with display capture, source identification and MediaStreamTrackProcessor support. Try a recent Chrome or Brave. The picker rejects a different source type. Both modes use the Smooth size limit. No extension is needed.
 
 Pinch to zoom, pan or rotate the viewer. Live Window is view-only and silent. Other Orbix controls retain their own permissions. Use Close on the phone or Stop on Linux. Only one Live Window, Mirror, second monitor or computer-control session can use the viewer at a time.
 
@@ -117,6 +123,8 @@ Companion starts new coding sessions on Linux. It cannot attach to existing term
 Closing the panel or disconnecting the phone leaves the job running. Use **Revoke** on Linux to end access. Disabling Agent, unpairing or quitting the host also ends sessions. Stopping does not undo changes or external effects. Orbix keeps a limited preview in memory. CLI history and project files follow the CLI's own settings.
 
 ### Verification
+
+For the two-window focus test run `PYTHONPATH=linux xvfb-run -a python3 tests/window_focus.py`. With Playwright and its Chromium installed, `PYTHONPATH=linux python3 tests/window_picker.py` exercises the local page with a synthetic media track. The browser chooser and the actual compositor still need a desktop check.
 
 From the source root with Linux dependencies installed, run `PYTHONPATH=linux python3 tests/live_matrix.py` for paired TLS and scripted CLI peers. Run `PYTHONPATH=linux python3 tests/window_pipeline.py` with GStreamer for synthetic capture and pacing. Add `--bars` for moving bars. Use `--gl --bars` on a display with EGL to exercise both CPU failures and the OpenGL fallback. With the Android test dependencies installed, run `ORBIX_TEST_WINDOW_GL=1 bash tests/robolectric/run.sh` for the 2,052-frame TLS receiver test. These tests simulate the portal and use GStreamer GL textures. They cannot verify a physical GPU's DMA-BUF modifiers. Run `PYTHONPATH=linux python3 tests/companion_cli.py` with both CLIs installed for isolated two-turn tests with local provider responses. Android integration tests use `tests/robolectric/run.sh`.
 

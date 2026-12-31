@@ -59,6 +59,9 @@ async def exercise(index, mode, serial, fault, outcome, gpu=False):
         assert args[2:5] == ("pipewiresrc", f"fd={fds[-1]}",
                f"target-object={2**40 + index}" if serial else f"path={index}")
         assert options["pass_fds"] == (fds[-1],)
+        for flag in ("dont-reconnect", "dont-fallback", "dont-move"):
+            assert f"node.{flag}=(boolean)true" in args[5]
+        assert "node.follow-default-target=(boolean)false" in args[5]
         assert "max-size-buffers=1" in args and "leaky=downstream" in args
         process = Process()
         if processes:

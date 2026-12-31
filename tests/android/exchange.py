@@ -4,6 +4,7 @@ import hashlib
 import io
 from PIL import Image
 from portal import Portal, window_stream
+from window_surface import BrowserSurface
 from dbus_next import Variant
 import os
 from pathlib import Path
@@ -52,7 +53,7 @@ async def test(folder, command):
                 if args[:3] != ("gst-launch-1.0", "-q", "pipewiresrc"):
                     return await launch(*args, **kwargs)
                 assert args[4] == "path=51"
-                offset = 6 if args[5] == "use-bufferpool=false" else 5
+                offset = args.index("!")
                 return await launch(*args[:2], "videotestsrc", "is-live=true", "pattern=ball", "!",
                                     "video/x-raw,format=RGBA,width=240,height=360,framerate=60/1",
                                     "!", "glupload", "!", "video/x-raw(memory:GLMemory),format=RGBA",
@@ -67,6 +68,14 @@ async def test(folder, command):
         source.size = (0, 0)
         source.next_frame = lambda: asyncio.sleep(.05, result=frame.getvalue())
 
+    async def browser(source):
+        assert source.kind in ("browser", "window") and not source.control
+        frame = io.BytesIO()
+        width = 224 if source.kind == "browser" else 320
+        Image.new("RGB", (width, 192), "red").save(frame, "JPEG")
+        source.latest = frame.getvalue()
+        source.ready.set()
+
     host.set_apps(key, True)
     host.set_network(key, True)
     host.set_power(key, True)
@@ -76,7 +85,7 @@ async def test(folder, command):
     props = {"Metadata": {"mpris:length": SimpleNamespace(value=10000000)}, "Position": 9900000}
     playing = Player("test", "Playing", "Film", props, ":1.2")
     ended = Player("test", "Paused", "Film", dict(props, Position=10000000), ":1.2")
-    with patch.object(Portal, "start", start), \
+    with patch.object(Portal, "start", start), patch.object(BrowserSurface, "start", browser), \
             patch.object(host.media.mpris, "discover", return_value=[playing]), \
             patch.object(host.media.mpris, "describe", return_value=ended), \
             patch("events.active_window", return_value=("Brave", "test")), \

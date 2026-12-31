@@ -58,7 +58,7 @@ If the pointer or keyboard does nothing, check [virtual input permissions](docs/
 
 | Area | What you can do |
 | --- | --- |
-| [Live Window](docs/GUIDE.md#live-window) | Watch one Linux window on your phone while working in another. Requires a compatible desktop portal. |
+| [Live Window](docs/GUIDE.md#live-window) | Watch a Linux window or pin one browser tab while working elsewhere. Choose the source on Linux. |
 | [Agent Companion](docs/GUIDE.md#agent-companion) | Follow Codex and Claude Code sessions shared from Linux, reply to questions, review requests and send follow-ups. |
 | [Second monitor](docs/GUIDE.md#second-monitor) | Extend a compatible Wayland desktop onto your phone. Drag windows across, zoom and use independent touch or a shared mouse. On Plasma 6, choose phone or laptop audio for second-screen apps. |
 | [Mirror](docs/GUIDE.md#mirror) | View the laptop on your phone. Choose view-only or interactive sharing on Linux. |

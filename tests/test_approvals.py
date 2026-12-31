@@ -234,3 +234,83 @@ class Approvals(IsolatedAsyncioTestCase):
                 source.close.assert_awaited_once()
                 self.assertIsNone(h.mirror.owner)
         h.mirror.approve.assert_not_awaited()
+
+    async def test_window_remember_and_revoke(self):
+        host = self.host
+        await self.connect()
+        await self.connect(1)
+        host.set_approvals(self.key, {"mirror", "control"})
+        host.mirror.approve.return_value = "remember"
+
+        async def stopped():
+            async with asyncio.timeout(2):
+                while host.mirror.task:
+                    await asyncio.sleep(.01)
+
+        with patch("portal.Portal.start", new_callable=AsyncMock):
+            for attempt in range(2):
+                reply = await self.connect(channel="window", profile="smooth")
+                self.assertEqual(reply, dict(window="smooth", control=False, live=True))
+                self.assertEqual(host.load_approvals()[self.key], {"mirror", "window", "control"})
+                host.mirror.approve.assert_awaited_once()
+                if not attempt:
+                    self.writers[-1].close()
+                else:
+                    host.set_approvals(self.key, {"window"})
+                    self.assertFalse(host.mirror.stopping)
+                    host.set_approvals(self.key, ())
+                await stopped()
+            host.set_approvals(self.key, {"window"})
+            host.mirror.approve.return_value = None
+            self.assertIn("declined", (await self.connect(1, channel="window", profile="light"))["error"])
+            await stopped()
+            self.assertIn("declined", (await self.connect(channel="mirror"))["error"])
+            await stopped()
+            self.assertIn("error", await self.connect(channel="surface", surface="monitor", profile="smooth"))
+            self.assertEqual(host.mirror.approve.await_count, 3)
+            host.revoke(self.key)
+            self.assertFalse(host.load_approvals())
+
+    async def test_browser_surface_over_tls(self):
+        from aiohttp import ClientSession, WSServerHandshakeError
+
+        host = self.host
+        await self.connect()
+        host.set_approvals(self.key, {"window"})
+        urls = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def launch(url):
+            loop.call_soon_threadsafe(urls.put_nowait, url)
+            return True
+
+        with patch("webbrowser.open_new_tab", launch), patch("mirror.screen") as desktop:
+            async with ClientSession() as browser:
+                for kind in ("browser", "window"):
+                    start = asyncio.create_task(self.connect(channel="surface", surface=kind, profile="smooth"))
+                    base, key = (await asyncio.wait_for(urls.get(), 2)).split("/#")
+                    url = base + "/frame/" + key
+                    async with browser.get(base) as page:
+                        self.assertNotIn(key, await page.text())
+                        self.assertEqual(page.headers["Cache-Control"], "no-store")
+                    for target, origin in [(url, "https://example.org"), (url + "a", base)]:
+                        with self.assertRaises(WSServerHandshakeError):
+                            await browser.ws_connect(target, origin=origin)
+                    async with browser.ws_connect(url, origin=base) as ws:
+                        with self.assertRaises(WSServerHandshakeError):
+                            await browser.ws_connect(url, origin=base)
+                        frame = b"\xff\xd8" + kind.encode() + b"\xff\xd9"
+                        await ws.send_bytes(frame)
+                        self.assertEqual(await ws.receive_str(), "ok")
+                        self.assertEqual(await start, dict(live=True, control=False, window="smooth", surface=kind))
+                        reader = self.readers[-1]
+                        self.assertEqual(await read(reader), {"size": len(frame)})
+                        self.assertEqual(await reader.readexactly(len(frame)), frame)
+                        host.mirror.stop()
+                        await asyncio.wait_for(ws.receive(), 2)
+                        self.assertTrue(ws.closed)
+                    async with asyncio.timeout(3):
+                        while host.mirror.task:
+                            await asyncio.sleep(.01)
+            desktop.assert_not_called()
+            host.mirror.approve.assert_not_awaited()

@@ -332,9 +332,13 @@ final class MirrorView {
     }
 
     void showWindow(String profile) {
+        if ("browser".equals(profile) || "window".equals(profile)) {
+            wire.surface = profile;
+            profile = "smooth";
+        }
         wire.windowQuality = profile;
         image.setContentDescription("Live Window. Pinch to zoom and drag to pan.");
-        state.setText("Pick on Linux");
+        state.setText(wire.surface == null ? "Pick on Linux" : "Pick in browser");
         show();
     }
 
@@ -357,6 +361,63 @@ final class MirrorView {
             while (!closed) wire.send(commands.take());
         } catch (Exception stopped) {
             wire.close();
+        }
+    }
+
+    private void decode(MirrorWire connection, BitmapFactory.Options options, byte[] buffer, int size)
+            throws MirrorWire.Denied {
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(buffer, 0, size, options);
+        int w = options.outWidth, h = options.outHeight;
+        int limit = "sharp".equals(connection.windowQuality) ? 1920 :
+                "light".equals(connection.windowQuality) ? 960 : 1280;
+        boolean invalid = w < 1 || h < 1 || w > limit || h > (connection.windowQuality == null ? 800 : limit);
+        if (display != null ? !display.accepts(w, h) : invalid)
+            throw new MirrorWire.Denied("Invalid display frame");
+        options.inJustDecodeBounds = false;
+        options.inPreferredConfig = "sharp".equals(connection.windowQuality)
+                || display != null && display.profile.equals("sharp")
+                ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
+        Bitmap bitmap = BitmapFactory.decodeByteArray(buffer, 0, size, options);
+        if (bitmap == null) throw new MirrorWire.Denied("Invalid JPEG");
+        bitmap.setDensity(Bitmap.DENSITY_NONE);
+        if (closed) { bitmap.recycle(); return; }
+        Bitmap skipped = latest.getAndSet(bitmap);
+        if (skipped == null) image.postOnAnimation(this::present);
+        else skipped.recycle();
+    }
+
+    private void decodeWindow(WindowFrames frames) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        try {
+            while (!closed) {
+                WindowFrames.Frame frame = frames.take();
+                if (frame == null) return;
+                decode(wire, options, frame.bytes, frame.size);
+                frames.release(frame);
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (Exception error) {
+            ended("Invalid window frame");
+            wire.close();
+        }
+    }
+
+    private void receiveWindow(MirrorWire connection) throws Exception {
+        WindowFrames frames = new WindowFrames();
+        Thread decoder = new Thread(() -> decodeWindow(frames), "Orbix window decode");
+        decoder.start();
+        try {
+            while (!closed) {
+                int size = connection.header().getInt("size");
+                WindowFrames.Frame frame = frames.acquire(size);
+                connection.payload(size, frame.bytes);
+                frames.offer(frame);
+                connection.send("{\"op\":\"ack\"}");
+            }
+        } finally {
+            frames.close();
         }
     }
 
@@ -383,6 +444,10 @@ final class MirrorView {
                 }
                 state.setText(granted ? "Control" : "View only");
             });
+            if (connection.windowQuality != null) {
+                receiveWindow(connection);
+                return;
+            }
             sender = new Thread(this::sendInput, "Orbix mirror input");
             sender.start();
             byte[] buffer = new byte[0];
@@ -396,7 +461,7 @@ final class MirrorView {
                     });
                     continue;
                 }
-                if ((display != null || connection.windowQuality != null) && !header.has("size"))
+                if (display != null && !header.has("size"))
                     throw new MirrorWire.Denied("Unexpected display message");
                 if (header.has("tabs")) continue;
                 if (header.has("windows")) {
@@ -405,24 +470,7 @@ final class MirrorView {
                 }
                 int size = header.getInt("size");
                 buffer = connection.payload(size, buffer);
-                options.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(buffer, 0, size, options);
-                int w = options.outWidth, h = options.outHeight;
-                int limit = "sharp".equals(connection.windowQuality) ? 1920 :
-                        "light".equals(connection.windowQuality) ? 960 : 1280;
-                boolean invalid = w < 1 || h < 1 || w > limit || h > (connection.windowQuality == null ? 800 : limit);
-                if (display != null ? !display.accepts(w, h) : invalid)
-                    throw new MirrorWire.Denied("Invalid display frame");
-                options.inJustDecodeBounds = false;
-                options.inPreferredConfig = "sharp".equals(connection.windowQuality)
-                        || display != null && display.profile.equals("sharp")
-                        ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
-                Bitmap bitmap = BitmapFactory.decodeByteArray(buffer, 0, size, options);
-                if (bitmap == null) break;
-                bitmap.setDensity(Bitmap.DENSITY_NONE);
-                Bitmap skipped = latest.getAndSet(bitmap);
-                if (skipped == null) image.postOnAnimation(this::present);
-                else skipped.recycle();
+                decode(connection, options, buffer, size);
                 connection.send("{\"op\":\"ack\"}");
             }
         } catch (MirrorWire.Denied denied) {

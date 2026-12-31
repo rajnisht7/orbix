@@ -6,6 +6,7 @@ python3 -m unittest discover -s tests
 python3 tests/automation_matrix.py
 python3 tests/live_matrix.py
 python3 tests/window_recovery.py
+python3 tests/window_permissions.py
 python3 tests/window_scaling.py
 dbus-run-session -- python3 tests/notification_bus.py
 node tests/plasma_reply.mjs
@@ -22,7 +23,7 @@ fi
 echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jar" | sha256sum -c -
 export PROBE_CP="$out:android/build/core.jar:$jar:$ANDROID_HOME/platforms/android-35/android.jar"
 javac --release 17 -encoding UTF-8 -cp "$PROBE_CP" -d "$out" android/*.java tests/*.java
-for test in ProviderCheck AgentMatrix LiveCheck Gestures QueueCheck Search TimelineCheck; do
+for test in ProviderCheck AgentMatrix LiveCheck WindowFramesCheck Gestures QueueCheck Search TimelineCheck; do
     java -ea -cp "$PROBE_CP" "dev.deskpilot.remote.$test"
 done
 python3 tests/desktop_requests.py
@@ -33,6 +34,7 @@ python3 tests/speaker_transport.py
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 HOME="$home" xvfb-run -a python3 tests/gui.py
+xvfb-run -a python3 tests/window_focus.py
 env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 xvfb-run -a python3 tests/clip_transport.py
 env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 xvfb-run -a python3 tests/mirror_transport.py
 python3 tests/extend_transport.py

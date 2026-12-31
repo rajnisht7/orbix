@@ -3,3 +3,4 @@ qrcode[pil]>=8
 evdev>=1.7
 psutil>=5.9
 dbus-next>=0.2.3,<0.3
+aiohttp>=3.9,<4
