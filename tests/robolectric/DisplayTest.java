@@ -25,6 +25,22 @@ public class DisplayTest {
         return matches.get(0);
     }
 
+    @Test public void decodedBurstsShowOnlyTheLatestPicture() {
+        java.util.List<Integer> releases = new java.util.ArrayList<>();
+        WindowVideo.Latest latest = new WindowVideo.Latest(new android.os.Handler(Looper.getMainLooper()),
+                (index, render) -> releases.add(render ? index : ~index));
+        for (int i = 0; i < 2052; i++) {
+            int count = 1 + i % 16;
+            for (int j = 0; j < count; j++) latest.offer(j);
+            assertEquals(count - 1, releases.size());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(count, releases.size());
+            for (int j = 0; j < count; j++)
+                assertEquals(j == count - 1 ? j : ~j, (int) releases.get(j));
+            releases.clear();
+        }
+    }
+
     @Test public void decoderBackpressure() throws Exception {
         android.graphics.SurfaceTexture texture = new android.graphics.SurfaceTexture(0);
         Surface surface = new Surface(texture);
@@ -64,9 +80,18 @@ public class DisplayTest {
             streams.launcher.performClick();
             find(ShadowAlertDialog.getLatestAlertDialog(), "Live Window").performClick();
             AlertDialog picker = ShadowAlertDialog.getLatestAlertDialog();
-            picker.getListView().performItemClick(null, i, i);
+            assertEquals(2, picker.getListView().getCount());
+            assertEquals("Pin one browser tab", picker.getListView().getItemAtPosition(0));
+            int source = i == 0 ? 0 : 1;
+            picker.getListView().performItemClick(null, source, source);
+            if (source == 1) {
+                assertEquals(i, choices.size());
+                AlertDialog quality = ShadowAlertDialog.getLatestAlertDialog();
+                assertEquals(4, quality.getListView().getCount());
+                quality.getListView().performItemClick(null, i - 1, i - 1);
+            }
         }
-        assertEquals(java.util.List.of("smooth", "sharp", "light", "browser", "window"), choices);
+        assertEquals(java.util.List.of("browser", "smooth", "sharp", "light", "window"), choices);
     }
 
     @Test public void companionSession() throws Exception {

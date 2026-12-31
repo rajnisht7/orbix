@@ -23,6 +23,35 @@ final class WindowVideo implements AutoCloseable {
     private volatile boolean closed;
     final int width, height;
 
+    interface Output {
+        void release(int index, boolean render);
+    }
+
+    // Only coalesce decoded pictures already waiting on the codec thread.
+    static final class Latest implements Runnable {
+        private final Handler handler;
+        private final Output output;
+        private int pending = -1;
+
+        Latest(Handler handler, Output output) {
+            this.handler = handler;
+            this.output = output;
+        }
+
+        void offer(int index) {
+            int previous = pending;
+            pending = index;
+            if (previous >= 0) output.release(previous, false);
+            else handler.post(this);
+        }
+
+        public void run() {
+            int index = pending;
+            pending = -1;
+            output.release(index, true);
+        }
+    }
+
     static boolean supported() {
         try {
             MediaFormat format = MediaFormat.createVideoFormat(MIME, 1280, 720);
@@ -63,20 +92,24 @@ final class WindowVideo implements AutoCloseable {
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024);
             if (lowLatency()) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+            Handler handler = new Handler(callbacks.getLooper());
+            Latest latest = new Latest(handler, (index, render) -> {
+                if (closed) return;
+                try { codec.releaseOutputBuffer(index, render); }
+                catch (IllegalStateException e) { if (!closed) failed.run(); }
+            });
             codec.setCallback(new MediaCodec.Callback() {
                 public void onInputBufferAvailable(MediaCodec c, int index) {
                     if (!closed && !slots.offer(index)) failed.run();
                 }
                 public void onOutputBufferAvailable(MediaCodec c, int index, MediaCodec.BufferInfo info) {
-                    if (closed) return;
-                    try { c.releaseOutputBuffer(index, true); }
-                    catch (IllegalStateException e) { if (!closed) failed.run(); }
+                    if (!closed) latest.offer(index);
                 }
                 public void onOutputFormatChanged(MediaCodec c, MediaFormat f) {}
                 public void onError(MediaCodec c, MediaCodec.CodecException e) {
                     if (!closed) failed.run();
                 }
-            }, new Handler(callbacks.getLooper()));
+            }, handler);
             codec.configure(format, surface, null, 0);
             codec.start();
         } catch (RuntimeException error) {

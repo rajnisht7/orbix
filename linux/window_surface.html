@@ -21,13 +21,19 @@ const name = kind === "browser" ? "browser tab" : "window";
 let track, resume, encoder, stopped = false;
 let sent = 0, outputs = 0, width = 0, height = 0;
 const video = @video@;
+let sourceId;
+function matches() {
+    const settings = track.getSettings();
+    return track.readyState === "live" && settings.displaySurface === kind
+        && (!sourceId || settings.deviceId === sourceId);
+}
 function encode(w, h) {
     const config = {codec:"vp8", width:w, height:h, bitrate:3500000, framerate:60, latencyMode:"realtime"};
     if (!encoder) {
         encoder = new VideoEncoder({
             output(chunk) {
                 if (stopped) return;
-                if (track.getSettings().displaySurface !== kind) return stop("Source changed");
+                if (!matches()) return stop("Source changed");
                 outputs++;
                 const data = new Uint8Array(chunk.byteLength);
                 chunk.copyTo(data);
@@ -56,18 +62,22 @@ socket.onclose = () => stop();
 socket.onmessage = () => { if (resume) resume(); };
 window.addEventListener("pagehide", () => stop());
 socket.onopen = () => {
-    heading.textContent = "Choose one " + name;
+    heading.textContent = kind === "browser" ? "Pin a tab" : "Choose an app window";
+    document.querySelector("p").textContent = (kind === "browser"
+        ? "Select the tab itself. You can switch to another tab after sharing starts."
+        : "The phone will see every tab you open in this window. For one tab, choose Pin one browser tab on your phone.")
+        + " Leave this page open. Audio is off.";
     button.disabled = false;
 };
 button.onclick = async () => {
     button.disabled = true;
     try {
         const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: {displaySurface: kind, frameRate: {ideal:60, max:60}},
+            video: {displaySurface: kind, width:{max:1280}, height:{max:1280}, frameRate: {ideal:60, max:60}},
             audio:false, monitorTypeSurfaces:"exclude", surfaceSwitching:"exclude", selfBrowserSurface:"exclude"
         });
         track = stream.getVideoTracks()[0];
-        const matches = () => track.getSettings().displaySurface === kind;
+        sourceId = track.getSettings().deviceId;
         if (stopped || !matches()) return stop("Select one " + name + " next time");
         track.onended = () => stop();
         button.textContent = "Stop sharing";
@@ -75,40 +85,39 @@ button.onclick = async () => {
         button.disabled = false;
         heading.textContent = "Sharing one " + name;
         const reader = new MediaStreamTrackProcessor({track, maxBufferSize:1}).readable.getReader();
-        const canvas = new OffscreenCanvas(1, 1);
-        const ctx = canvas.getContext("2d", {alpha:false});
+
         const canEncode = video && typeof VideoEncoder !== "undefined"
             && (await VideoEncoder.isConfigSupported({codec:"vp8", width:1280, height:720,
                 bitrate:3500000, framerate:60, latencyMode:"realtime"}).catch(() => ({}))).supported;
+        const canvas = canEncode ? null : new OffscreenCanvas(1, 1);
+        const ctx = canvas?.getContext("2d", {alpha:false});
         while (!stopped) {
             const {value: frame, done} = await reader.read();
             if (done) break;
+            let before;
+            const ack = new Promise(done => resume = done);
             try {
-                if (!matches()) return stop("Source changed");
-                if (stopped) break;
+                if (stopped || !matches()) return stop("Source changed");
                 const scale = Math.min(1, 1280 / Math.max(frame.displayWidth, frame.displayHeight));
                 const w = Math.max(1, Math.round(frame.displayWidth * scale));
                 const h = Math.max(1, Math.round(frame.displayHeight * scale));
-                if (canvas.width !== w || canvas.height !== h) {
-                    canvas.width = w;
-                    canvas.height = h;
+                if (canEncode) {
+                    if (!encoder || width !== w || height !== h) encode(w, h);
+                    before = outputs;
+                    // Let WebCodecs scale the capture buffer without a canvas readback.
+                    encoder.encode(frame, {keyFrame:sent++ % 60 === 0});
+                } else {
+                    if (canvas.width !== w || canvas.height !== h) {
+                        canvas.width = w;
+                        canvas.height = h;
+                    }
+                    ctx.drawImage(frame, 0, 0, w, h);
                 }
-                ctx.drawImage(frame, 0, 0, w, h);
             } finally {
                 frame.close();
             }
-            const ack = new Promise(done => resume = done);
             if (canEncode) {
-                if (!encoder || width !== canvas.width || height !== canvas.height)
-                    encode(canvas.width, canvas.height);
-                const before = outputs;
-                const input = new VideoFrame(canvas, {timestamp:Math.round(performance.now()*1000)});
-                try {
-                    encoder.encode(input, {keyFrame:sent++ % 60 === 0});
-                } finally {
-                    input.close();
-                }
-                // A real-time encoder may drop input without producing a packet.
+                // A real-time encoder can drop an input without producing a packet.
                 await encoder.flush();
                 if (outputs === before) {
                     sent = 0;

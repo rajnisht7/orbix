@@ -349,7 +349,7 @@ final class MirrorView {
         }
         wire.windowQuality = profile;
         image.setContentDescription("Live Window. Pinch to zoom and drag to pan.");
-        state.setText(wire.surface == null ? "Pick on Linux" : "Pick in browser");
+        state.setText("browser".equals(wire.surface) ? "Pick a tab on Linux" : "Pick a window on Linux");
         show();
     }
 
@@ -520,7 +520,8 @@ final class MirrorView {
                         speaker.select(true);
                 }
                 if (connection.windowQuality != null)
-                    state.setText(connection.video ? "VP8 · View only" : "JPEG · View only");
+                    state.setText(("browser".equals(connection.surface) ? "Pinned tab" : "App window")
+                            + (connection.video ? " · VP8" : " · JPEG"));
                 else state.setText(granted ? "Control" : "View only");
             });
             if (connection.windowQuality != null) {

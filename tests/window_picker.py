@@ -16,7 +16,9 @@ CHOOSER = """kind => {
     const ctx = selected.getContext('2d');
     const stream = selected.captureStream(0);
     const track = stream.getVideoTracks()[0];
-    track.getSettings = () => ({displaySurface:kind});
+    let deviceId = "original";
+    track.getSettings = () => ({displaySurface:kind, deviceId});
+    window.retarget = () => { deviceId = "other"; paint(0); };
     window.paint = i => {
         document.body.style.background = i % 2 ? 'blue' : 'green';
         ctx.fillStyle = 'red';
@@ -78,10 +80,15 @@ async def exercise(page, kind, result):
                     assert r > 200 and max(g, b) < 40
                 if i < 2051:
                     await page.evaluate("i=>paint(i)", i)
-            await page.locator("button").click()
+            if kind == "browser":
+                await page.evaluate("retarget()")
+            else:
+                await page.locator("button").click()
             async with asyncio.timeout(2):
                 while not source.closed:
                     await asyncio.sleep(.01)
+            if kind == "browser":
+                assert await page.locator("h1").inner_text() == "Source changed"
             print(kind, "2052 foreground changes with a fixed synthetic browser track passed", flush=True)
         finally:
             start.cancel()

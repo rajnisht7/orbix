@@ -45,6 +45,14 @@ final class Streams {
         render();
     }
 
+    private void chooseAppWindow() {
+        new AlertDialog.Builder(activity).setTitle("App window · includes tab changes")
+                .setItems(new String[]{"Smooth · 60 fps", "Sharp · 30 fps", "Light · 60 fps",
+                        "Window via browser picker"},
+                        (d, i) -> liveWindow.accept(new String[]{"smooth", "sharp", "light", "window"}[i]))
+                .setNegativeButton("Cancel", null).show();
+    }
+
     private void show() {
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -64,10 +72,12 @@ final class Streams {
         if (liveWindow != null) body.addView(Ui.button(activity, "Live Window", () -> {
             if (address == null || pending >= 0) return;
             panel.dismiss();
-            new AlertDialog.Builder(activity).setTitle("Live Window")
-                    .setItems(new String[]{"Smooth · 60 fps", "Sharp · 30 fps", "Light · 60 fps",
-                            "Pin one browser tab", "Window via browser picker"},
-                            (d, i) -> liveWindow.accept(new String[]{"smooth", "sharp", "light", "browser", "window"}[i]))
+            new AlertDialog.Builder(activity).setTitle("What stays on your phone?")
+                    .setItems(new String[]{"Pin one browser tab", "Share an app window"},
+                            (d, i) -> {
+                                if (i == 0) liveWindow.accept("browser");
+                                else chooseAppWindow();
+                            })
                     .setNegativeButton("Cancel", null).show();
         }), -1, Ui.dp(activity, 52));
         for (int i = 0; i < buttons.length; i++) {

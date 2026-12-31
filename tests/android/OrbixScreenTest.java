@@ -367,6 +367,8 @@ public class OrbixScreenTest {
                 android.widget.ImageView target = (android.widget.ImageView) field(viewer, "image");
                 until("Pinned " + surface, () -> target.getDrawable() != null);
                 assertFalse((Boolean) field(viewer, "control"));
+                assertEquals((surface.equals("browser") ? "Pinned tab" : "App window") + " · JPEG",
+                        ((TextView) field(viewer, "state")).getText().toString());
                 assertEquals(surface.equals("browser") ? 224 : 320, target.getDrawable().getIntrinsicWidth());
                 viewer.close();
             }
