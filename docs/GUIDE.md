@@ -97,7 +97,11 @@ Approve the phone on Linux and choose one window in the system picker. This requ
 
 Pinch to zoom, pan or rotate the viewer. Live Window is view-only and silent. Other Orbix controls retain their own permissions. Use Close on the phone or Stop on Linux. Only one Live Window, Mirror, second monitor or computer-control session can use the viewer at a time.
 
-If the encoder exits or sends no frame, Orbix tries one compatibility pipeline using the same window. A denied or closed share stops capture. For startup errors, quit Orbix on Linux including its background process, then run `ORBIX_WINDOW_DEBUG=1 orbix` in a terminal. From a source checkout use `ORBIX_WINDOW_DEBUG=1 bash start.sh`. Select the window again. GStreamer diagnostics stay on Linux and may include local paths. Remove private details before sharing logs.
+If the first video pipeline fails, Orbix tries a compatibility pipeline for the same window. If that reports a format mismatch, Orbix tries importing the buffers through EGL. All attempts use the same portal session. Denial or closing the share stops capture.
+
+For the EGL path, install `gst-plugins-base-libs` on Arch or `gstreamer1.0-gl` on Debian and Ubuntu. Check `gst-inspect-1.0 glupload`, `gst-inspect-1.0 glcolorconvert` and `gst-inspect-1.0 gldownload`. Importing GPU buffers depends on the graphics driver and the formats supported by the compositor.
+
+For startup errors, quit Orbix on Linux including its background process, then run `ORBIX_WINDOW_DEBUG=1 orbix` in a terminal. From a source checkout use `ORBIX_WINDOW_DEBUG=1 bash start.sh`. Select the window again. GStreamer diagnostics stay on Linux and may include local paths. Remove private details before sharing logs.
 
 ## Agent Companion
 
@@ -114,7 +118,7 @@ Closing the panel or disconnecting the phone leaves the job running. Use **Revok
 
 ### Verification
 
-From the source root with Linux dependencies installed, run `PYTHONPATH=linux python3 tests/live_matrix.py` for paired TLS and scripted CLI peers. Run `PYTHONPATH=linux python3 tests/window_pipeline.py` with GStreamer for synthetic capture and pacing. Add `--bars` for moving bars. Run `PYTHONPATH=linux python3 tests/companion_cli.py` with both CLIs installed for isolated two-turn tests with local provider responses. Android integration tests use `tests/robolectric/run.sh`.
+From the source root with Linux dependencies installed, run `PYTHONPATH=linux python3 tests/live_matrix.py` for paired TLS and scripted CLI peers. Run `PYTHONPATH=linux python3 tests/window_pipeline.py` with GStreamer for synthetic capture and pacing. Add `--bars` for moving bars. Use `--gl --bars` on a display with EGL to exercise both CPU failures and the OpenGL fallback. With the Android test dependencies installed, run `ORBIX_TEST_WINDOW_GL=1 bash tests/robolectric/run.sh` for the 2,052-frame TLS receiver test. These tests simulate the portal and use GStreamer GL textures. They cannot verify a physical GPU's DMA-BUF modifiers. Run `PYTHONPATH=linux python3 tests/companion_cli.py` with both CLIs installed for isolated two-turn tests with local provider responses. Android integration tests use `tests/robolectric/run.sh`.
 
 ## Mirror
 

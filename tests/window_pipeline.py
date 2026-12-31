@@ -23,12 +23,20 @@ async def run(profile, width, height):
     pattern = ["pattern=smpte75", "horizontal-speed=3"] if "--bars" in sys.argv else ["pattern=ball"]
 
     attempts = 0
-    fallback = "--compat" in sys.argv
+    gpu = "--gl" in sys.argv
+    fallback = "--compat" in sys.argv and not gpu
 
     async def pipeline(*args, **options):
         nonlocal attempts
         attempts += 1
         assert args[2] == "pipewiresrc" and args[4] == "path=51"
+        if gpu:
+            # Feed actual GL memory to every attempt. Only the GL path can download it.
+            offset = 6 if args[5] == "use-bufferpool=false" else 5
+            return await launch(*args[:2], "videotestsrc", "is-live=true", *pattern, "!",
+                                f"video/x-raw,format=RGBA,width={width},height={height},framerate=60/1",
+                                "!", "glupload", "!", "video/x-raw(memory:GLMemory),format=RGBA",
+                                "!", "identity", *args[offset:], **options)
         if fallback and attempts == 1:
             # Exercise a real negotiation failure before the compatibility path.
             return await launch(*args[:2], "videotestsrc", "num-buffers=1", "!",
@@ -63,7 +71,7 @@ async def run(profile, width, height):
         factory.return_value.connect = AsyncMock(return_value=bus)
         try:
             await asyncio.wait_for(source.start(), 14)
-            assert attempts == (2 if fallback else 1)
+            assert attempts == (3 if gpu else 2 if fallback else 1)
             for i in range(684):
                 frame = await source.next_frame()
                 stamps.append(time.monotonic())

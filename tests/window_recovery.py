@@ -31,7 +31,7 @@ class Process:
             self.stdout.feed_eof()
 
 
-async def exercise(index, mode, serial, fault, outcome):
+async def exercise(index, mode, serial, fault, outcome, gpu=False):
     source = portal.Portal(False)
     source.window_quality = mode
     source.session = "/approved"
@@ -62,11 +62,20 @@ async def exercise(index, mode, serial, fault, outcome):
         assert "max-size-buffers=1" in args and "leaky=downstream" in args
         process = Process()
         if processes:
-            assert len(processes) == 1 and processes[0].drained and processes[0].killed
-            assert "use-bufferpool=false" in args and "videoscale" in args
-            if fault == "large":
-                assert "quality=60" in args
-            if outcome == "success":
+            assert processes[-1].drained and processes[-1].killed
+            if len(processes) == 1:
+                assert "use-bufferpool=false" in args and "videoscale" in args
+                if fault == "large":
+                    assert "quality=60" in args
+            else:
+                assert len(processes) == 2 and gpu
+                assert options["env"]["GST_GL_PLATFORM"] == "egl"
+                assert args.index("glupload") < args.index("glcolorconvert") < args.index("gldownload")
+                assert args.index("gldownload") < args.index("jpegenc")
+                assert f"quality={portal.PROFILES[mode][3]}" in args
+            if gpu and len(processes) == 1:
+                process.fail("not-negotiated")
+            elif outcome == "success":
                 process.stdout.feed_data(frame)
             else:
                 process.fail(outcome)
@@ -82,7 +91,7 @@ async def exercise(index, mode, serial, fault, outcome):
     with patch("portal.asyncio.create_subprocess_exec", launch):
         try:
             await source.open_window(info, filters)
-            assert outcome == "success" and len(processes) == 2
+            assert outcome == "success" and len(processes) == (3 if gpu else 2)
             assert await source.next_frame() == frame
             next_frame = b"\xff\xd8next\xff\xd9"
             source.process.stdout.feed_data(frame + next_frame)
@@ -90,12 +99,14 @@ async def exercise(index, mode, serial, fault, outcome):
         except RuntimeError as error:
             expected = {"permission denied": "permission", 'no element "jpegenc"': "missing",
                         "not-negotiated": "format", "target not found": "node", "timeout": "timeout"}
+            expected.update({'no element "glupload"': "gl_missing", "EGL_NOT_INITIALIZED": "gl_context"})
             if outcome == "closed":
                 assert "Desktop closed" in str(error) and len(processes) == 1
             else:
                 assert str(error) == portal.WINDOW_ERRORS[expected[outcome]], error
                 assert "private" not in str(error)
-                assert len(processes) == (1 if expected[outcome] in ("missing", "permission") else 2)
+                attempts = 1 if expected[outcome] in ("missing", "permission") else 2
+                assert len(processes) == (3 if gpu else attempts)
         finally:
             await source.close()
         assert all(p.killed and p.drained for p in processes)
@@ -117,7 +128,15 @@ async def main():
         print("2052 simulated window startup recoveries passed", flush=True)
         for i in range(1, 2053):
             reason = ("permission denied", 'no element "jpegenc"', "not-negotiated", "target not found")[i % 4]
-            await exercise(i, tuple(portal.PROFILES)[i % 3], (i // 4) % 2, reason, reason)
+            await exercise(i, tuple(portal.PROFILES)[i % 3], (i // 4) % 2, reason, reason,
+                           gpu=reason == "not-negotiated")
+        for i in range(1, 2053):
+            profile = tuple(portal.PROFILES)[i % 3]
+            await exercise(i, profile, i % 2, "not-negotiated", "success", gpu=True)
+            failure = ('no element "glupload"', "EGL_NOT_INITIALIZED", "permission denied",
+                       "not-negotiated")[i % 4]
+            await exercise(i, profile, (i // 4) % 2, "could not link", failure, gpu=True)
+        print("2052 GL recoveries and 2052 GL failure sequences passed", flush=True)
         with patch.object(portal, "WINDOW_FIRST_FRAME", .05):
             await exercise(2053, "smooth", True, "timeout", "timeout")
         await exercise(2054, "sharp", False, "closed", "closed")

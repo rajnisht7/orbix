@@ -51,7 +51,9 @@ WINDOW_FIRST_FRAME = 5
 WINDOW_ERRORS = {
     "missing": "Live Window needs GStreamer pipewiresrc and jpegenc. Check gst-plugin-pipewire and gst-plugins-good.",
     "permission": "PipeWire denied window access. Check the desktop portal and share again.",
-    "format": "Cannot convert this window's video format. Check PipeWire and GStreamer video plugins.",
+    "format": "Window format unsupported. Run ORBIX_WINDOW_DEBUG=1 orbix on Linux for capture details.",
+    "gl_missing": "Missing GStreamer OpenGL. Install gst-plugins-base-libs (Arch) or gstreamer1.0-gl (Debian).",
+    "gl_context": "Cannot open EGL for window capture. Check Linux graphics drivers and session access.",
     "timeout": "No frame from PipeWire. Keep the window visible and check the desktop portal.",
     "large": "Window frame exceeds 2 MiB. Choose Light or resize the window.",
     "invalid": "GStreamer returned an invalid JPEG frame. Check the JPEG plugin.",
@@ -65,7 +67,10 @@ def window_failure(diagnostic):
     for code, matches in (
         ("missing", (b'no element "pipewiresrc"', b'no element "jpegenc"')),
         ("permission", (b"permission denied", b"access denied", b"not permitted")),
-        ("format", (b"negotiat", b"format", b"could not link", b"caps")),
+        ("gl_missing", (b'no element "glupload"', b'no element "glcolorconvert"', b'no element "gldownload"')),
+        ("gl_context", (b"egl_not_initialized", b"failed to initialize egl", b"failed to create context",
+                        b"cannot create egl", b"failed to create gl context", b"could not initialize window")),
+        ("format", (b"negotiat", b"format", b"could not link", b"caps", b"dmabuf", b"dma-buf")),
         ("node", (b"failed to connect", b"no such node", b"unknown node", b"target not found", b"no such file")),
     ):
         if any(word in detail for word in matches):
@@ -88,6 +93,17 @@ def compatibility_filters(info, profile, large):
             "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
             "!", "videoconvert", "!", "videoscale", "add-borders=true",
             "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
+            "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
+
+
+def gl_filters(profile):
+    # Let glupload negotiate DMA-BUF modifiers with EGL before requesting CPU pixels.
+    limit, _, _, quality = PROFILES[profile]
+    return ["!", "queue", "leaky=downstream", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
+            "!", "glupload", "!", "glcolorconvert", "!", "video/x-raw(memory:GLMemory),format=RGBA",
+            "!", "gldownload", "!", "video/x-raw,format=RGBA",
+            "!", "videoconvertscale", "n-threads=2", "add-borders=true",
+            "!", f"video/x-raw,format=I420,width=[2,{limit}],height=[2,{limit}],pixel-aspect-ratio=1/1",
             "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
 
 
@@ -318,12 +334,21 @@ class Portal:
                 raise RuntimeError("Invalid window serial. Select the window again.")
             target = f"target-object={serial}"
 
-        # Keep both attempts on the same portal session and selected node.
-        for attempt in range(2):
-            if attempt:
+        # Every attempt uses the same authorized session and window.
+        for mode in ("direct", "compatibility", "egl"):
+            if mode != "direct":
+                if mode == "egl" and self.failure != "format":
+                    break
                 await self.stop_capture()
-                await asyncio.sleep(WINDOW_RETRY_DELAY)
-                filters = compatibility_filters(info, self.window_quality, self.failure == "large")
+                if self.failure != "format":
+                    await asyncio.sleep(WINDOW_RETRY_DELAY)
+                if mode == "egl":
+                    filters = gl_filters(self.window_quality)
+                else:
+                    filters = compatibility_filters(info, self.window_quality, self.failure == "large")
+            env = dict(os.environ, LC_ALL="C", GST_DEBUG_NO_COLOR="1")
+            if mode == "egl":
+                env["GST_GL_PLATFORM"] = "egl"
             self.check_session()
             self.frame_ready.clear()
             self.failure = self.latest = None
@@ -335,7 +360,7 @@ class Portal:
                 self.process = await asyncio.create_subprocess_exec(
                     "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", target, *filters,
                     pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    env=dict(os.environ, LC_ALL="C", GST_DEBUG_NO_COLOR="1"), limit=2**21)
+                    env=env, limit=2**21)
             finally:
                 os.close(fd)
             self.errors = asyncio.create_task(self.read_errors())
@@ -347,6 +372,8 @@ class Portal:
             self.check_session()
             if not self.failure:
                 return
+            if os.getenv("ORBIX_WINDOW_DEBUG") == "1" and sys.stderr:
+                print(f"Live Window ({mode}): {self.failure}", file=sys.stderr)
             if self.failure in ("missing", "permission"):
                 break
         raise RuntimeError(WINDOW_ERRORS[self.failure])

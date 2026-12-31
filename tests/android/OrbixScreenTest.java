@@ -311,6 +311,26 @@ public class OrbixScreenTest {
             projects.getChildAt(0).performClick();
             until("Ready to send", () -> field(companion, "output") != null);
             companion.close();
+            if ("1".equals(System.getenv("ORBIX_TEST_WINDOW_GL"))) {
+                try (MirrorWire wire = new MirrorWire(address)) {
+                    wire.windowQuality = "smooth";
+                    assertFalse(wire.start(true));
+                    byte[] buffer = null;
+                    for (int i = 0; i < 2052; i++) {
+                        int size = wire.header().getInt("size");
+                        buffer = wire.payload(size, buffer);
+                        android.graphics.Bitmap image = android.graphics.BitmapFactory.decodeByteArray(buffer, 0, size);
+                        assertNotNull(image);
+                        assertEquals(240, image.getWidth());
+                        assertEquals(360, image.getHeight());
+                        image.recycle();
+                        wire.send("{\"op\":\"ack\"}");
+                        if (i % 15 == 0) Shadows.shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS);
+                    }
+                    System.out.println("2052 GL frames received, decoded and acknowledged over TLS");
+                }
+                Thread.sleep(250);
+            }
             MirrorView live = new MirrorView(activity, address, null, null);
             live.showWindow("smooth");
             android.widget.ImageView window = (android.widget.ImageView) field(live, "image");

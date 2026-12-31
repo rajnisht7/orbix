@@ -3,7 +3,8 @@ import asyncio
 import hashlib
 import io
 from PIL import Image
-from portal import Portal
+from portal import Portal, window_stream
+from dbus_next import Variant
 import os
 from pathlib import Path
 import secrets
@@ -37,6 +38,30 @@ async def test(folder, command):
 
     async def start(source):
         assert source.window_quality == "smooth" and not source.control
+        if os.getenv("ORBIX_TEST_WINDOW_GL") == "1":
+            source.bus = SimpleNamespace(connected=True, disconnect=lambda: None)
+            info = {"source_type": Variant("u", 2), "size": Variant("(ii)", [240, 360])}
+            source.node, filters = window_stream([(51, info)], "smooth")
+            source.size = (0, 0)
+            source.rate = 60
+            source.call = AsyncMock(side_effect=lambda *args: SimpleNamespace(
+                body=[0], unix_fds=[os.open(os.devnull, os.O_RDONLY)]))
+            launch = asyncio.create_subprocess_exec
+
+            async def gl_source(*args, **kwargs):
+                if args[:3] != ("gst-launch-1.0", "-q", "pipewiresrc"):
+                    return await launch(*args, **kwargs)
+                assert args[4] == "path=51"
+                offset = 6 if args[5] == "use-bufferpool=false" else 5
+                return await launch(*args[:2], "videotestsrc", "is-live=true", "pattern=ball", "!",
+                                    "video/x-raw,format=RGBA,width=240,height=360,framerate=60/1",
+                                    "!", "glupload", "!", "video/x-raw(memory:GLMemory),format=RGBA",
+                                    "!", "identity", *args[offset:], **kwargs)
+
+            with patch("portal.asyncio.create_subprocess_exec", gl_source):
+                await source.open_window(info, filters)
+            assert source.call.await_count == 3
+            return
         frame = io.BytesIO()
         Image.new("RGB", (240, 360), "blue").save(frame, "JPEG")
         source.size = (0, 0)
