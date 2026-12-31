@@ -4,6 +4,7 @@ import contextlib
 import os
 import secrets
 import shutil
+import sys
 
 from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
@@ -45,6 +46,51 @@ def encoding(size, profile):
     return w, h, rate, quality
 
 
+WINDOW_RETRY_DELAY = .18
+WINDOW_FIRST_FRAME = 5
+WINDOW_ERRORS = {
+    "missing": "Live Window needs GStreamer pipewiresrc and jpegenc. Check gst-plugin-pipewire and gst-plugins-good.",
+    "permission": "PipeWire denied window access. Check the desktop portal and share again.",
+    "format": "Cannot convert this window's video format. Check PipeWire and GStreamer video plugins.",
+    "timeout": "No frame from PipeWire. Keep the window visible and check the desktop portal.",
+    "large": "Window frame exceeds 2 MiB. Choose Light or resize the window.",
+    "invalid": "GStreamer returned an invalid JPEG frame. Check the JPEG plugin.",
+    "node": "PipeWire lost the selected window. Reopen it and select it again.",
+    "exit": "Window capture exited. Restart Orbix on Linux with ORBIX_WINDOW_DEBUG=1 for details.",
+}
+
+
+def window_failure(diagnostic):
+    detail = diagnostic.lower()
+    for code, matches in (
+        ("missing", (b'no element "pipewiresrc"', b'no element "jpegenc"')),
+        ("permission", (b"permission denied", b"access denied", b"not permitted")),
+        ("format", (b"negotiat", b"format", b"could not link", b"caps")),
+        ("node", (b"failed to connect", b"no such node", b"unknown node", b"target not found", b"no such file")),
+    ):
+        if any(word in detail for word in matches):
+            return code
+    return "exit"
+
+
+def compatibility_filters(info, profile, large):
+    # Some sources cannot negotiate a pooled buffer with the combined scaler.
+    if large:
+        profile = "light"
+    size = getattr(info.get("size"), "value", None)
+    if (isinstance(size, (tuple, list)) and len(size) == 2
+            and all(type(n) is int and 2 <= n <= 16384 for n in size)):
+        width, height, _, quality = encoding(size, profile)
+    else:
+        limit, _, _, quality = PROFILES[profile]
+        width = height = f"[2,{limit}]"
+    return ["use-bufferpool=false", "!", "video/x-raw", "!", "queue", "leaky=downstream",
+            "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0",
+            "!", "videoconvert", "!", "videoscale", "add-borders=true",
+            "!", f"video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1",
+            "!", "jpegenc", f"quality={quality}", "!", "fdsink", "fd=1", "sync=false"]
+
+
 def window_stream(streams, quality):
     if len(streams) != 1 or quality not in PROFILES:
         raise RuntimeError("Pick exactly one window")
@@ -82,7 +128,8 @@ def video_filters(width, height, quality, borders=False):
 class Portal:
     def __init__(self, control, profile=None):
         self.profile = profile
-        self.window_quality = None
+        self.window_quality = self.failure = self.errors = None
+        self.diagnostic = b""
         self.independent = False
         self.restore_path = None
         self.capabilities = {}
@@ -229,6 +276,8 @@ class Portal:
             self.node, filters = window_stream(streams, self.window_quality)
             self.rate = PROFILES[self.window_quality][2]
             self.size = (0, 0)
+            await self.open_window(streams[0][1], filters)
+            return
         elif self.profile:
             self.node, self.size = virtual_stream(streams)
             self.mapping = getattr(streams[0][1].get("mapping_id"), "value", None)
@@ -261,16 +310,100 @@ class Portal:
         await self.frame_ready.wait()
         self.check()
 
+    async def open_window(self, info, filters):
+        target = f"path={self.node}"
+        if "pipewire-serial" in info:
+            serial = info["pipewire-serial"].value
+            if type(serial) is not int or not 0 < serial < 2**64:
+                raise RuntimeError("Invalid window serial. Select the window again.")
+            target = f"target-object={serial}"
+
+        # Keep both attempts on the same portal session and selected node.
+        for attempt in range(2):
+            if attempt:
+                await self.stop_capture()
+                await asyncio.sleep(WINDOW_RETRY_DELAY)
+                filters = compatibility_filters(info, self.window_quality, self.failure == "large")
+            self.check_session()
+            self.frame_ready.clear()
+            self.failure = self.latest = None
+            self.diagnostic = b""
+            remote = await self.call(CAST, "OpenPipeWireRemote", "oa{sv}", [self.session, {}])
+            fd = remote.unix_fds[remote.body[0]]
+            try:
+                self.check_session()
+                self.process = await asyncio.create_subprocess_exec(
+                    "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", target, *filters,
+                    pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    env=dict(os.environ, LC_ALL="C", GST_DEBUG_NO_COLOR="1"), limit=2**21)
+            finally:
+                os.close(fd)
+            self.errors = asyncio.create_task(self.read_errors())
+            self.pump = asyncio.create_task(self.frames())
+            try:
+                await asyncio.wait_for(self.frame_ready.wait(), WINDOW_FIRST_FRAME)
+            except TimeoutError:
+                self.failure = "timeout"
+            self.check_session()
+            if not self.failure:
+                return
+            if self.failure in ("missing", "permission"):
+                break
+        raise RuntimeError(WINDOW_ERRORS[self.failure])
+
+    async def read_errors(self):
+        while chunk := await self.process.stderr.read(4096):
+            self.diagnostic = (self.diagnostic + chunk)[-8192:]
+            if os.getenv("ORBIX_WINDOW_DEBUG") == "1" and sys.stderr:
+                with contextlib.suppress(OSError, UnicodeError):
+                    sys.stderr.write(chunk.decode(errors="replace"))
+
+    def check_session(self):
+        if self.closed or not self.bus.connected:
+            raise RuntimeError("Desktop closed the window share. Reopen the window and select it again.")
+
+    async def stop_capture(self):
+        tasks = [task for task in (self.pump, self.errors) if task]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self.pump = self.errors = None
+        if self.process:
+            with contextlib.suppress(ProcessLookupError):
+                self.process.kill()
+            await self.process.communicate()
+            self.process = None
+
     async def frames(self):
         try:
             while True:
-                self.latest = await self.process.stdout.readuntil(b"\xff\xd9")
+                frame = await self.process.stdout.readuntil(b"\xff\xd9")
+                if self.window_quality and (len(frame) > 2**21 or not frame.startswith(b"\xff\xd8")):
+                    self.failure = "large" if len(frame) > 2**21 else "invalid"
+                    self.frame_ready.set()
+                    return
+                self.latest = frame
                 self.frame_ready.set()
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            self.closed = True
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as error:
+            if self.window_quality:
+                if isinstance(error, asyncio.LimitOverrunError):
+                    self.failure = "large"
+                else:
+                    # stderr may trail the last bytes on stdout.
+                    if self.errors:
+                        await asyncio.wait([self.errors], timeout=.15)
+                    self.failure = window_failure(self.diagnostic)
+            else:
+                self.closed = True
             self.frame_ready.set()
 
     def check(self):
+        if self.window_quality:
+            self.check_session()
+            if self.failure:
+                raise RuntimeError(WINDOW_ERRORS[self.failure])
+            return
         if self.closed or not self.bus.connected:
             raise RuntimeError("Screen stream ended. Check PipeWire and GStreamer.")
 
@@ -394,15 +527,8 @@ class Portal:
         if self.pointer:
             await self.pointer.close()
             self.pointer = None
-        if self.pump:
-            self.pump.cancel()
-            await asyncio.gather(self.pump, return_exceptions=True)
         try:
-            if self.process:
-                with contextlib.suppress(ProcessLookupError):
-                    self.process.kill()
-                # Drain stdout in case the producer filled the pipe.
-                await self.process.communicate()
+            await self.stop_capture()
         finally:
             if self.bus:
                 try:

@@ -97,6 +97,8 @@ Approve the phone on Linux and choose one window in the system picker. This requ
 
 Pinch to zoom, pan or rotate the viewer. Live Window is view-only and silent. Other Orbix controls retain their own permissions. Use Close on the phone or Stop on Linux. Only one Live Window, Mirror, second monitor or computer-control session can use the viewer at a time.
 
+If the encoder exits or sends no frame, Orbix tries one compatibility pipeline using the same window. A denied or closed share stops capture. For startup errors, quit Orbix on Linux including its background process, then run `ORBIX_WINDOW_DEBUG=1 orbix` in a terminal. From a source checkout use `ORBIX_WINDOW_DEBUG=1 bash start.sh`. Select the window again. GStreamer diagnostics stay on Linux and may include local paths. Remove private details before sharing logs.
+
 ## Agent Companion
 
 Companion starts new coding sessions on Linux. It cannot attach to existing terminals. The [local agent skill](AGENT_SKILL.md) is separate.

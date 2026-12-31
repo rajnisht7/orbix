@@ -22,11 +22,22 @@ async def run(profile, width, height):
 
     pattern = ["pattern=smpte75", "horizontal-speed=3"] if "--bars" in sys.argv else ["pattern=ball"]
 
+    attempts = 0
+    fallback = "--compat" in sys.argv
+
     async def pipeline(*args, **options):
+        nonlocal attempts
+        attempts += 1
         assert args[2] == "pipewiresrc" and args[4] == "path=51"
+        if fallback and attempts == 1:
+            # Exercise a real negotiation failure before the compatibility path.
+            return await launch(*args[:2], "videotestsrc", "num-buffers=1", "!",
+                                "audio/x-raw", "!", "fakesink", **options)
+        if fallback:
+            assert args[5] == "use-bufferpool=false"
         return await launch(*args[:2], "videotestsrc", "is-live=true", *pattern, "!",
-                            f"video/x-raw,width={width},height={height},framerate=60/1",
-                            *args[5:], **options)
+                            f"video/x-raw,format=BGRx,width={width},height={height},framerate=60/1", "!", "identity",
+                            *args[6 if fallback else 5:], **options)
 
     async def request(interface, member, args, options):
         assert interface == CAST
@@ -36,15 +47,23 @@ async def run(profile, width, height):
             assert options == {"types": Variant("u", 2), "multiple": Variant("b", False)}
             return {}
         assert member == "Start"
-        return {"streams": Variant("a(ua{sv})", [[51, {"source_type": Variant("u", 2)}]])}
+        info = {"source_type": Variant("u", 2), "size": Variant("(ii)", [width, height])}
+        return {"streams": Variant("a(ua{sv})", [[51, info]])}
 
     source.request = request
-    source.call = AsyncMock(return_value=SimpleNamespace(body=[0], unix_fds=[os.open(os.devnull, os.O_RDONLY)]))
+
+    async def remote(interface, method, *args, **kwargs):
+        if method == "OpenPipeWireRemote":
+            return SimpleNamespace(body=[0], unix_fds=[os.open(os.devnull, os.O_RDONLY)])
+        assert method == "Close"
+
+    source.call = remote
     stamps = []
     with patch("portal.MessageBus") as factory, patch("asyncio.create_subprocess_exec", pipeline):
         factory.return_value.connect = AsyncMock(return_value=bus)
         try:
-            await asyncio.wait_for(source.start(), 8)
+            await asyncio.wait_for(source.start(), 14)
+            assert attempts == (2 if fallback else 1)
             for i in range(684):
                 frame = await source.next_frame()
                 stamps.append(time.monotonic())
@@ -57,11 +76,49 @@ async def run(profile, width, height):
             print(f"{len(stamps)} frames, {1000/statistics.mean(gaps):.1f} fps, "
                   f"p95 interval {statistics.quantiles(gaps,n=20)[18]:.1f} ms", flush=True)
         finally:
+            process = source.process
             await source.close()
-    assert source.process.returncode is not None
+    assert process.returncode is not None
+
+
+
+async def stalled():
+    # Use a real pipewiresrc with a descriptor that can never produce video.
+    from portal import WINDOW_ERRORS, window_stream
+
+    for serial in (False, True):
+        source = Portal(False)
+        source.window_quality = "smooth"
+        source.bus = SimpleNamespace(connected=True, disconnect=lambda: None)
+        info = {"source_type": Variant("u", 2)}
+        if serial:
+            info["pipewire-serial"] = Variant("t", 2**40)
+        source.node, filters = window_stream([(51, info)], "smooth")
+        attempts = []
+
+        async def remote(interface, method, *args):
+            assert method == "OpenPipeWireRemote"
+            attempts.append(method)
+            return SimpleNamespace(body=[0], unix_fds=[os.open(os.devnull, os.O_RDONLY)])
+
+        source.call = remote
+        try:
+            await asyncio.wait_for(source.open_window(info, filters), 14)
+        except RuntimeError as error:
+            assert str(error) in (WINDOW_ERRORS["timeout"], WINDOW_ERRORS["node"]), error
+            assert len(attempts) == 2 and source.latest is None
+            print("serial" if serial else "node", str(error), flush=True)
+        else:
+            raise AssertionError("Unexpected frame from a stalled remote")
+        finally:
+            await source.close()
+        assert source.process is source.pump is source.errors is None
 
 
 async def main():
+    if "--stalled" in sys.argv:
+        await stalled()
+        return
     await run("smooth", 1920, 1080)
     await run("sharp", 1080, 2160)
     await run("light", 800, 600)
