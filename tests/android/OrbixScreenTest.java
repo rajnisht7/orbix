@@ -330,6 +330,28 @@ public class OrbixScreenTest {
                     System.out.println("2052 GL frames received, decoded and acknowledged over TLS");
                 }
                 Thread.sleep(250);
+                try (MirrorWire video = new MirrorWire(address)) {
+                    video.windowQuality = "smooth";
+                    video.offerVideo = true;
+                    assertFalse(video.start(true));
+                    assertTrue(video.video);
+                    byte[] data = null;
+                    int keys = 0;
+                    for (int i = 0; i < 2052; i++) {
+                        int size = video.header().getInt("size");
+                        data = video.payload(size, data);
+                        int dims = WindowVideo.dimensions(data, size, 1280);
+                        if (i == 0 || dims != 0) {
+                            assertEquals((240 << 16) | 360, dims);
+                            keys++;
+                        }
+                        video.send("{\"op\":\"ack\"}");
+                        if (i % 15 == 0) Shadows.shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS);
+                    }
+                    assertTrue(keys >= 34);
+                    System.out.println("2052 VP8 frames received and validated over TLS");
+                }
+                Thread.sleep(250);
             }
             MirrorView live = new MirrorView(activity, address, null, null);
             live.showWindow("smooth");

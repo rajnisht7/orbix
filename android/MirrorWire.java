@@ -16,6 +16,7 @@ final class MirrorWire implements AutoCloseable {
     boolean feedback, displayAudio, cursor, phoneBrowser;
     String thread = "";
     String windowQuality, surface;
+    boolean offerVideo, video;
 
     boolean computer(int rounds) throws Exception {
         requested = rounds;
@@ -48,6 +49,7 @@ final class MirrorWire implements AutoCloseable {
         if (windowQuality != null) {
             message.put("channel", surface == null ? "window" : "surface").put("profile", windowQuality);
             if (surface != null) message.put("surface", surface);
+            if (offerVideo) message.put("video", "vp8");
         } else if (display != null) {
             message.put("channel", "extend").put("profile", display.profile).put("touch", display.touch)
                     .put("independent", display.independent);
@@ -56,6 +58,11 @@ final class MirrorWire implements AutoCloseable {
                     .put("channel", computer ? (thread.isEmpty() ? "computer" : "computer_tab") : "mirror");
         }
         JSONObject hello = request(message.toString());
+        if (hello.has("video")) {
+            if (!offerVideo || windowQuality == null || !"vp8".equals(hello.optString("video")))
+                throw new Denied("Unexpected video format");
+            video = true;
+        }
         if (surface != null && !surface.equals(hello.optString("surface")))
             throw new Denied("Update Orbix on Linux");
         if (windowQuality != null && (!windowQuality.equals(hello.optString("window"))

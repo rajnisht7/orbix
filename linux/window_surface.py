@@ -5,6 +5,7 @@ import secrets
 import webbrowser
 
 from aiohttp import web, WSMsgType
+import window_video
 
 
 class BrowserSurface:
@@ -18,6 +19,8 @@ class BrowserSurface:
         self.kind = kind
         self.key = secrets.token_urlsafe(32)
         self.ready = asyncio.Event()
+        self.want_video = False
+        self.video = None
         self.window_log = []
         self.latest = self.socket = self.runner = None
         self.closed = False
@@ -26,6 +29,7 @@ class BrowserSurface:
         if request.host != self.host or self.socket is not None:
             raise web.HTTPForbidden()
         html = Path(__file__).with_name("window_surface.html").read_text()
+        html = html.replace("@video@", "true" if self.want_video else "false")
         return web.Response(text=html.replace("@kind@", self.kind), content_type="text/html", headers={
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
             "Content-Security-Policy": f"default-src 'none'; connect-src ws://{self.host}; "
@@ -42,14 +46,35 @@ class BrowserSurface:
         self.socket = ws
         try:
             await ws.prepare(request)
+            first = True
             async for message in ws:
+                if first and self.want_video and message.type == WSMsgType.TEXT and message.data == "vp8":
+                    self.video = window_video.VideoSlot()
+                    self.want_video = False
+                    continue
                 frame = message.data
+                if self.video:
+                    if message.type != WSMsgType.BINARY or self.closed:
+                        break
+                    try:
+                        window_video.validate(frame, 1280, first)
+                    except ValueError:
+                        break
+                    first = False
+                    await self.video.offer(self, frame)
+                    if self.closed:
+                        break
+                    await ws.send_str("ok")
+                    continue
+                first = False
                 if (message.type != WSMsgType.BINARY or not frame.startswith(b"\xff\xd8")
                         or not frame.endswith(b"\xff\xd9") or self.closed):
                     break
                 self.latest = frame
                 self.ready.set()
                 await ws.send_str("ok")
+        except ConnectionError:
+            pass
         finally:
             self.closed = True
             self.ready.set()
@@ -76,6 +101,8 @@ class BrowserSurface:
             raise RuntimeError("Browser sharing ended. Check the picker on Linux.")
 
     async def next_frame(self):
+        if self.video:
+            return await self.video.take(self)
         try:
             await asyncio.wait_for(self.ready.wait(), 1.5)
         except TimeoutError:
@@ -86,6 +113,8 @@ class BrowserSurface:
 
     async def close(self):
         self.closed = True
+        if self.video:
+            self.video.free.set()
         self.ready.set()
         if self.socket is not None and self.socket.prepared:
             await self.socket.close(drain=False)

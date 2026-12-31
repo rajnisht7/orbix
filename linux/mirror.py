@@ -229,6 +229,13 @@ class Live:
             start = time.monotonic()
             self.wake.clear()
             frame = await asyncio.wait_for(self.source.next_frame(), 5)
+            if getattr(self.source, "video", None):
+                if frame is None:
+                    self.writer.write(b'{"idle":true}\n')
+                    await asyncio.wait_for(self.writer.drain(), 5)
+                else:
+                    await self.packet("size", frame)
+                continue
             if frame != last or start - sent >= 2:
                 await self.packet("size", frame)
                 last, sent = frame, start
@@ -330,7 +337,7 @@ class Mirror:
 
     async def serve(self, host, digest, reader, writer, read, send, live=False, context=False,
                     grants=(), computer=False, rounds=None, thread=None, profile=None, touch=False,
-                    independent=False, window=None, surface=None):
+                    independent=False, window=None, surface=None, video=False):
         ip = writer.get_extra_info("peername")[0]
         main = next((w for w, key in host.sessions.items() if key == digest
                      and not w.is_closing() and w.get_extra_info("peername")[0] == ip), None)
@@ -398,6 +405,7 @@ class Mirror:
                 else:
                     source = WindowPortal(False)
                     source.window_quality = window
+                source.want_video = video and window != "sharp"
                 mode = False
             elif "mirror" in grants:
                 mode = "control" in grants and (not self.extended or touch)
@@ -453,6 +461,8 @@ class Mirror:
             reply = {"control": source.control, "live": live}
             if self.window:
                 reply["window"] = window
+                if getattr(source, "video", None):
+                    reply["video"] = "vp8"
                 if surface:
                     reply["surface"] = surface
             if self.extended:

@@ -36,6 +36,11 @@ CHOOSER = """kind => {
 
 async def exercise(page, kind, result):
     source = BrowserSurface(kind)
+    source.want_video = os.getenv("ORBIX_TEST_VP8") == "1"
+    use_video = source.want_video
+    if use_video:
+        import av
+        decoder = av.CodecContext.create("vp8", "r")
     urls = asyncio.Queue()
     loop = asyncio.get_running_loop()
 
@@ -59,13 +64,20 @@ async def exercise(page, kind, result):
             await page.wait_for_function("() => document.querySelector('button').innerText === 'Stop sharing'")
             await page.evaluate("paint(1)")
             await asyncio.wait_for(start, 5)
+            if use_video:
+                assert source.video
             for i in range(2052):
-                await page.wait_for_function("() => !resume")
-                await page.evaluate("i=>paint(i)", i)
-                data = await asyncio.wait_for(source.next_frame(), 1)
-                with Image.open(io.BytesIO(data)) as image:
+                data = await asyncio.wait_for(source.next_frame(), 2)
+                if use_video:
+                    decoded, = decoder.decode(av.Packet(data))
+                    frame = decoded.to_image()
+                else:
+                    frame = Image.open(io.BytesIO(data))
+                with frame as image:
                     r, g, b = image.getpixel((45, 50))
                     assert r > 200 and max(g, b) < 40
+                if i < 2051:
+                    await page.evaluate("i=>paint(i)", i)
             await page.locator("button").click()
             async with asyncio.timeout(2):
                 while not source.closed:

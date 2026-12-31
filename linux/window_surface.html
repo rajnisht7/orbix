@@ -18,9 +18,33 @@ const key = location.hash.slice(1);
 history.replaceState(null, "", "/");
 const socket = new WebSocket("ws://" + location.host + "/frame/" + key);
 const name = kind === "browser" ? "browser tab" : "window";
-let track, resume, stopped = false;
+let track, resume, encoder, stopped = false;
+let sent = 0, outputs = 0, width = 0, height = 0;
+const video = @video@;
+function encode(w, h) {
+    const config = {codec:"vp8", width:w, height:h, bitrate:3500000, framerate:60, latencyMode:"realtime"};
+    if (!encoder) {
+        encoder = new VideoEncoder({
+            output(chunk) {
+                if (stopped) return;
+                if (track.getSettings().displaySurface !== kind) return stop("Source changed");
+                outputs++;
+                const data = new Uint8Array(chunk.byteLength);
+                chunk.copyTo(data);
+                socket.send(data);
+            },
+            error() { stop("Video encoder unavailable. Try the desktop picker."); }
+        });
+        socket.send("vp8");
+    }
+    encoder.configure(config);
+    width = w;
+    height = h;
+    sent = 0;
+}
 function stop(message = "Sharing ended") {
     if (track) track.stop();
+    if (encoder && encoder.state !== "closed") encoder.close();
     if (stopped) return;
     stopped = true;
     if (resume) resume();
@@ -53,6 +77,9 @@ button.onclick = async () => {
         const reader = new MediaStreamTrackProcessor({track, maxBufferSize:1}).readable.getReader();
         const canvas = new OffscreenCanvas(1, 1);
         const ctx = canvas.getContext("2d", {alpha:false});
+        const canEncode = video && typeof VideoEncoder !== "undefined"
+            && (await VideoEncoder.isConfigSupported({codec:"vp8", width:1280, height:720,
+                bitrate:3500000, framerate:60, latencyMode:"realtime"}).catch(() => ({}))).supported;
         while (!stopped) {
             const {value: frame, done} = await reader.read();
             if (done) break;
@@ -70,10 +97,29 @@ button.onclick = async () => {
             } finally {
                 frame.close();
             }
-            const jpeg = await canvas.convertToBlob({type:"image/jpeg", quality:0.72});
-            if (stopped || !matches()) break;
             const ack = new Promise(done => resume = done);
-            socket.send(jpeg);
+            if (canEncode) {
+                if (!encoder || width !== canvas.width || height !== canvas.height)
+                    encode(canvas.width, canvas.height);
+                const before = outputs;
+                const input = new VideoFrame(canvas, {timestamp:Math.round(performance.now()*1000)});
+                try {
+                    encoder.encode(input, {keyFrame:sent++ % 60 === 0});
+                } finally {
+                    input.close();
+                }
+                // A real-time encoder may drop input without producing a packet.
+                await encoder.flush();
+                if (outputs === before) {
+                    sent = 0;
+                    resume = null;
+                    continue;
+                }
+            } else {
+                const jpeg = await canvas.convertToBlob({type:"image/jpeg", quality:0.72});
+                if (stopped || !matches()) break;
+                socket.send(jpeg);
+            }
             await ack;
             resume = null;
         }

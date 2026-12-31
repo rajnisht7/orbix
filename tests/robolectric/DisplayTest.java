@@ -25,6 +25,36 @@ public class DisplayTest {
         return matches.get(0);
     }
 
+    @Test public void decoderBackpressure() throws Exception {
+        android.graphics.SurfaceTexture texture = new android.graphics.SurfaceTexture(0);
+        Surface surface = new Surface(texture);
+        java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
+        try (WindowVideo decoder = new WindowVideo(surface, 320, 240, () -> failed.set(true))) {
+            byte[] frame = new byte[128];
+            for (int i = 0; i < 2052; i++) {
+                frame[0] = (byte)i;
+                decoder.submit(frame, frame.length);
+            }
+            assertFalse(failed.get());
+        } finally {
+            surface.release();
+            texture.release();
+        }
+    }
+
+    @Test public void videoFrameBoundaries() throws Exception {
+        for (int n = 0; n < 2052; n++) {
+            int w = 1 + n % 1280;
+            int h = 1 + (n * 73) % 1280;
+            byte[] key = {0, 1, 0, (byte)157, 1, 42, (byte)w, (byte)(w >> 8), (byte)h, (byte)(h >> 8)};
+            assertEquals((w << 16) | h, WindowVideo.dimensions(key, key.length, 1280));
+            assertThrows(java.io.IOException.class, () -> WindowVideo.dimensions(key, 9, 1280));
+            assertThrows(java.io.IOException.class, () -> WindowVideo.dimensions(key, 10, Math.max(w, h) - 1));
+            key[0] = 1;
+            assertEquals(0, WindowVideo.dimensions(key, 3, 1280));
+        }
+    }
+
     @Test public void liveWindowProfiles() {
         java.util.List<String> choices = new java.util.ArrayList<>();
         Streams streams = new Streams(app, mode -> fail());

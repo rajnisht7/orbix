@@ -16,6 +16,10 @@ from portal import CAST, Portal, PROFILES
 async def run(profile, width, height):
     source = Portal(False)
     source.window_quality = profile
+    source.want_video = "--vp8" in sys.argv and profile != "sharp"
+    if source.want_video:
+        import av
+        decoder = av.CodecContext.create("vp8", "r")
     bus = Mock(connected=True, call=AsyncMock())
     source.properties = AsyncMock(return_value={"AvailableSourceTypes": Variant("u", 3)})
     launch = asyncio.create_subprocess_exec
@@ -73,15 +77,19 @@ async def run(profile, width, height):
         try:
             await asyncio.wait_for(source.start(), 14)
             assert attempts == (3 if gpu else 2 if fallback else 1)
-            for i in range(684):
+            assert bool(source.video) == source.want_video
+            for i in range(1026 if source.want_video else 684):
                 frame = await source.next_frame()
                 stamps.append(time.monotonic())
-                img = Image.open(io.BytesIO(frame))
-                img.verify()
-                assert abs(img.width * height - img.height * width) <= 2 * max(width, height), img.size
-                assert max(img.size) <= PROFILES[profile][0]
+                if source.want_video:
+                    img, = decoder.decode(av.Packet(frame))
+                else:
+                    img = Image.open(io.BytesIO(frame))
+                    img.verify()
+                assert abs(img.width * height - img.height * width) <= 2 * max(width, height), (img.width, img.height)
+                assert max(img.width, img.height) <= PROFILES[profile][0]
                 if i == 0:
-                    print(profile, (width, height), "to", img.size, flush=True)
+                    print(profile, (width, height), "to", (img.width, img.height), flush=True)
             gaps = [(b-a)*1000 for a,b in zip(stamps, stamps[1:])]
             print(f"{len(stamps)} frames, {1000/statistics.mean(gaps):.1f} fps, "
                   f"p95 interval {statistics.quantiles(gaps,n=20)[18]:.1f} ms", flush=True)
@@ -130,7 +138,8 @@ async def main():
         await stalled()
         return
     await run("smooth", 1920, 1080)
-    await run("sharp", 1080, 2160)
+    if "--vp8" not in sys.argv:
+        await run("sharp", 1080, 2160)
     await run("light", 800, 600)
 
 

@@ -93,6 +93,10 @@ Use the [audio dependencies](#audio-and-video) above, with a recent pactl suppor
 
 Update both apps. On Android, open **A/V → Live Window**. Pick Smooth (1280 px, up to 60 fps), Sharp (1920 px, up to 30 fps) or Light (960 px, up to 60 fps). These are long-edge limits. Use Light on a busy network.
 
+Tap the picture to see the stream format. **VP8** means the phone is decoding video directly to a display surface. Smooth targets 3.5 Mbps and Light targets 1.7 Mbps. Actual bandwidth can spike, especially on key frames. **JPEG** means Orbix is sending independent images. Sharp always uses JPEG for fine text.
+
+VP8 requires both updated apps, a phone VP8 decoder and the GStreamer VP8 and multipart plugins in the Good set. The browser modes use WebCodecs when available. Older peers and unsupported encoders can still use JPEG. If the phone decoder fails after video starts, close the viewer and try Sharp. No terminal switches are required.
+
 On Linux, select your phone and enable **Approvals → Live Window · View only** to skip Orbix's approval prompt. You can also tick **Always allow Live Window for this phone** when approving. Turn it off to stop an auto-approved share. The system or browser still asks you to choose the source each time.
 
 - **Smooth**, **Sharp** and **Light** capture one window through the desktop picker. They need the PipeWire and GStreamer packages under [Mirror](#mirror). Orbix requests a fixed PipeWire target and rejects monitors. Closing the window ends the share. Minimized windows may stop rendering. If your desktop shows a different app, stop sharing and try the browser picker.
@@ -125,6 +129,8 @@ Closing the panel or disconnecting the phone leaves the job running. Use **Revok
 ### Verification
 
 For the two-window focus test run `PYTHONPATH=linux xvfb-run -a python3 tests/window_focus.py`. With Playwright and its Chromium installed, `PYTHONPATH=linux python3 tests/window_picker.py` exercises the local page with a synthetic media track. The browser chooser and the actual compositor still need a desktop check.
+
+Run `PYTHONPATH=linux python3 tests/window_bandwidth.py` to compare the codecs on the same source. The link replay is a simulation. For real VP8 decoding in the pipeline and picker tests, install PyAV in the test environment. Pass `--vp8 --bars` to `tests/window_pipeline.py` or set `ORBIX_TEST_VP8=1` for `tests/window_picker.py`. PyAV is only used for testing.
 
 From the source root with Linux dependencies installed, run `PYTHONPATH=linux python3 tests/live_matrix.py` for paired TLS and scripted CLI peers. Run `PYTHONPATH=linux python3 tests/window_pipeline.py` with GStreamer for synthetic capture and pacing. Add `--bars` for moving bars. Use `--gl --bars` on a display with EGL to exercise both CPU failures and the OpenGL fallback. With the Android test dependencies installed, run `ORBIX_TEST_WINDOW_GL=1 bash tests/robolectric/run.sh` for the 2,052-frame TLS receiver test. These tests simulate the portal and use GStreamer GL textures. They cannot verify a physical GPU's DMA-BUF modifiers. Run `PYTHONPATH=linux python3 tests/companion_cli.py` with both CLIs installed for isolated two-turn tests with local provider responses. Android integration tests use `tests/robolectric/run.sh`.
 

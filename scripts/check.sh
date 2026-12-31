@@ -8,6 +8,8 @@ python3 tests/live_matrix.py
 python3 tests/window_recovery.py
 python3 tests/window_permissions.py
 python3 tests/window_scaling.py
+python3 tests/window_video_matrix.py
+python3 tests/window_bandwidth.py
 dbus-run-session -- python3 tests/notification_bus.py
 node tests/plasma_reply.mjs
 node tests/kwin_audio.mjs

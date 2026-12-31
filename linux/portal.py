@@ -10,6 +10,7 @@ from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
 
 from mirror import SHORTCUTS
+import window_video
 
 DEST = "org.freedesktop.portal.Desktop"
 ROOT = "/org/freedesktop/portal/desktop"
@@ -173,7 +174,9 @@ class Portal:
         self.next_send = 0
         self.control = control
         self.bus = self.session = self.process = self.pump = None
-        self.frame_ready = asyncio.Event()
+        self.ready = self.frame_ready = asyncio.Event()
+        self.want_video = False
+        self.video = None
         self.latest = None
         self.pointer = None
         self.closed = False
@@ -352,18 +355,29 @@ class Portal:
                 raise RuntimeError("Invalid window serial. Select the window again.")
             target = f"target-object={serial}"
 
-        # Every attempt uses the same authorized session and window.
-        for mode in ("direct", "compatibility", "egl"):
-            if mode != "direct":
-                if mode == "egl" and self.failure != "format":
-                    break
+        # Try video on this exact window, then use JPEG if negotiation fails.
+        modes = ("direct", "compatibility", "egl")
+        attempts = [(False, mode) for mode in modes]
+        if self.want_video:
+            attempts = [(True, mode) for mode in modes] + attempts
+        skip_video = False
+        for video, mode in attempts:
+            if video and skip_video:
+                continue
+            if mode == "egl" and self.failure != "format":
+                continue
+            if self.process:
                 await self.stop_capture()
-                if self.failure != "format":
+                if not video and not self.video and self.failure != "format":
                     await asyncio.sleep(WINDOW_RETRY_DELAY)
-                if mode == "egl":
-                    filters = gl_filters(self.window_quality)
-                else:
-                    filters = compatibility_filters(info, self.window_quality, self.failure == "large")
+            pipeline = filters
+            if mode == "egl":
+                pipeline = gl_filters(self.window_quality)
+            elif mode == "compatibility":
+                pipeline = compatibility_filters(info, self.window_quality, self.failure == "large")
+            self.video = window_video.VideoSlot() if video else None
+            if video:
+                pipeline = window_video.encoder(pipeline, self.window_quality)
             env = dict(os.environ, LC_ALL="C", GST_DEBUG_NO_COLOR="1")
             if mode == "egl":
                 env["GST_GL_PLATFORM"] = "egl"
@@ -376,9 +390,9 @@ class Portal:
             try:
                 self.check_session()
                 self.process = await asyncio.create_subprocess_exec(
-                    "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", target, WINDOW_POLICY, *filters,
+                    "gst-launch-1.0", "-q", "pipewiresrc", f"fd={fd}", target, WINDOW_POLICY, *pipeline,
                     pass_fds=(fd,), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    env=env, limit=2**21)
+                    env=env, limit=4096 if self.video else 2**21)
             finally:
                 os.close(fd)
             self.errors = asyncio.create_task(self.read_errors())
@@ -392,7 +406,9 @@ class Portal:
                 return
             if os.getenv("ORBIX_WINDOW_DEBUG") == "1" and sys.stderr:
                 print(f"Live Window ({mode}): {self.failure}", file=sys.stderr)
-            self.window_log.append(self.capture_details(mode))
+            self.window_log.append(self.capture_details("vp8 " + mode if video else mode))
+            if video and (self.failure != "format" or b"no element" in self.diagnostic.lower()):
+                skip_video = True
             if self.failure in ("missing", "permission", "caps"):
                 break
         raise RuntimeError(WINDOW_ERRORS[self.failure])
@@ -428,6 +444,13 @@ class Portal:
 
     async def frames(self):
         try:
+            if self.video:
+                first = True
+                while True:
+                    frame = await window_video.read_frame(self.process.stdout)
+                    window_video.validate(frame, PROFILES[self.window_quality][0], first)
+                    first = False
+                    await self.video.offer(self, frame)
             while True:
                 frame = await self.process.stdout.readuntil(b"\xff\xd9")
                 if self.window_quality and (len(frame) > 2**21 or not frame.startswith(b"\xff\xd8")):
@@ -447,6 +470,9 @@ class Portal:
                     self.failure = window_failure(self.diagnostic)
             else:
                 self.closed = True
+            self.frame_ready.set()
+        except ValueError:
+            self.failure = "format"
             self.frame_ready.set()
 
     def check(self):
@@ -538,6 +564,8 @@ class Portal:
         await self.press("KeyboardKeycode", keys)
 
     async def next_frame(self):
+        if self.video:
+            return await self.video.take(self)
         try:
             await asyncio.wait_for(self.frame_ready.wait(), 1.5)
         except TimeoutError:

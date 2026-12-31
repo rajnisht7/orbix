@@ -1,0 +1,103 @@
+package dev.deskpilot.remote;
+
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Surface;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/** Feed reference frames in order and render straight to the viewer. */
+final class WindowVideo implements AutoCloseable {
+    private static final String MIME = MediaFormat.MIMETYPE_VIDEO_VP8;
+    private final ArrayBlockingQueue<Integer> slots = new ArrayBlockingQueue<>(64);
+    private final HandlerThread callbacks = new HandlerThread("Orbix video");
+    private final MediaCodec codec;
+    private volatile boolean closed;
+    final int width, height;
+
+    static boolean supported() {
+        try {
+            MediaFormat format = MediaFormat.createVideoFormat(MIME, 1280, 720);
+            return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format) != null;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private boolean lowLatency() {
+        if (Build.VERSION.SDK_INT < 30) return false;
+        try {
+            return codec.getCodecInfo().getCapabilitiesForType(MIME)
+                    .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    static int dimensions(byte[] data, int length, int limit) throws IOException {
+        if (length < 3 || length > data.length) throw new IOException("Truncated frame");
+        if ((data[0] & 1) != 0) return 0;
+        if (length < 10 || data[3] != (byte)0x9d || data[4] != 1 || data[5] != 42)
+            throw new IOException("Invalid key frame");
+        int w = (data[6] & 255) | (data[7] & 255) << 8;
+        int h = (data[8] & 255) | (data[9] & 255) << 8;
+        if (w < 1 || h < 1 || w > limit || h > limit) throw new IOException("Invalid dimensions");
+        return (w << 16) | h;
+    }
+
+    WindowVideo(Surface surface, int w, int h, Runnable failed) throws IOException {
+        width = w;
+        height = h;
+        codec = MediaCodec.createDecoderByType(MIME);
+        callbacks.start();
+        try {
+            MediaFormat format = MediaFormat.createVideoFormat(MIME, w, h);
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024);
+            if (lowLatency()) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+            codec.setCallback(new MediaCodec.Callback() {
+                public void onInputBufferAvailable(MediaCodec c, int index) {
+                    if (!closed && !slots.offer(index)) failed.run();
+                }
+                public void onOutputBufferAvailable(MediaCodec c, int index, MediaCodec.BufferInfo info) {
+                    if (closed) return;
+                    try { c.releaseOutputBuffer(index, true); }
+                    catch (IllegalStateException e) { if (!closed) failed.run(); }
+                }
+                public void onOutputFormatChanged(MediaCodec c, MediaFormat f) {}
+                public void onError(MediaCodec c, MediaCodec.CodecException e) {
+                    if (!closed) failed.run();
+                }
+            }, new Handler(callbacks.getLooper()));
+            codec.configure(format, surface, null, 0);
+            codec.start();
+        } catch (RuntimeException error) {
+            close();
+            throw error;
+        }
+    }
+
+    void submit(byte[] data, int size) throws IOException, InterruptedException {
+        Integer index = slots.poll(2, TimeUnit.SECONDS);
+        if (index == null) throw new IOException("Decoder stalled");
+        ByteBuffer input = codec.getInputBuffer(index);
+        if (input == null || size > input.remaining()) throw new IOException("Frame too large");
+        input.put(data, 0, size);
+        codec.queueInputBuffer(index, 0, size, System.nanoTime() / 1000, 0);
+    }
+
+    public void close() {
+        if (closed) return;
+        closed = true;
+        try { codec.release(); }
+        finally { callbacks.quitSafely(); }
+    }
+}

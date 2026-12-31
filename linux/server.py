@@ -353,11 +353,13 @@ class Host:
                     await send(writer, {"error": "Invalid browser capture request"})
                     return
                 await self.mirror.serve(self, digest, reader, writer, read, send,
-                                        live=True, grants=grants, window="smooth", surface=hello["surface"])
+                                        live=True, grants=grants, window="smooth", surface=hello["surface"],
+                                        video=hello.get("video") == "vp8")
                 return
             if hello.get("channel") == "window":
                 await self.mirror.serve(self, digest, reader, writer, read, send,
-                                        live=True, grants=grants, window=hello.get("profile") or "")
+                                        live=True, grants=grants, window=hello.get("profile") or "",
+                                        video=hello.get("video") == "vp8")
                 return
             if hello.get("channel") == "mirror":
                 await self.mirror.serve(self, digest, reader, writer, read, send, hello.get("live") is True,

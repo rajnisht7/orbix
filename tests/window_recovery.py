@@ -34,6 +34,7 @@ class Process:
 async def exercise(index, mode, serial, fault, outcome, gpu=False):
     source = portal.Portal(False)
     source.window_quality = mode
+    source.want_video = fault == 'no element "vp8enc"'
     source.session = "/approved"
     source.bus = SimpleNamespace(connected=True, disconnect=lambda: None)
     info = {"source_type": Variant("u", 2)}
@@ -67,7 +68,10 @@ async def exercise(index, mode, serial, fault, outcome, gpu=False):
         if processes:
             assert processes[-1].drained and processes[-1].killed
             if len(processes) == 1:
-                assert "use-bufferpool=false" in args and "videoscale" in args
+                if source.want_video:
+                    assert "jpegenc" in args and "vp8enc" not in args and "use-bufferpool=false" not in args
+                else:
+                    assert "use-bufferpool=false" in args and "videoscale" in args
                 if fault == "large":
                     assert "quality=60" in args
             else:
@@ -86,6 +90,8 @@ async def exercise(index, mode, serial, fault, outcome, gpu=False):
             source.signal(SimpleNamespace(message_type=portal.MessageType.SIGNAL,
                                           interface=portal.SESSION, path=source.session, member="Closed"))
         else:
+            if source.want_video:
+                assert "vp8enc" in args and "jpegenc" not in args
             process.fail(fault)
         processes.append(process)
         return process
@@ -129,6 +135,9 @@ async def main():
                            ("large", "invalid", "not-negotiated", "failed to connect", "exit")[i % 5],
                            "success")
         print("2052 simulated window startup recoveries passed", flush=True)
+        for i in range(1, 2053):
+            await exercise(i, ("light", "smooth")[i % 2], (i // 2) % 2, 'no element "vp8enc"', "success")
+        print("2052 VP8 to JPEG fallbacks on the original target passed", flush=True)
         for i in range(1, 2053):
             reason = ("permission denied", 'no element "jpegenc"', "not-negotiated", "target not found")[i % 4]
             await exercise(i, tuple(portal.PROFILES)[i % 3], (i // 4) % 2, reason, reason,

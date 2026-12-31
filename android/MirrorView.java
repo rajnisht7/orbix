@@ -7,6 +7,9 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import android.view.*;
 import android.widget.*;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +31,7 @@ final class MirrorView {
     private final Button browserButton;
     private boolean browserAvailable;
     private final ImageView image;
+    private TextureView videoView;
     private final TextView state;
     private final Button rotateButton;
     private final Runnable hideControls = this::fadeControls;
@@ -213,6 +217,13 @@ final class MirrorView {
         transform.setScale(viewport.scale, viewport.scale);
         transform.postTranslate(viewport.x, viewport.y);
         image.setImageMatrix(transform);
+        if (videoView != null && image.getWidth() > 0 && image.getHeight() > 0) {
+            Matrix video = new Matrix();
+            video.setScale(viewport.scale * viewport.imageW / image.getWidth(),
+                    viewport.scale * viewport.imageH / image.getHeight());
+            video.postTranslate(viewport.x, viewport.y);
+            videoView.setTransform(video);
+        }
     }
 
     private void zoom(float factor) {
@@ -343,6 +354,10 @@ final class MirrorView {
     }
 
     void show() {
+        if (wire.windowQuality != null) {
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+            wire.offerVideo = !"sharp".equals(wire.windowQuality);
+        }
         dialog.show();
         if (display != null && display.landscape) rotate();
         new Thread(this::stream, "Orbix mirror").start();
@@ -421,8 +436,70 @@ final class MirrorView {
         }
     }
 
+    private void attachVideo(CountDownLatch ready, AtomicReference<SurfaceTexture> texture) {
+        if (closed) return;
+        videoView = new TextureView(activity);
+        videoView.setOpaque(false);
+        videoView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) {
+                texture.set(t);
+                ready.countDown();
+            }
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) { position(); }
+            public void onSurfaceTextureUpdated(SurfaceTexture t) {}
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture t) {
+                if (!closed) close();
+                return true;
+            }
+        });
+        ((FrameLayout)image.getParent()).addView(videoView, 0, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void receiveVideo(MirrorWire connection) throws Exception {
+        CountDownLatch ready = new CountDownLatch(1);
+        AtomicReference<SurfaceTexture> texture = new AtomicReference<>();
+        activity.runOnUiThread(() -> attachVideo(ready, texture));
+        if (!ready.await(3, TimeUnit.SECONDS) || closed) throw new MirrorWire.Denied("Try Sharp mode");
+        Surface surface = new Surface(texture.get());
+        WindowVideo decoder = null;
+        byte[] data = null;
+        try {
+            while (!closed) {
+                JSONObject header = connection.header();
+                if (!header.optBoolean("idle", false)) {
+                    int size = header.getInt("size");
+                    data = connection.payload(size, data);
+                    int dims = WindowVideo.dimensions(data, size,
+                            "light".equals(connection.windowQuality) ? 960 : 1280);
+                    int w = dims >>> 16, h = dims & 65535;
+                    if (dims != 0 && (decoder == null || w != decoder.width || h != decoder.height)) {
+                        if (decoder != null) decoder.close();
+                        decoder = new WindowVideo(surface, w, h, connection::close);
+                        activity.runOnUiThread(() -> {
+                            if (!closed) {
+                                viewport.layout(image.getWidth(), image.getHeight(), w, h);
+                                position();
+                            }
+                        });
+                    }
+                    if (decoder == null) throw new MirrorWire.Denied("Missing video key frame");
+                    decoder.submit(data, size);
+                }
+                connection.send("{\"op\":\"ack\"}");
+            }
+        } catch (MirrorWire.Denied denied) {
+            throw denied;
+        } catch (Exception failed) {
+            throw new MirrorWire.Denied("Video interrupted. Try Sharp for JPEG.");
+        } finally {
+            if (decoder != null) decoder.close();
+            surface.release();
+        }
+    }
+
     private void stream() {
         try (MirrorWire connection = wire) {
+            connection.offerVideo = connection.offerVideo && WindowVideo.supported();
             boolean granted = connection.start(true);
             if (closed) return;
             activity.runOnUiThread(() -> {
@@ -442,10 +519,13 @@ final class MirrorView {
                     if (display.phoneAudio && connection.displayAudio)
                         speaker.select(true);
                 }
-                state.setText(granted ? "Control" : "View only");
+                if (connection.windowQuality != null)
+                    state.setText(connection.video ? "VP8 · View only" : "JPEG · View only");
+                else state.setText(granted ? "Control" : "View only");
             });
             if (connection.windowQuality != null) {
-                receiveWindow(connection);
+                if (connection.video) receiveVideo(connection);
+                else receiveWindow(connection);
                 return;
             }
             sender = new Thread(this::sendInput, "Orbix mirror input");
