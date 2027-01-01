@@ -21,7 +21,65 @@ final class WindowVideo implements AutoCloseable {
     private final HandlerThread callbacks = new HandlerThread("Orbix video");
     private final MediaCodec codec;
     private volatile boolean closed;
-    final int width, height;
+    private Resize resize;
+
+    interface Sizes {
+        boolean supports(int width, int height);
+    }
+
+    static final class Resize {
+        final int width, height;
+        private final Sizes sizes;
+
+        Resize(int w, int h, Sizes sizes) {
+            this.sizes = sizes;
+            // A fullscreen tab can briefly be square even on a landscape display.
+            int x = w >= h ? 1280 : Math.max(1080, w);
+            int y = w >= h ? Math.max(1080, h) : 1280;
+            if (supported(x, y)) {
+                width = x;
+                height = y;
+            } else {
+                width = w >= h ? 1280 : Math.max(720, w);
+                height = w >= h ? Math.max(720, h) : 1280;
+            }
+        }
+
+        boolean accepts(int w, int h) {
+            return w > 0 && h > 0 && w <= width && h <= height && supported(w, h);
+        }
+
+        private boolean supported(int w, int h) {
+            try { return sizes.supports(w, h); }
+            catch (RuntimeException unavailable) { return false; }
+        }
+    }
+
+    private void enableResize(MediaFormat format, int w, int h) {
+        try {
+            MediaCodecInfo.CodecCapabilities caps = codec.getCodecInfo().getCapabilitiesForType(MIME);
+            if (!caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_AdaptivePlayback)) return;
+            Resize bounds = new Resize(w, h, caps.getVideoCapabilities()::isSizeSupported);
+            if (!bounds.accepts(bounds.width, bounds.height)) return;
+            format.setInteger(MediaFormat.KEY_MAX_WIDTH, bounds.width);
+            format.setInteger(MediaFormat.KEY_MAX_HEIGHT, bounds.height);
+            resize = bounds;
+        } catch (RuntimeException ignored) {
+            // Some codecs do not report their size limits.
+        }
+    }
+
+    boolean accepts(int w, int h) {
+        return resize != null && resize.accepts(w, h);
+    }
+
+    static WindowVideo open(Surface surface, int w, int h, Runnable failed) throws IOException {
+        try {
+            return new WindowVideo(surface, w, h, failed, true);
+        } catch (IllegalArgumentException | IllegalStateException rejected) {
+            return new WindowVideo(surface, w, h, failed, false);
+        }
+    }
 
     interface Output {
         void release(int index, boolean render);
@@ -82,15 +140,14 @@ final class WindowVideo implements AutoCloseable {
         return (w << 16) | h;
     }
 
-    WindowVideo(Surface surface, int w, int h, Runnable failed) throws IOException {
-        width = w;
-        height = h;
+    private WindowVideo(Surface surface, int w, int h, Runnable failed, boolean resize) throws IOException {
         codec = MediaCodec.createDecoderByType(MIME);
         callbacks.start();
         try {
             MediaFormat format = MediaFormat.createVideoFormat(MIME, w, h);
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024);
+            if (resize) enableResize(format, w, h);
             if (lowLatency()) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
             Handler handler = new Handler(callbacks.getLooper());
             Latest latest = new Latest(handler, (index, render) -> {

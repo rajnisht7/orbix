@@ -462,6 +462,7 @@ final class MirrorView {
         if (!ready.await(3, TimeUnit.SECONDS) || closed) throw new MirrorWire.Denied("Try Sharp mode");
         Surface surface = new Surface(texture.get());
         WindowVideo decoder = null;
+        int currentSize = 0;
         byte[] data = null;
         try {
             while (!closed) {
@@ -472,9 +473,12 @@ final class MirrorView {
                     int dims = WindowVideo.dimensions(data, size,
                             "light".equals(connection.windowQuality) ? 960 : 1280);
                     int w = dims >>> 16, h = dims & 65535;
-                    if (dims != 0 && (decoder == null || w != decoder.width || h != decoder.height)) {
-                        if (decoder != null) decoder.close();
-                        decoder = new WindowVideo(surface, w, h, connection::close);
+                    if (dims != 0 && dims != currentSize) {
+                        if (decoder == null || !decoder.accepts(w, h)) {
+                            if (decoder != null) decoder.close();
+                            decoder = WindowVideo.open(surface, w, h, connection::close);
+                        }
+                        currentSize = dims;
                         activity.runOnUiThread(() -> {
                             if (!closed) {
                                 viewport.layout(image.getWidth(), image.getHeight(), w, h);

@@ -106,6 +106,8 @@ On Linux, select your phone and enable **Approvals → Live Window · View only*
 
 For either browser option, Orbix opens a local page in your default Linux browser. Click **Choose source** within a minute. Select a tab in that browser or a window as requested. Keep the sharing page open. Choose **Stop sharing** there or close the viewer to finish. These modes need a browser with display capture, source identification and MediaStreamTrackProcessor support. Try a recent Chrome or Brave. The picker rejects a different source type and stops if the browser reports a different source ID. Both modes use the Smooth size limit. No extension is needed.
 
+Switching a video to fullscreen can change the tab size. Android reuses the decoder for supported changes and starts a new decoder when necessary. The browser, video source and phone determine the actual frame rate.
+
 Pinch to zoom, pan or rotate the viewer. Live Window is view-only and silent. Other Orbix controls retain their own permissions. Use Close on the phone or Stop on Linux. Only one Live Window, Mirror, second monitor or computer-control session can use the viewer at a time.
 
 If the first video pipeline fails, Orbix tries a compatibility pipeline for the same window. If that reports a format mismatch, Orbix tries importing the buffers through EGL. All attempts use the same portal session. Denial or closing the share stops capture.
@@ -128,6 +130,8 @@ Companion starts new coding sessions on Linux. It cannot attach to existing term
 Closing the panel or disconnecting the phone leaves the job running. Use **Revoke** on Linux to end access. Disabling Agent, unpairing or quitting the host also ends sessions. Stopping does not undo changes or external effects. Orbix keeps a limited preview in memory. CLI history and project files follow the CLI's own settings.
 
 ### Verification
+
+To test fullscreen playback, install Electron 42, FFmpeg with libvpx and PyAV. Run `PYTHONPATH=linux xvfb-run -a -s "-screen 0 1920x1080x24" python3 tests/window_fullscreen.py`. Set `ELECTRON` to the binary path if needed. The test generates a silent local 1080p clip, presses F twice per cycle, checks fullscreen state, verifies the decoded picture changes and reports frame gaps. The default two cycles cover 2,100 frames. Use `ORBIX_CYCLES` and `ORBIX_PHASE_FRAMES` to extend the run.
 
 For the Chromium capture test, use an isolated desktop with Electron on PATH and PyAV installed. Run `PYTHONPATH=linux xvfb-run -a python3 tests/window_tabs.py`. Set `ELECTRON` for another binary path or `ORBIX_TEST_1080=1` for 1920×1080 input. The test assigns a local page to the browser capture request, hides the sharing page and switches between two Chromium views. It checks decoded frames, animation and source closure. It does not exercise the Brave or KDE picker UI.
 

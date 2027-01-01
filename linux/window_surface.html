@@ -19,7 +19,7 @@ history.replaceState(null, "", "/");
 const socket = new WebSocket("ws://" + location.host + "/frame/" + key);
 const name = kind === "browser" ? "browser tab" : "window";
 let track, resume, encoder, stopped = false;
-let sent = 0, outputs = 0, width = 0, height = 0;
+let sent = 0, encoding = 0, pending = 0, width = 0, height = 0;
 const video = @video@;
 let sourceId;
 function matches() {
@@ -34,7 +34,8 @@ function encode(w, h) {
             output(chunk) {
                 if (stopped) return;
                 if (!matches()) return stop("Source changed");
-                outputs++;
+                encoding--;
+                pending++;
                 const data = new Uint8Array(chunk.byteLength);
                 chunk.copyTo(data);
                 socket.send(data);
@@ -59,7 +60,11 @@ function stop(message = "Sharing ended") {
     button.hidden = true;
 }
 socket.onclose = () => stop();
-socket.onmessage = () => { if (resume) resume(); };
+socket.onmessage = event => {
+    if (event.data !== "ok" || pending === 0) return stop("Unexpected acknowledgement");
+    pending--;
+    if (resume) resume();
+};
 window.addEventListener("pagehide", () => stop());
 socket.onopen = () => {
     heading.textContent = kind === "browser" ? "Pin a tab" : "Choose an app window";
@@ -94,8 +99,6 @@ button.onclick = async () => {
         while (!stopped) {
             const {value: frame, done} = await reader.read();
             if (done) break;
-            let before;
-            const ack = new Promise(done => resume = done);
             try {
                 if (stopped || !matches()) return stop("Source changed");
                 const scale = Math.min(1, 1280 / Math.max(frame.displayWidth, frame.displayHeight));
@@ -103,8 +106,8 @@ button.onclick = async () => {
                 const h = Math.max(1, Math.round(frame.displayHeight * scale));
                 if (canEncode) {
                     if (!encoder || width !== w || height !== h) encode(w, h);
-                    before = outputs;
                     // Let WebCodecs scale the capture buffer without a canvas readback.
+                    encoding++;
                     encoder.encode(frame, {keyFrame:sent++ % 60 === 0});
                 } else {
                     if (canvas.width !== w || canvas.height !== h) {
@@ -117,19 +120,20 @@ button.onclick = async () => {
                 frame.close();
             }
             if (canEncode) {
-                // A real-time encoder can drop an input without producing a packet.
-                await encoder.flush();
-                if (outputs === before) {
-                    sent = 0;
-                    resume = null;
-                    continue;
+                // Drain only at the limit. Realtime VP8 may drop an input.
+                if (sent === 1 || encoding + pending >= 2) {
+                    await encoder.flush();
+                    encoding = 0;
                 }
             } else {
                 const jpeg = await canvas.convertToBlob({type:"image/jpeg", quality:0.72});
                 if (stopped || !matches()) break;
+                pending++;
                 socket.send(jpeg);
             }
-            await ack;
+            // Overlap one local acknowledgement with capture. Never queue a third packet.
+            if (!stopped && pending >= (canEncode ? 2 : 1))
+                await new Promise(done => resume = done);
             resume = null;
         }
         stop();

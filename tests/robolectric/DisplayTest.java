@@ -41,11 +41,36 @@ public class DisplayTest {
         }
     }
 
+    @Test public void fullscreenSizeChanges() {
+        for (int i = 0; i < 2052; i++) {
+            int w = 800 + 2 * (i % 239);
+            int h = 400 + 2 * (i % 151);
+            WindowVideo.Resize range = new WindowVideo.Resize(w, h, (x, y) -> (x | y) % 2 == 0);
+            assertTrue(range.accepts(1080, 1080));
+            assertTrue(range.accepts(1280, 720));
+            assertTrue(range.accepts(w, h));
+            assertFalse(range.accepts(w + 1, h));
+            assertFalse(range.accepts(1282, 720));
+            assertFalse(range.accepts(720, 1280));
+            WindowVideo.Resize portrait = new WindowVideo.Resize(h, w, (x, y) -> true);
+            assertTrue(portrait.accepts(720, 1280));
+            assertTrue(portrait.accepts(h, w));
+            assertFalse(portrait.accepts(1280, 720));
+        }
+        WindowVideo.Resize limited = new WindowVideo.Resize(1120, 680, (w, h) -> h <= 720);
+        assertTrue(limited.accepts(1280, 720));
+        assertFalse(limited.accepts(1080, 1080));
+        WindowVideo.Resize broken = new WindowVideo.Resize(1120, 680, (w, h) -> {
+            throw new IllegalArgumentException();
+        });
+        assertFalse(broken.accepts(1280, 720));
+    }
+
     @Test public void decoderBackpressure() throws Exception {
         android.graphics.SurfaceTexture texture = new android.graphics.SurfaceTexture(0);
         Surface surface = new Surface(texture);
         java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
-        try (WindowVideo decoder = new WindowVideo(surface, 320, 240, () -> failed.set(true))) {
+        try (WindowVideo decoder = WindowVideo.open(surface, 320, 240, () -> failed.set(true))) {
             byte[] frame = new byte[128];
             for (int i = 0; i < 2052; i++) {
                 frame[0] = (byte)i;

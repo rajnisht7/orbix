@@ -80,6 +80,24 @@ async def exercise(page, kind, result):
                     assert r > 200 and max(g, b) < 40
                 if i < 2051:
                     await page.evaluate("i=>paint(i)", i)
+            if use_video:
+                # Stall the receiver. Only two packets may leave the browser.
+                await page.wait_for_function("pending === 0 && encoding === 0")
+                await page.evaluate("paint(41)")
+                await page.wait_for_function("pending === 1")
+                await page.evaluate("paint(42)")
+                await page.wait_for_function("pending === 2")
+                await page.evaluate("""async () => {
+                    for (let n = 0; n < 8; n++) {
+                        paint(n);
+                        await new Promise(requestAnimationFrame);
+                        if (pending !== 2 || encoding !== 0) throw Error("Unbounded capture");
+                    }
+                }""")
+                for _ in range(3):
+                    packet = await asyncio.wait_for(source.next_frame(), 2)
+                    assert packet and len(decoder.decode(av.Packet(packet))) == 1
+                await page.wait_for_function("pending === 0 && encoding === 0")
             if kind == "browser":
                 await page.evaluate("retarget()")
             else:
